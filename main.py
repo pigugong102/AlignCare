@@ -64,8 +64,13 @@ while cap.isOpened():
   results = pose.process(frame_rgb)
   frame.flags.writeable = True
 
-  # 검은색 도화지 생성 (프라이버시 뷰)
-  canvas = np.zeros((h, w, c), dtype=np.uint8)
+  # 좌/우 분할 화면용 캔버스 생성
+  cam_canvas = frame.copy()
+  skeleton_canvas = np.zeros((h, w, c), dtype=np.uint8)
+
+  # 상단 라벨 텍스트 표출
+  cv2.putText(cam_canvas, "CAM VIEW", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
+  cv2.putText(skeleton_canvas, "ANALYSIS & PRIVACY VIEW", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
 
   status_texts = []
   status_color = (0, 255, 0)
@@ -109,9 +114,15 @@ while cap.isOpened():
       status_color = (0, 165, 255)
       status_texts.append("Position: Adjust Cam or Step Back")
     else:
-      # 정상 검출 시 스켈레톤 렌더링
+      # 정상 검출 시 스켈레톤 렌더링 (양쪽 뷰 모두 출력)
       mp_drawing.draw_landmarks(
-          image=canvas,
+          image=cam_canvas,
+          landmark_list=results.pose_landmarks,
+          connections=mp_pose.POSE_CONNECTIONS,
+          landmark_drawing_spec=mp_drawing_styles.get_default_pose_landmarks_style(),
+      )
+      mp_drawing.draw_landmarks(
+          image=skeleton_canvas,
           landmark_list=results.pose_landmarks,
           connections=mp_pose.POSE_CONNECTIONS,
           landmark_drawing_spec=mp_drawing_styles.get_default_pose_landmarks_style(),
@@ -238,14 +249,14 @@ while cap.isOpened():
         status_color = (180, 180, 180)
         status_texts.append("Press 'c' to Calibrate")
 
-    # HUD 박스 렌더링
-    cv2.rectangle(canvas, (10, 10), (250, 160), (25, 25, 25), -1)
-    cv2.rectangle(canvas, (10, 10), (250, 160), status_color, 2)
+    # HUD 박스 렌더링 (우측 스켈레톤 뷰에만 표시)
+    cv2.rectangle(skeleton_canvas, (10, 50), (280, 200), (25, 25, 25), -1)
+    cv2.rectangle(skeleton_canvas, (10, 50), (280, 200), status_color, 2)
 
-    y_pos = 35
+    y_pos = 75
     for text in status_texts:
       cv2.putText(
-          canvas,
+          skeleton_canvas,
           text,
           (20, y_pos),
           cv2.FONT_HERSHEY_SIMPLEX,
@@ -258,16 +269,27 @@ while cap.isOpened():
 
   else:
     cv2.putText(
-        canvas,
+        cam_canvas,
         "No Person Detected",
-        (20, 40),
+        (20, 60),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.6,
+        (0, 0, 255),
+        2,
+    )
+    cv2.putText(
+        skeleton_canvas,
+        "No Person Detected",
+        (20, 60),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.6,
         (0, 0, 255),
         2,
     )
 
-  cv2.imshow("Posture Engine Prototype", canvas)
+  # 두 캔버스 좌우로 결합 (Dual View)
+  combined_frame = cv2.hconcat([cam_canvas, skeleton_canvas])
+  cv2.imshow("SCV-CORE Posture Monitor (Dual View)", combined_frame)
 
   key = cv2.waitKey(1) & 0xFF
   if key == ord("q"):
