@@ -134,7 +134,9 @@ while cap.isOpened():
 
       # 2번 문제 해결: 듀얼 모니터 시선 이동(Yaw) 체크
       ear_center_x = (l_ear_x + r_ear_x) / 2.0
-      curr_yaw_ratio = abs(nose_x - ear_center_x) / max(1.0, curr_ear_dist)
+      # 고개 숙임(Pitch) 시 귀 거리가 줄어들어 Yaw가 오탐지되는 현상 방지: 캘리브레이션 완료 후엔 base_ear_dist 고정 사용
+      ref_ear_dist = base_ear_dist if (calib_state == 'DONE' and base_ear_dist is not None) else curr_ear_dist
+      curr_yaw_ratio = abs(nose_x - ear_center_x) / max(1.0, ref_ear_dist)
 
       # ----------------------------------------------------
       # [상태 머신 1] 3초 준비 카운트다운 (1번 문제 해결)
