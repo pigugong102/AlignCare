@@ -4,154 +4,275 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
-# 1. MediaPipe Lite 모델 초기화 (초경량/고속)
+# ==========================================
+# 0. 판정 임계치 설정 (추후 테스트를 통한 튜닝 대상)
+# ==========================================
+TH_SCREEN_CLOSE = 15.0  # 화면 밀착: 귀 거리 기준치 대비 +15% 이상 증가
+TH_TURTLE_NECK = -20.0  # 거북목: 코-어깨 높이 기준치 대비 -20% 이하 감소
+TH_ROUND_SHOULDER = -12.0  # 라운드숄더: 어깨 너비 기준치 대비 -12% 이하 감소
+TH_SHOULDER_TILT = 5.0  # 어깨 비대칭: 좌우 기울기 차이 5도 이상
+TH_YAW_LIMIT = 0.15  # 고개 회전(듀얼모니터): 코 치우침 비율 15% 이상
+Z_FORWARD_OFFSET = -0.05  # 거북목 깊이 판정: 3D Z축 돌출 허용 오차
+
+READY_DURATION = 3.0  # 준비 카운트다운 (3초)
+CALIB_DURATION = 5.0  # 영점 수집 지속 시간 (5초)
+
+# ==========================================
+# 1. MediaPipe & 카메라 초기화
+# ==========================================
 mp_pose = mp.solutions.pose
 mp_drawing = mp.solutions.drawing_utils
 mp_drawing_styles = mp.solutions.drawing_styles
 
 pose = mp_pose.Pose(
     static_image_mode=False,
-    model_complexity=0,  # 0: Lite (고속 프레임 유지)
+    model_complexity=0,  # CPU 가속을 위한 Lite 모델
     enable_segmentation=False,
     min_detection_confidence=0.5,
     min_tracking_confidence=0.5,
 )
 
-# 2. 웹캠 초기화 (DirectShow 적용, 640x480)
 cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
 if not cap.isOpened():
-    cap = cv2.VideoCapture(1, cv2.CAP_DSHOW)
-if not cap.isOpened():
-    cap = cv2.VideoCapture(0)
+  cap = cv2.VideoCapture(0)
 
 cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 cap.set(cv2.CAP_PROP_FPS, 30)
 
-if not cap.isOpened():
-    print("[에러] 웹캠을 열 수 없습니다.")
-    exit()
+# ==========================================
+# 2. 상태 관리 변수
+# ==========================================
+# 캘리브레이션 상태: 'IDLE' -> 'READY' (3초) -> 'CALIBRATING' (5초) -> 'DONE'
+calib_state = 'IDLE'
+timer_start = 0.0
+calib_samples = []
 
-prev_time = 0
-print("스켈레톤 HUD 모드 실행 (종료: 'q')")
+# 기준 영점 값
+base_ear_dist = None
+base_neck_drop = None
+base_sh_width = None
+base_sh_slope = None
+base_head_depth = None
+
+print("프로그램 시작: 'c' 키를 누르면 준비(3초) 후 5초간 영점을 잡습니다. (종료: 'q')")
 
 while cap.isOpened():
-    ret, frame = cap.read()
-    if not ret:
-        break
+  ret, frame = cap.read()
+  if not ret:
+    break
 
-    # 좌우 반전 (거울 모드)
-    frame = cv2.flip(frame, 1)
-    h, w, c = frame.shape
+  frame = cv2.flip(frame, 1)  # 거울 모드
+  h, w, c = frame.shape
 
-    # MediaPipe 추론 최적화
-    frame.flags.writeable = False
-    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    results = pose.process(frame_rgb)
-    frame.flags.writeable = True
+  # MediaPipe 추론 최적화
+  frame.flags.writeable = False
+  frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+  results = pose.process(frame_rgb)
+  frame.flags.writeable = True
 
-    # 실제 캠 영상 대신 검은색 도화지 생성
-    canvas = np.zeros((h, w, c), dtype=np.uint8)
+  # 검은색 도화지 생성 (프라이버시 뷰)
+  canvas = np.zeros((h, w, c), dtype=np.uint8)
 
-    if results.pose_landmarks:
-        # 검은 캔버스 위에 스켈레톤(점과 선) 그리기
-        mp_drawing.draw_landmarks(
-            image=canvas,
-            landmark_list=results.pose_landmarks,
-            connections=mp_pose.POSE_CONNECTIONS,
-            landmark_drawing_spec=mp_drawing_styles.get_default_pose_landmarks_style(),
-        )
+  status_texts = []
+  status_color = (0, 255, 0)
+  curr_time = time.time()
 
-        landmarks = results.pose_landmarks.landmark
+  if results.pose_landmarks:
+    landmarks = results.pose_landmarks.landmark
 
-        # 핵심 랜드마크 픽셀 좌표 추출 함수
-        def get_coords(landmark_id):
-            lm = landmarks[landmark_id.value]
-            return int(lm.x * w), int(lm.y * h)
+    # 주요 랜드마크 신뢰도 확인
+    req_lms = [
+        landmarks[mp_pose.PoseLandmark.NOSE.value],
+        landmarks[mp_pose.PoseLandmark.LEFT_SHOULDER.value],
+        landmarks[mp_pose.PoseLandmark.RIGHT_SHOULDER.value],
+    ]
+    is_tracking_ok = all(lm.visibility > 0.5 for lm in req_lms)
 
-        nose_x, nose_y = get_coords(mp_pose.PoseLandmark.NOSE)
-        l_ear_x, l_ear_y = get_coords(mp_pose.PoseLandmark.LEFT_EAR)
-        r_ear_x, r_ear_y = get_coords(mp_pose.PoseLandmark.RIGHT_EAR)
-        l_sh_x, l_sh_y = get_coords(mp_pose.PoseLandmark.LEFT_SHOULDER)
-        r_sh_x, r_sh_y = get_coords(mp_pose.PoseLandmark.RIGHT_SHOULDER)
+    def get_coords(landmark_id):
+      lm = landmarks[landmark_id.value]
+      return int(lm.x * w), int(lm.y * h)
 
-        # 자세 분석 지표 연산
-        ear_dist = int(math.hypot(l_ear_x - r_ear_x, l_ear_y - r_ear_y))
-        shoulder_width = int(math.hypot(l_sh_x - r_sh_x, l_sh_y - r_sh_y))
-        sh_center_y = (l_sh_y + r_sh_y) // 2
-        neck_drop = sh_center_y - nose_y
+    nose_x, nose_y = get_coords(mp_pose.PoseLandmark.NOSE)
+    l_ear_x, l_ear_y = get_coords(mp_pose.PoseLandmark.LEFT_EAR)
+    r_ear_x, r_ear_y = get_coords(mp_pose.PoseLandmark.RIGHT_EAR)
+    l_sh_x, l_sh_y = get_coords(mp_pose.PoseLandmark.LEFT_SHOULDER)
+    r_sh_x, r_sh_y = get_coords(mp_pose.PoseLandmark.RIGHT_SHOULDER)
 
-        # 주요 5개 관절에 색상 강조 포인트 그리기
-        for pt, col in [
-            ((nose_x, nose_y), (0, 255, 255)),  # 노란색 (코)
-            ((l_ear_x, l_ear_y), (255, 0, 255)),  # 보라색 (귀)
-            ((r_ear_x, r_ear_y), (255, 0, 255)),
-            ((l_sh_x, l_sh_y), (0, 255, 0)),  # 초록색 (어깨)
-            ((r_sh_x, r_sh_y), (0, 255, 0)),
-        ]:
-            cv2.circle(canvas, pt, 6, col, -1)
+    # 3. 화면 테두리 이탈 가이드 (3번 문제 해결: 상하좌우 5% 여백 체크)
+    margin_x, margin_y = int(w * 0.05), int(h * 0.05)
+    is_out_of_bounds = (
+        nose_y < margin_y
+        or l_sh_y > (h - margin_y)
+        or r_sh_y > (h - margin_y)
+        or l_sh_x < margin_x
+        or r_sh_x > (w - margin_x)
+    )
 
-        # 텍스트 정보창 배경 박스 (가로 슬림화: 225px)
-        cv2.rectangle(canvas, (10, 10), (225, 230), (25, 25, 25), -1)
-        cv2.rectangle(canvas, (10, 10), (225, 230), (80, 80, 80), 1)
-
-        hud_texts = [
-            f"Nose : ({nose_x}, {nose_y})",
-            f"L_Ear: ({l_ear_x}, {l_ear_y})",
-            f"R_Ear: ({r_ear_x}, {r_ear_y})",
-            f"L_Sh : ({l_sh_x}, {l_sh_y})",
-            f"R_Sh : ({r_sh_x}, {r_sh_y})",
-            "-------------------",
-            f"Ear Dist (Z): {ear_dist}px",
-            f"Sh Width    : {shoulder_width}px",
-            f"Neck Drop(Y): {neck_drop}px",
-        ]
-
-        y_pos = 32
-        for text in hud_texts:
-            cv2.putText(
-                canvas,
-                text,
-                (18, y_pos),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.42,
-                (0, 255, 0) if "px" in text else (230, 230, 230),
-                1,
-                cv2.LINE_AA,
-            )
-            y_pos += 21
-
+    if not is_tracking_ok:
+      status_color = (0, 165, 255)
+      status_texts.append("Adjust Body: Tracking Low")
+    elif is_out_of_bounds:
+      status_color = (0, 165, 255)
+      status_texts.append("Position: Adjust Cam or Step Back")
     else:
-        # 사용자 인식 실패 시
-        cv2.putText(
-            canvas,
-            "Searching for user...",
-            (20, 40),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.7,
-            (0, 0, 255),
-            2,
-        )
+      # 정상 검출 시 스켈레톤 렌더링
+      mp_drawing.draw_landmarks(
+          image=canvas,
+          landmark_list=results.pose_landmarks,
+          connections=mp_pose.POSE_CONNECTIONS,
+          landmark_drawing_spec=mp_drawing_styles.get_default_pose_landmarks_style(),
+      )
 
-    # 실시간 FPS 연산 및 출력
-    curr_time = time.time()
-    fps = int(1 / (curr_time - prev_time)) if (curr_time - prev_time) > 0 else 0
-    prev_time = curr_time
+      # 4대 기본 지표 연산
+      curr_ear_dist = math.hypot(l_ear_x - r_ear_x, l_ear_y - r_ear_y)
+      curr_neck_drop = ((l_sh_y + r_sh_y) / 2.0) - nose_y
+      curr_sh_width = math.hypot(l_sh_x - r_sh_x, l_sh_y - r_sh_y)
+      dx, dy = r_sh_x - l_sh_x, r_sh_y - l_sh_y
+      curr_sh_slope = abs(math.degrees(math.atan2(dy, dx)))
+
+      # 4번 문제 해결: 3D Z축 코 돌출 깊이
+      nose_z = landmarks[mp_pose.PoseLandmark.NOSE.value].z
+      sh_center_z = (
+          landmarks[mp_pose.PoseLandmark.LEFT_SHOULDER.value].z
+          + landmarks[mp_pose.PoseLandmark.RIGHT_SHOULDER.value].z
+      ) / 2.0
+      curr_head_depth = nose_z - sh_center_z
+
+      # 2번 문제 해결: 듀얼 모니터 시선 이동(Yaw) 체크
+      ear_center_x = (l_ear_x + r_ear_x) / 2.0
+      curr_yaw_ratio = abs(nose_x - ear_center_x) / max(1.0, curr_ear_dist)
+
+      # ----------------------------------------------------
+      # [상태 머신 1] 3초 준비 카운트다운 (1번 문제 해결)
+      # ----------------------------------------------------
+      if calib_state == 'READY':
+        elapsed = curr_time - timer_start
+        rem = max(0.0, READY_DURATION - elapsed)
+        status_color = (0, 255, 255)
+        status_texts.append(f"Get Ready... {rem:.1f}s")
+        status_texts.append("Sit Upright & Look Forward")
+
+        if elapsed >= READY_DURATION:
+          calib_state = 'CALIBRATING'
+          timer_start = curr_time
+          calib_samples.clear()
+
+      # ----------------------------------------------------
+      # [상태 머신 2] 5초 영점 정밀 수집
+      # ----------------------------------------------------
+      elif calib_state == 'CALIBRATING':
+        elapsed = curr_time - timer_start
+        rem = max(0.0, CALIB_DURATION - elapsed)
+        calib_samples.append((
+            curr_ear_dist,
+            curr_neck_drop,
+            curr_sh_width,
+            curr_sh_slope,
+            curr_head_depth,
+        ))
+
+        status_color = (0, 255, 255)
+        status_texts.append(f"Calibrating... {rem:.1f}s")
+        status_texts.append("Hold Still...")
+
+        if elapsed >= CALIB_DURATION:
+          calib_state = 'DONE'
+          base_ear_dist = sum(s[0] for s in calib_samples) / len(calib_samples)
+          base_neck_drop = sum(s[1] for s in calib_samples) / len(calib_samples)
+          base_sh_width = sum(s[2] for s in calib_samples) / len(calib_samples)
+          base_sh_slope = sum(s[3] for s in calib_samples) / len(calib_samples)
+          base_head_depth = sum(s[4] for s in calib_samples) / len(
+              calib_samples
+          )
+          print("[완료] 영점 기준값 저장 성공")
+
+      # ----------------------------------------------------
+      # [상태 머신 3] 실시간 4대 지표 즉시 판정 모드
+      # ----------------------------------------------------
+      elif calib_state == 'DONE':
+        # 듀얼모니터/시선 회전 가드: 고개가 돌아갔을 때는 판정 유보
+        if curr_yaw_ratio > TH_YAW_LIMIT:
+          status_color = (180, 180, 180)
+          status_texts.append("Facing Side (Hold)")
+        else:
+          # 기준 대비 변화율(%) 계산
+          ear_ratio = (curr_ear_dist / base_ear_dist - 1.0) * 100
+          neck_ratio = (curr_neck_drop / base_neck_drop - 1.0) * 100
+          sh_width_ratio = (curr_sh_width / base_sh_width - 1.0) * 100
+          slope_diff = abs(curr_sh_slope - base_sh_slope)
+          depth_diff = curr_head_depth - base_head_depth
+
+          warnings = []
+
+          # 1. 화면 밀착 감지
+          if ear_ratio > TH_SCREEN_CLOSE:
+            warnings.append(f"Screen Close (+{int(ear_ratio)}%)")
+
+          # 2. 거북목 감지 (2D 높이 낙하 + 3D 전방 돌출 결합 검증)
+          if neck_ratio < TH_TURTLE_NECK and depth_diff < Z_FORWARD_OFFSET:
+            warnings.append(f"Turtle Neck ({int(neck_ratio)}%)")
+
+          # 3. 라운드숄더 감지 (어깨 폭 수축 + 뒤로 물러난 착시 제외)
+          if sh_width_ratio < TH_ROUND_SHOULDER and ear_ratio > -6.0:
+            warnings.append(f"Round Shoulder ({int(sh_width_ratio)}%)")
+
+          # 4. 어깨 비대칭 감지
+          if slope_diff > TH_SHOULDER_TILT:
+            warnings.append(f"Shoulder Tilt ({slope_diff:.1f}deg)")
+
+          if warnings:
+            status_color = (0, 0, 255)  # 빨간색 (즉시 불량 경고)
+            status_texts.append("STATUS: BAD")
+            status_texts.extend(warnings)
+          else:
+            status_color = (0, 255, 0)  # 초록색 (정상)
+            status_texts.append("STATUS: GOOD")
+            status_texts.append(f"Ear: {int(ear_ratio):+d}%")
+            status_texts.append(f"Neck: {int(neck_ratio):+d}%")
+            status_texts.append(f"Sh-W: {int(sh_width_ratio):+d}%")
+
+      else:
+        status_color = (180, 180, 180)
+        status_texts.append("Press 'c' to Calibrate")
+
+    # HUD 박스 렌더링
+    cv2.rectangle(canvas, (10, 10), (250, 160), (25, 25, 25), -1)
+    cv2.rectangle(canvas, (10, 10), (250, 160), status_color, 2)
+
+    y_pos = 35
+    for text in status_texts:
+      cv2.putText(
+          canvas,
+          text,
+          (20, y_pos),
+          cv2.FONT_HERSHEY_SIMPLEX,
+          0.45,
+          status_color,
+          1,
+          cv2.LINE_AA,
+      )
+      y_pos += 24
+
+  else:
     cv2.putText(
         canvas,
-        f"FPS: {fps}",
-        (w - 100, 30),
+        "No Person Detected",
+        (20, 40),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.6,
-        (0, 255, 0),
+        (0, 0, 255),
         2,
     )
 
-    # 출력
-    cv2.imshow("Skeleton HUD View", canvas)
+  cv2.imshow("Posture Engine Prototype", canvas)
 
-    if cv2.waitKey(1) & 0xFF == ord("q"):
-        break
+  key = cv2.waitKey(1) & 0xFF
+  if key == ord("q"):
+    break
+  elif key == ord("c") and calib_state in ['IDLE', 'DONE']:
+    calib_state = 'READY'
+    timer_start = time.time()
 
 cap.release()
 cv2.destroyAllWindows()
