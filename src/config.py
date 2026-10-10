@@ -21,3 +21,5 @@ CALIB_DURATION = 5.0  # 영점 수집 지속 시간 (5초)
 # 듀얼 모니터 및 고개 회전(Yaw) 히스테리시스 설정
 TH_YAW_ENTER = 0.25  # 고개 돌림 상태 진입 기준 (기존보다 완화)
 TH_YAW_EXIT = 0.18   # 정면 복귀 기준
+YAW_PITCH_COMP_RATIO = 1.5  # 고개를 숙였을 때 Yaw 임계치를 완화하는 배율
+PITCH_DROP_THRESHOLD = -10.0 # 목 숙임 판단 기준 (영점 대비 -10% 이상 하강)

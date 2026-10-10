@@ -18,7 +18,8 @@ mp_drawing_styles = mp.solutions.drawing_styles
 
 pose = mp_pose.Pose(
     static_image_mode=False,
-    model_complexity=0,  # CPU 가속을 위한 Lite 모델
+    model_complexity=1,  # CPU 가속을 위한 Lite 모델에서 1로 상향 (떨림 방지)
+    smooth_landmarks=True, # 프레임 간 랜드마크 떨림(Jitter) 억제
     enable_segmentation=False,
     min_detection_confidence=0.5,
     min_tracking_confidence=0.5,
@@ -197,21 +198,31 @@ while cap.isOpened():
       # [상태 머신 3] 실시간 4대 지표 즉시 판정 모드
       # ----------------------------------------------------
       elif calib_state == 'DONE':
-        # 듀얼모니터/시선 회전 가드 (히스테리시스 적용)
+        # 고개 숙임 여부 계산 (동적 임계치를 위해 먼저 수행)
+        neck_ratio = (curr_neck_drop / base_neck_drop - 1.0) * 100
+        
+        # 동적 임계치 적용: 고개를 숙였을 때 Yaw 임계치를 완화
+        if neck_ratio < PITCH_DROP_THRESHOLD:
+          enter_th = TH_YAW_ENTER * YAW_PITCH_COMP_RATIO
+          exit_th = TH_YAW_EXIT * YAW_PITCH_COMP_RATIO
+        else:
+          enter_th = TH_YAW_ENTER
+          exit_th = TH_YAW_EXIT
+
+        # 듀얼모니터/시선 회전 가드 (동적 히스테리시스 적용)
         if is_facing_side:
-          if curr_yaw_ratio < TH_YAW_EXIT:
+          if curr_yaw_ratio < exit_th:
             is_facing_side = False
         else:
-          if curr_yaw_ratio > TH_YAW_ENTER:
+          if curr_yaw_ratio > enter_th:
             is_facing_side = True
 
         if is_facing_side:
           status_color = (180, 180, 180)
           status_texts.append("Facing Side (Hold)")
         else:
-          # 기준 대비 변화율(%) 계산
+          # 기준 대비 변화율(%) 계산 (neck_ratio는 위에서 계산됨)
           ear_ratio = (curr_ear_dist / base_ear_dist - 1.0) * 100
-          neck_ratio = (curr_neck_drop / base_neck_drop - 1.0) * 100
           sh_width_ratio = (curr_sh_width / base_sh_width - 1.0) * 100
           slope_diff = abs(curr_sh_slope - base_sh_slope)
           depth_diff = curr_head_depth - base_head_depth
