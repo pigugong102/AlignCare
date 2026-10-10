@@ -5,17 +5,9 @@ import mediapipe as mp
 import numpy as np
 
 # ==========================================
-# 0. 판정 임계치 설정 (추후 테스트를 통한 튜닝 대상)
+# 0. 판정 임계치 설정 (src/config.py로 분리)
 # ==========================================
-TH_SCREEN_CLOSE = 15.0  # 화면 밀착: 귀 거리 기준치 대비 +15% 이상 증가
-TH_TURTLE_NECK = -20.0  # 거북목: 코-어깨 높이 기준치 대비 -20% 이하 감소
-TH_ROUND_SHOULDER = -12.0  # 라운드숄더: 어깨 너비 기준치 대비 -12% 이하 감소
-TH_SHOULDER_TILT = 5.0  # 어깨 비대칭: 좌우 기울기 차이 5도 이상
-TH_YAW_LIMIT = 0.15  # 고개 회전(듀얼모니터): 코 치우침 비율 15% 이상
-Z_FORWARD_OFFSET = -0.05  # 거북목 깊이 판정: 3D Z축 돌출 허용 오차
-
-READY_DURATION = 3.0  # 준비 카운트다운 (3초)
-CALIB_DURATION = 5.0  # 영점 수집 지속 시간 (5초)
+from src.config import *
 
 # ==========================================
 # 1. MediaPipe & 카메라 초기화
@@ -36,9 +28,9 @@ cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
 if not cap.isOpened():
   cap = cv2.VideoCapture(0)
 
-cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-cap.set(cv2.CAP_PROP_FPS, 30)
+cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAM_WIDTH)
+cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAM_HEIGHT)
+cap.set(cv2.CAP_PROP_FPS, CAM_FPS)
 
 # ==========================================
 # 2. 상태 관리 변수
@@ -47,6 +39,7 @@ cap.set(cv2.CAP_PROP_FPS, 30)
 calib_state = 'IDLE'
 timer_start = 0.0
 calib_samples = []
+is_facing_side = False  # 고개 회전(Yaw) 히스테리시스 상태 플래그
 
 # 기준 영점 값
 base_ear_dist = None
@@ -191,8 +184,15 @@ while cap.isOpened():
       # [상태 머신 3] 실시간 4대 지표 즉시 판정 모드
       # ----------------------------------------------------
       elif calib_state == 'DONE':
-        # 듀얼모니터/시선 회전 가드: 고개가 돌아갔을 때는 판정 유보
-        if curr_yaw_ratio > TH_YAW_LIMIT:
+        # 듀얼모니터/시선 회전 가드 (히스테리시스 적용)
+        if is_facing_side:
+          if curr_yaw_ratio < TH_YAW_EXIT:
+            is_facing_side = False
+        else:
+          if curr_yaw_ratio > TH_YAW_ENTER:
+            is_facing_side = True
+
+        if is_facing_side:
           status_color = (180, 180, 180)
           status_texts.append("Facing Side (Hold)")
         else:
