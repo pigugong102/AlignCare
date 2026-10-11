@@ -1,0 +1,65 @@
+@echo off
+chcp 65001 > nul
+echo ===================================================
+echo [AlignCare] Windows Standalone App (.exe) Packaging
+echo ===================================================
+
+echo [1/5] Terminating running AlignCare and background processes...
+taskkill /f /im AlignCare.exe > nul 2>&1
+for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":18080" ^| findstr "LISTENING"') do taskkill /f /pid %%a > nul 2>&1
+ping 127.0.0.1 -n 2 > nul
+
+echo [2/5] Clearing browser application cache...
+if exist "%TEMP%\aligncare-app-profile" rmdir /s /q "%TEMP%\aligncare-app-profile" > nul 2>&1
+
+echo [3/5] Cleaning and Building Spring Boot JAR...
+call gradlew.bat clean bootJar
+if errorlevel 1 (
+    echo [ERROR] Gradle build failed.
+    pause
+    exit /b 1
+)
+
+echo [4/5] Building lightweight JRE runtime via jlink (stripping debug, headers, docs with zip compression)...
+set "JDK_BIN=C:\Program Files\Java\jdk-22\bin"
+if defined JAVA_HOME (
+    if exist "%JAVA_HOME%\bin\jlink.exe" set "JDK_BIN=%JAVA_HOME%\bin"
+)
+
+if exist "build\custom-runtime" rmdir /s /q "build\custom-runtime" > nul 2>&1
+"%JDK_BIN%\jlink.exe" --add-modules java.base,java.desktop,java.instrument,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.unsupported,jdk.crypto.mscapi,jdk.crypto.cryptoki,jdk.management,jdk.management.agent,jdk.charsets,jdk.localedata,jdk.zipfs --strip-debug --no-header-files --no-man-pages --compress zip-6 --output "build\custom-runtime"
+if errorlevel 1 (
+    echo [ERROR] jlink lightweight JRE creation failed.
+    pause
+    exit /b 1
+)
+
+echo [5/5] Cleaning previous release folder and packaging AlignCare.exe...
+if exist "release\AlignCare" (
+    rmdir /s /q "release\AlignCare" > nul 2>&1
+    ping 127.0.0.1 -n 2 > nul
+    if exist "release\AlignCare" (
+        echo [경고] release\AlignCare 폴더가 다른 프로그램이나 탐색기에서 열려 있어 삭제되지 않았습니다.
+        echo 해당 폴더를 열고 있는 탐색기 창을 닫고 다시 시도해주세요.
+    )
+)
+
+echo Packaging AlignCare.exe with optimized custom runtime and JVM parameters...
+"%JDK_BIN%\jpackage.exe" --name "AlignCare" --icon "icon.ico" --input "build\libs" --main-jar "scvposture.jar" --type app-image --dest "release" --runtime-image "build\custom-runtime" --java-options "-Dspring.profiles.active=prod -Xms64m -Xmx256m -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -XX:+UseG1GC"
+if errorlevel 1 (
+    echo [ERROR] jpackage packaging failed.
+    pause
+    exit /b 1
+)
+
+echo Refreshing Windows Explorer icon cache...
+ie4uinit.exe -show > nul 2>&1
+
+echo ===================================================
+echo [SUCCESS] 새 버전 패키징 완료!
+echo 실행 파일 위치: release\AlignCare\AlignCare.exe
+echo ===================================================
+echo [안내] package-app.bat은 새 버전 '설치/빌드' 스크립트입니다.
+echo 변경된 화면을 보려면 release\AlignCare\AlignCare.exe 를 실행해주세요!
+echo ===================================================
+pause

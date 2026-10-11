@@ -1,0 +1,376 @@
+package com.scv.posture.global.config;
+
+import com.sun.jna.platform.win32.User32;
+import com.sun.jna.platform.win32.WinDef;
+import com.sun.jna.platform.win32.WinDef.HWND;
+import com.sun.jna.platform.win32.WinUser;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import java.awt.*;
+import java.awt.image.BufferedImage;
+
+@Slf4j
+@Component
+public class AppSystemTray {
+
+    private static TrayIcon trayIcon;
+    private static SystemTray systemTray;
+    private static volatile boolean isInitialized = false;
+    private static HWND cachedAppHwnd = null;
+
+    private static volatile long lastWindowSearchTime = 0;
+
+    private static volatile boolean savedWasMaximized = false;
+    private static volatile int savedX = -1;
+    private static volatile int savedY = -1;
+    private static volatile int savedWidth = 1280;
+    private static volatile int savedHeight = 840;
+    private static volatile WinUser.WINDOWPLACEMENT savedPlacement = null;
+    private static volatile boolean trayNotificationShown = false;
+
+    static {
+        loadWindowStateFromFile();
+    }
+
+    public static boolean isSavedWasMaximized() {
+        return savedWasMaximized;
+    }
+
+    public static int getSavedX() {
+        return savedX;
+    }
+
+    public static int getSavedY() {
+        return savedY;
+    }
+
+    public static int getSavedWidth() {
+        return savedWidth;
+    }
+
+    public static int getSavedHeight() {
+        return savedHeight;
+    }
+
+    public static void setCachedAppHwnd(HWND hwnd) {
+        cachedAppHwnd = hwnd;
+    }
+
+    public static HWND getCachedAppHwnd() {
+        if (cachedAppHwnd != null && User32.INSTANCE.IsWindow(cachedAppHwnd)) {
+            return cachedAppHwnd;
+        }
+
+        long now = System.currentTimeMillis();
+        if (now - lastWindowSearchTime < 300) {
+            return cachedAppHwnd;
+        }
+        lastWindowSearchTime = now;
+
+        HWND found = findAppWindowHwnd();
+        if (found != null) {
+            cachedAppHwnd = found;
+        }
+        return cachedAppHwnd;
+    }
+
+    public static synchronized void init() {
+        if (isInitialized || GraphicsEnvironment.isHeadless() || !SystemTray.isSupported()) {
+            return;
+        }
+
+        try {
+            systemTray = SystemTray.getSystemTray();
+
+            // 32x32 crisp AlignCare icon
+            Image iconImage = createTrayIconImage();
+
+            PopupMenu popup = new PopupMenu();
+
+            MenuItem openItem = new MenuItem("AlignCare 열기");
+            openItem.setFont(new Font("Malgun Gothic", Font.BOLD, 12));
+            openItem.addActionListener(e -> restoreAppWindow());
+            popup.add(openItem);
+
+            MenuItem hideItem = new MenuItem("트레이로 최소화");
+            hideItem.setFont(new Font("Malgun Gothic", Font.PLAIN, 12));
+            hideItem.addActionListener(e -> hideAppWindow());
+            popup.add(hideItem);
+
+            popup.addSeparator();
+
+            MenuItem exitItem = new MenuItem("프로그램 완전 종료");
+            exitItem.setFont(new Font("Malgun Gothic", Font.PLAIN, 12));
+            exitItem.addActionListener(e -> exitApplication());
+            popup.add(exitItem);
+
+            trayIcon = new TrayIcon(iconImage, "AlignCare - 스마트 자세 교정 시스템 (실행 중)", popup);
+            trayIcon.setImageAutoSize(true);
+            
+            // 더블클릭 및 단일클릭(마우스 좌클릭) 모두 창 복원 지원
+            trayIcon.addActionListener(e -> restoreAppWindow());
+            trayIcon.addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override
+                public void mouseReleased(java.awt.event.MouseEvent e) {
+                    if (e.getButton() == java.awt.event.MouseEvent.BUTTON1) {
+                        restoreAppWindow();
+                    }
+                }
+            });
+
+            systemTray.add(trayIcon);
+            isInitialized = true;
+            log.info("[AppSystemTray] Windows System Tray icon registered successfully.");
+        } catch (Exception e) {
+            log.warn("[AppSystemTray] Failed to initialize System Tray: {}", e.getMessage());
+        }
+    }
+
+    public static void saveCurrentWindowState(HWND hwnd) {
+        if (hwnd == null || !User32.INSTANCE.IsWindow(hwnd)) return;
+        try {
+            boolean isMax = AppWindowCloseInterceptor.CustomUser32.INSTANCE.IsZoomed(hwnd);
+            savedWasMaximized = isMax;
+
+            WinUser.WINDOWPLACEMENT wp = new WinUser.WINDOWPLACEMENT();
+            WinDef.BOOL wpRes = User32.INSTANCE.GetWindowPlacement(hwnd, wp);
+            if (wpRes != null && wpRes.booleanValue()) {
+                savedPlacement = wp;
+                if (wp.showCmd == 3 /* SW_SHOWMAXIMIZED */) {
+                    savedWasMaximized = true;
+                }
+                if (wp.rcNormalPosition != null) {
+                    int w = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+                    int h = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+                    if (w > 200 && h > 200) {
+                        savedWidth = w;
+                        savedHeight = h;
+                        savedX = wp.rcNormalPosition.left;
+                        savedY = wp.rcNormalPosition.top;
+                    }
+                }
+            }
+
+            if (!isMax) {
+                WinDef.RECT rect = new WinDef.RECT();
+                if (User32.INSTANCE.GetWindowRect(hwnd, rect)) {
+                    int w = rect.right - rect.left;
+                    int h = rect.bottom - rect.top;
+                    if (w > 200 && h > 200) {
+                        savedWidth = w;
+                        savedHeight = h;
+                        savedX = rect.left;
+                        savedY = rect.top;
+                    }
+                }
+            }
+            persistWindowStateToFile(savedWasMaximized, savedX, savedY, savedWidth, savedHeight);
+            log.info("[AppSystemTray] Current window state saved (maximized={}, x={}, y={}, size={}x{}).",
+                    savedWasMaximized, savedX, savedY, savedWidth, savedHeight);
+        } catch (Exception e) {
+            log.warn("[AppSystemTray] Failed to save window state: {}", e.getMessage());
+        }
+    }
+
+    private static void persistWindowStateToFile(boolean isMax, int x, int y, int w, int h) {
+        try {
+            java.io.File dataDir = new java.io.File("data");
+            if (!dataDir.exists()) dataDir.mkdirs();
+            java.io.File file = new java.io.File(dataDir, "window-state.properties");
+            java.util.Properties props = new java.util.Properties();
+            props.setProperty("maximized", String.valueOf(isMax));
+            props.setProperty("x", String.valueOf(x));
+            props.setProperty("y", String.valueOf(y));
+            props.setProperty("width", String.valueOf(w));
+            props.setProperty("height", String.valueOf(h));
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(file)) {
+                props.store(fos, "AlignCare Window State");
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static void loadWindowStateFromFile() {
+        try {
+            java.io.File file = new java.io.File("data", "window-state.properties");
+            if (file.exists()) {
+                java.util.Properties props = new java.util.Properties();
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
+                    props.load(fis);
+                }
+                savedWasMaximized = Boolean.parseBoolean(props.getProperty("maximized", "false"));
+                savedX = Integer.parseInt(props.getProperty("x", "-1"));
+                savedY = Integer.parseInt(props.getProperty("y", "-1"));
+                savedWidth = Integer.parseInt(props.getProperty("width", "1280"));
+                savedHeight = Integer.parseInt(props.getProperty("height", "840"));
+                log.info("[AppSystemTray] Loaded window state from file: maximized={}, x={}, y={}, size={}x{}",
+                        savedWasMaximized, savedX, savedY, savedWidth, savedHeight);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static boolean hideAppWindow() {
+        try {
+            com.scv.posture.global.common.RootController.onWindowMinimized();
+            HWND hwnd = (cachedAppHwnd != null && User32.INSTANCE.IsWindow(cachedAppHwnd)) ? cachedAppHwnd : findAppWindowHwnd();
+            if (hwnd != null) {
+                cachedAppHwnd = hwnd;
+                // [이전 창 크기 기억] 숨기기 직전의 크기, 좌표 및 최대화 여부를 완벽히 저장
+                saveCurrentWindowState(hwnd);
+                User32.INSTANCE.ShowWindow(hwnd, WinUser.SW_HIDE);
+                log.info("[AppSystemTray] App window hidden to system tray.");
+                if (trayIcon != null && !trayNotificationShown) {
+                    trayNotificationShown = true;
+                    trayIcon.displayMessage(
+                            "AlignCare",
+                            "시스템 트레이로 최소화되었습니다.\n작업표시줄 우측 트레이 아이콘을 클릭하면 다시 열립니다.",
+                            TrayIcon.MessageType.INFO
+                    );
+                }
+                return true;
+            } else {
+                log.warn("[AppSystemTray] AlignCare window handle not found for hiding.");
+            }
+        } catch (Exception e) {
+            log.warn("[AppSystemTray] Error hiding window: {}", e.getMessage());
+        }
+        return false;
+    }
+
+    public static boolean restoreAppWindow() {
+        try {
+            com.scv.posture.global.common.RootController.onWindowRestored();
+            HWND hwnd = (cachedAppHwnd != null && User32.INSTANCE.IsWindow(cachedAppHwnd)) ? cachedAppHwnd : findAppWindowHwnd();
+            if (hwnd != null) {
+                cachedAppHwnd = hwnd;
+
+                // [번쩍임 방지 및 자연스러운 복원]
+                // 1. 창이 아직 숨겨진 상태에서 위치/크기를 먼저 설정 (화면에 보이기 전 조용히 세팅하여 크기변경 번쩍임 완전 제거)
+                if (!savedWasMaximized && savedWidth > 200 && savedHeight > 200 && savedX >= -100 && savedY >= -100) {
+                    User32.INSTANCE.SetWindowPos(
+                            hwnd,
+                            null,
+                            savedX, savedY, savedWidth, savedHeight,
+                            WinUser.SWP_NOZORDER | WinUser.SWP_NOACTIVATE
+                    );
+                } else if (savedPlacement != null) {
+                    try {
+                        User32.INSTANCE.SetWindowPlacement(hwnd, savedPlacement);
+                    } catch (Exception ignored) {}
+                }
+
+                // 2. 창 표시
+                if (savedWasMaximized) {
+                    User32.INSTANCE.ShowWindow(hwnd, 3 /* SW_SHOWMAXIMIZED */);
+                } else {
+                    User32.INSTANCE.ShowWindow(hwnd, WinUser.SW_SHOWNORMAL);
+                }
+
+                // 3. 포그라운드 활성화 (중복 SWP_SHOWWINDOW 리페인트 제거로 번쩍임 방지)
+                User32.INSTANCE.SetWindowPos(
+                        hwnd,
+                        new HWND(com.sun.jna.Pointer.createConstant(0)) /* HWND_TOP */,
+                        0, 0, 0, 0,
+                        WinUser.SWP_NOMOVE | WinUser.SWP_NOSIZE
+                );
+                User32.INSTANCE.BringWindowToTop(hwnd);
+                User32.INSTANCE.SetForegroundWindow(hwnd);
+                User32.INSTANCE.SetFocus(hwnd);
+
+                log.info("[AppSystemTray] App window restored to foreground (maximized={}, size={}x{}).",
+                        savedWasMaximized, savedWidth, savedHeight);
+                return true;
+            } else {
+                log.info("[AppSystemTray] Window not found, launching new window with remembered state...");
+                cachedAppHwnd = null;
+                AppWindowLauncher.launchStandaloneWindow("http://localhost:18080");
+                return true;
+            }
+        } catch (Exception e) {
+            log.warn("[AppSystemTray] Error restoring window: {}", e.getMessage());
+        }
+        return false;
+    }
+
+    public static void exitApplication() {
+        log.info("[AppSystemTray] User requested complete exit from tray.");
+        if (cachedAppHwnd != null && User32.INSTANCE.IsWindow(cachedAppHwnd)) {
+            saveCurrentWindowState(cachedAppHwnd);
+        }
+        if (trayIcon != null && systemTray != null) {
+            try {
+                systemTray.remove(trayIcon);
+            } catch (Exception ignored) {}
+        }
+        AppWindowLauncher.terminateBrowserProcess();
+        System.exit(0);
+    }
+
+    public static HWND findAppWindowHwnd() {
+        HWND[] visibleCandidate = new HWND[1];
+        HWND[] hiddenCandidate = new HWND[1];
+        try {
+            long browserPid = AppWindowLauncher.appProcess != null ? AppWindowLauncher.appProcess.pid() : 0;
+            User32.INSTANCE.EnumWindows((hwnd, data) -> {
+                char[] title = new char[512];
+                User32.INSTANCE.GetWindowText(hwnd, title, 512);
+                String titleStr = new String(title).trim();
+
+                char[] className = new char[256];
+                User32.INSTANCE.GetClassName(hwnd, className, 256);
+                String classStr = new String(className).trim();
+
+                com.sun.jna.ptr.IntByReference pidRef = new com.sun.jna.ptr.IntByReference();
+                User32.INSTANCE.GetWindowThreadProcessId(hwnd, pidRef);
+                int winPid = pidRef.getValue();
+
+                boolean pidMatch = (browserPid > 0 && winPid == (int) browserPid);
+                boolean titleMatch = titleStr.contains("AlignCare") && !titleStr.contains("Command") && !titleStr.contains("PowerShell");
+                boolean classMatch = classStr.contains("Chrome_WidgetWin_1");
+
+                if (classMatch && (titleMatch || pidMatch)) {
+                    boolean visible = User32.INSTANCE.IsWindowVisible(hwnd);
+                    if (visible && titleMatch) {
+                        visibleCandidate[0] = hwnd;
+                        return false; // 완벽히 일치하는 보이는 창 발견!
+                    } else if (visible && visibleCandidate[0] == null) {
+                        visibleCandidate[0] = hwnd;
+                    } else if (hiddenCandidate[0] == null) {
+                        hiddenCandidate[0] = hwnd;
+                    }
+                }
+                return true;
+            }, null);
+        } catch (Exception e) {
+            log.warn("[AppSystemTray] Error enumerating windows: {}", e.getMessage());
+        }
+        return visibleCandidate[0] != null ? visibleCandidate[0] : hiddenCandidate[0];
+    }
+
+    private static Image createTrayIconImage() {
+        int size = 32;
+        BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g2 = image.createGraphics();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+        // Circular blue background
+        g2.setColor(new Color(37, 99, 235)); // #2563eb
+        g2.fillOval(2, 2, size - 4, size - 4);
+
+        // Border ring
+        g2.setColor(new Color(96, 165, 250)); // #60a5fa
+        g2.setStroke(new BasicStroke(1.8f));
+        g2.drawOval(2, 2, size - 4, size - 4);
+
+        // Letter 'A' in center
+        g2.setColor(Color.WHITE);
+        g2.setFont(new Font("Segoe UI", Font.BOLD, 19));
+        FontMetrics fm = g2.getFontMetrics();
+        int x = (size - fm.stringWidth("A")) / 2;
+        int y = ((size - fm.getHeight()) / 2) + fm.getAscent() - 1;
+        g2.drawString("A", x, y);
+        g2.dispose();
+        return image;
+    }
+}
