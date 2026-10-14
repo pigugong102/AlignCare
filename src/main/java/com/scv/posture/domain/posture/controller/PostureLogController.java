@@ -33,4 +33,13 @@ public class PostureLogController {
         PostureDeleteResponseDto responseDto = postureStatsService.deleteRecentLogs(minutes);
         return ResponseEntity.ok(responseDto);
     }
+
+    // # 특정 날짜 범위 데이터 일괄 삭제 (달력 범위 삭제)
+    @DeleteMapping("/range")
+    public ResponseEntity<PostureDeleteResponseDto> deleteLogsByDateRange(
+            @RequestParam(name = "startDate") @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate startDate,
+            @RequestParam(name = "endDate") @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate endDate) {
+        PostureDeleteResponseDto responseDto = postureStatsService.deleteLogsByDateRange(startDate, endDate);
+        return ResponseEntity.ok(responseDto);
+    }
 }

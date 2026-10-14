@@ -6,7 +6,7 @@ echo ===================================================
 
 echo [1/5] Terminating running AlignCare and background processes...
 taskkill /f /im AlignCare.exe > nul 2>&1
-for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":18080" ^| findstr "LISTENING"') do taskkill /f /pid %%a > nul 2>&1
+for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":1808[0-9]" ^| findstr "LISTENING"') do taskkill /f /pid %%a > nul 2>&1
 ping 127.0.0.1 -n 2 > nul
 
 echo [2/5] Clearing browser application cache...
@@ -45,7 +45,7 @@ if exist "release\AlignCare" (
 )
 
 echo Packaging AlignCare.exe with optimized custom runtime and JVM parameters...
-"%JDK_BIN%\jpackage.exe" --name "AlignCare" --icon "icon.ico" --input "build\libs" --main-jar "scvposture.jar" --type app-image --dest "release" --runtime-image "build\custom-runtime" --java-options "-Dspring.profiles.active=prod -Xms64m -Xmx256m -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -XX:+UseG1GC"
+"%JDK_BIN%\jpackage.exe" --name "AlignCare" --icon "icon.ico" --input "build\libs" --main-jar "scvposture.jar" --type app-image --dest "release" --runtime-image "build\custom-runtime" --java-options "-Dspring.profiles.active=prod -Dapp.launch-window.enabled=true -Xms64m -Xmx256m -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -XX:+UseG1GC"
 if errorlevel 1 (
     echo [ERROR] jpackage packaging failed.
     pause

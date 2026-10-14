@@ -63,4 +63,26 @@ class ScvPostureApplicationTests {
         assertNotNull(stats);
         assertTrue(stats.getTotalCount() >= 1L);
     }
+
+    @Test
+    @DisplayName("달력 날짜 범위 기반 자세 측정 로그 일괄 삭제 검증")
+    void testDateRangeDelete() {
+        PostureLogRequestDto request = new PostureLogRequestDto();
+        request.setVisionAngle(15.0);
+        request.setSensorAngle(14.0);
+        request.setPostureStatus("BAD");
+        request.setVibrationTriggered(true);
+        request.setVibrationLevel(3);
+
+        postureLogService.savePostureLog(request);
+
+        java.time.LocalDate today = java.time.LocalDate.now();
+        com.scv.posture.domain.posture.dto.response.PostureDeleteResponseDto deleteResult =
+                postureStatsService.deleteLogsByDateRange(today, today);
+
+        assertNotNull(deleteResult);
+        assertTrue(deleteResult.getDeletedCount() >= 1);
+        assertEquals(today.toString(), deleteResult.getStartDate());
+        assertEquals(today.toString(), deleteResult.getEndDate());
+    }
 }

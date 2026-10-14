@@ -40,6 +40,14 @@ public class RootController {
     @org.springframework.beans.factory.annotation.Value("${app.launch-window.enabled:false}")
     private boolean isProdWindow;
 
+    @GetMapping("/api/app/environment")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> getEnvironment() {
+        Map<String, Object> env = new LinkedHashMap<>();
+        env.put("standaloneApp", isProdWindow);
+        return ResponseEntity.ok(env);
+    }
+
     private static volatile long lastPingTime = System.currentTimeMillis();
     private static volatile boolean monitorStarted = false;
     private static final java.util.List<org.springframework.web.servlet.mvc.method.annotation.SseEmitter> sseEmitters = new java.util.concurrent.CopyOnWriteArrayList<>();

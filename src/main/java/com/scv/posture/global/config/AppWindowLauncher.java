@@ -30,14 +30,27 @@ public class AppWindowLauncher {
     @Value("${app.launch-window.enabled:false}")
     private boolean launchWindowEnabled;
 
+    @Value("${app.open-browser.enabled:false}")
+    private boolean openBrowserEnabled;
+
     @Value("${server.port:18080}")
     private int serverPort;
+
+    @EventListener(org.springframework.boot.web.context.WebServerInitializedEvent.class)
+    public void onWebServerInitialized(org.springframework.boot.web.context.WebServerInitializedEvent event) {
+        this.serverPort = event.getWebServer().getPort();
+        AppSystemTray.setCurrentServerPort(this.serverPort);
+        log.info("[AppWindowLauncher] Web server listening on actual port: {}", this.serverPort);
+    }
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
         if (!launchWindowEnabled) {
-            log.info("[AppWindowLauncher] Standalone app window launch is disabled (dev profile or property off).");
+            log.info("[AppWindowLauncher] Standalone app window launch is disabled (dev/web mode).");
             AppSplashWindow.close();
+            if (openBrowserEnabled) {
+                openStandardBrowser("http://localhost:" + serverPort);
+            }
             return;
         }
 
@@ -56,6 +69,20 @@ public class AppWindowLauncher {
                 AppSplashWindow.close();
             }
         }, "app-window-launcher-thread").start();
+    }
+
+    public static void openStandardBrowser(String targetUrl) {
+        new Thread(() -> {
+            try {
+                Thread.sleep(300);
+                if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                    log.info("[AppWindowLauncher] Opening standard web browser tab: {}", targetUrl);
+                    Desktop.getDesktop().browse(new URI(targetUrl));
+                }
+            } catch (Exception e) {
+                log.warn("[AppWindowLauncher] Failed to open standard browser tab: {}", e.getMessage());
+            }
+        }, "standard-browser-thread").start();
     }
 
     public static void launchStandaloneWindow(String targetUrl) {
@@ -101,6 +128,16 @@ public class AppWindowLauncher {
 
                     appProcess = process;
                     AppSystemTray.setCachedAppHwnd(null);
+
+                    // 창 프로세스 종료 시 백엔드 즉시 종료 (30초 지연 방지)
+                    process.onExit().thenAccept(p -> {
+                        log.info("[AppWindowLauncher] Standalone app window terminated (PID: {}). Exiting immediately.", p.pid());
+                        try {
+                            AppSystemTray.saveCurrentWindowState(AppSystemTray.getCachedAppHwnd());
+                        } catch (Exception ignored) {}
+                        System.exit(0);
+                    });
+
                     log.info("[AppWindowLauncher] Dedicated app window launched with PID: {}, remembered maximized={}",
                             process.pid(), AppSystemTray.isSavedWasMaximized());
                     return;

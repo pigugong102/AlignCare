@@ -28,6 +28,15 @@ public class AppSystemTray {
     private static volatile int savedHeight = 840;
     private static volatile WinUser.WINDOWPLACEMENT savedPlacement = null;
     private static volatile boolean trayNotificationShown = false;
+    private static volatile int currentServerPort = 18080;
+
+    public static void setCurrentServerPort(int port) {
+        currentServerPort = port;
+    }
+
+    public static int getCurrentServerPort() {
+        return currentServerPort;
+    }
 
     static {
         loadWindowStateFromFile();
@@ -283,7 +292,7 @@ public class AppSystemTray {
             } else {
                 log.info("[AppSystemTray] Window not found, launching new window with remembered state...");
                 cachedAppHwnd = null;
-                AppWindowLauncher.launchStandaloneWindow("http://localhost:18080");
+                AppWindowLauncher.launchStandaloneWindow("http://localhost:" + currentServerPort);
                 return true;
             }
         } catch (Exception e) {

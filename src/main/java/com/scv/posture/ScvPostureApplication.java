@@ -2,45 +2,73 @@ package com.scv.posture;
 
 import com.scv.posture.global.config.AppSplashWindow;
 import com.scv.posture.global.config.AppWindowLauncher;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 
+@Slf4j
 @SpringBootApplication
 public class ScvPostureApplication {
 
-    private static final int DEFAULT_PORT = 18080;
+    private static final int BASE_PORT = 18080;
+    private static final int MAX_PORT_SEARCH = 10; // 업계 표준 탐색 범위: 18080 ~ 18089
 
     public static void main(String[] args) {
         System.setProperty("java.awt.headless", "false");
-        boolean isProd = "prod".equalsIgnoreCase(System.getProperty("spring.profiles.active"));
+        boolean isStandaloneApp = Boolean.parseBoolean(System.getProperty("app.launch-window.enabled", "false"));
 
-        // # 1. 이미 앱이 실행 중인 경우: 기존 백그라운드/트레이 창 활성화 요청 후 중복 인스턴스는 즉시 종료
-        if (isServerAlreadyRunning(DEFAULT_PORT)) {
-            boolean restored = requestRestoreExistingInstance(DEFAULT_PORT);
-            if (!restored && isProd) {
-                AppWindowLauncher.launchStandaloneWindow("http://localhost:" + DEFAULT_PORT);
+        // # 1. 배포된 데스크톱 앱(AlignCare.exe)인 경우: 기존 인스턴스가 실행 중이면 창 복원 후 즉시 종료
+        if (isStandaloneApp && isServerAlreadyRunning(BASE_PORT)) {
+            boolean restored = requestRestoreExistingInstance(BASE_PORT);
+            if (restored) {
+                log.info("[ScvPostureApplication] Existing app instance restored on port {}. Exiting duplicate process.", BASE_PORT);
+                System.exit(0);
+                return;
             }
-            System.exit(0);
-            return;
         }
 
-        // # 2. 최초 기동 시에만 깔끔한 스플래시 화면 표시
-        if (isProd) {
+        // # 2. 포트 사용 가능 여부 탐색 (18080 -> 18081 -> 18082 ... 최대 10개)
+        int selectedPort = allocateAvailablePort(BASE_PORT, MAX_PORT_SEARCH);
+        System.setProperty("server.port", String.valueOf(selectedPort));
+        log.info("[ScvPostureApplication] Allocated available port: {}", selectedPort);
+
+        // # 3. 배포된 데스크톱 앱(AlignCare.exe)일 때만 스플래시 화면 표시
+        if (isStandaloneApp) {
             AppSplashWindow.show();
         }
 
         try {
             SpringApplication.run(ScvPostureApplication.class, args);
         } catch (Throwable t) {
-            // # 3. 기동 실패 시 로딩바가 멈춰있지 않도록 즉각 닫고 종료
-            AppSplashWindow.close();
-            if (isServerAlreadyRunning(DEFAULT_PORT)) {
-                requestRestoreExistingInstance(DEFAULT_PORT);
+            if (isStandaloneApp) {
+                AppSplashWindow.close();
+                System.exit(0);
             }
-            System.exit(0);
+            throw t;
+        }
+    }
+
+    private static int allocateAvailablePort(int basePort, int maxAttempts) {
+        for (int i = 0; i < maxAttempts; i++) {
+            int port = basePort + i;
+            if (isPortAvailable(port)) {
+                return port;
+            }
+        }
+        throw new IllegalStateException("포트 " + basePort + " ~ " + (basePort + maxAttempts - 1) + "가 모두 사용 중입니다.");
+    }
+
+    private static boolean isPortAvailable(int port) {
+        try (ServerSocket ss = new ServerSocket()) {
+            ss.setReuseAddress(false);
+            ss.bind(new InetSocketAddress("127.0.0.1", port));
+            return true;
+        } catch (Exception e) {
+            return false;
         }
     }
 

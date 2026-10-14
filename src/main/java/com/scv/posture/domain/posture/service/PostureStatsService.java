@@ -128,6 +128,26 @@ public class PostureStatsService {
         return PostureDeleteResponseDto.success(deletedCount, minutes);
     }
 
+    // # 특정 날짜 범위 데이터 일괄 삭제 (달력 범위 삭제)
+    @Transactional
+    public PostureDeleteResponseDto deleteLogsByDateRange(LocalDate startDate, LocalDate endDate) {
+        if (startDate == null || endDate == null) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "시작 날짜와 종료 날짜는 필수입니다.");
+        }
+        if (startDate.isAfter(endDate)) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "시작 날짜는 종료 날짜보다 이전이어야 합니다.");
+        }
+
+        LocalDateTime start = startDate.atStartOfDay();
+        LocalDateTime end = endDate.atTime(LocalTime.MAX);
+
+        int deletedCount = postureLogRepository.deleteByTimestampBetweenBulk(start, end);
+
+        log.info("Deleted posture logs by date range [{} ~ {}]. Count: {}", start, end, deletedCount);
+
+        return PostureDeleteResponseDto.successRange(deletedCount, startDate.toString(), endDate.toString());
+    }
+
     // # 시간 단위 문자열 변환
     private String formatSeconds(long seconds) {
         long hours = seconds / 3600;
