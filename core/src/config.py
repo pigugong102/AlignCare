@@ -2,10 +2,14 @@
 # 0. 판정 임계치 및 설정값 관리 모듈
 # ==========================================
 
-# 카메라 해상도 및 FPS 설정 (AlignCare 16:9 와이드 화면비 적용)
-CAM_WIDTH = 1280
-CAM_HEIGHT = 720
+# 카메라 하드웨어 캡처 해상도 (640x480: 하드웨어 고속 30 FPS 전송 유지)
+CAM_WIDTH = 640
+CAM_HEIGHT = 480
 CAM_FPS = 30
+
+# AlignCare 데스크톱 창(Java AppSystemTray: 1280x840) 내부 #videoContainer(1168x620) 맞춤 화면비
+# 16:9(1.777)보다 가로로 약 6% 더 긴 1.884 화면비 적용 (좌우 여백 완전 제거)
+TARGET_ASPECT_RATIO = 1168 / 620  # 1.8838...
 
 # 랜드마크 스무딩 필터 설정 (Jitter 및 미세 떨림 억제)
 FILTER_METHOD = 'EMA'  # 'EMA' 또는 'ONE_EURO'
