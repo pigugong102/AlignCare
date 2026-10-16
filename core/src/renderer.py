@@ -29,6 +29,7 @@ class DualViewRenderer:
         elif view_mode == "DUAL":
             cam_canvas = frame.copy()
             skel_canvas = np.zeros((h, w, c), dtype=np.uint8)
+            # DUAL 모드 호환 지원
             if show_landmarks and landmarks_data and landmarks_data.get('points'):
                 self._draw_skeleton(cam_canvas, landmarks_data['points'])
                 self._draw_skeleton(skel_canvas, landmarks_data['points'])
@@ -75,6 +76,7 @@ class DualViewRenderer:
         """HUD 정보창 렌더링"""
         text_list = [status_texts] if isinstance(status_texts, str) else (status_texts or []).copy()
         
+        # 관절 포인트 On/Off 상태 가이드 라인 추가
         pts_label = "ON" if show_landmarks else "OFF"
         text_list.append(f"Joint Points: {pts_label} (Toggle: 's')")
         
@@ -85,9 +87,11 @@ class DualViewRenderer:
         y_pos = 75
         for i, text in enumerate(text_list):
             if text.startswith("SCORE:"):
+                # 점수 대형 폰트 강조
                 cv2.putText(canvas, text, (20, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.75, status_color, 2, cv2.LINE_AA)
                 y_pos += 30
             elif "Joint Points:" in text:
+                # 관절 포인트 상태 표시
                 badge_color = (0, 255, 128) if show_landmarks else (180, 180, 180)
                 cv2.putText(canvas, text, (20, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.43, badge_color, 1, cv2.LINE_AA)
                 y_pos += 22

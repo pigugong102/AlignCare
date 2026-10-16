@@ -162,6 +162,8 @@ public class VisionProcessManager {
     private String findPythonExecutable() {
         String username = System.getProperty("user.name");
         String[] pythonCandidates = {
+                new File(".venv/Scripts/python.exe").getAbsolutePath(),
+                new File("core/.venv/Scripts/python.exe").getAbsolutePath(),
                 "C:\\Users\\" + username + "\\anaconda3\\envs\\py311\\python.exe",
                 "C:\\Users\\" + username + "\\anaconda3\\python.exe",
                 "python",
