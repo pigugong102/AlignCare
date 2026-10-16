@@ -35,7 +35,11 @@ class PostureLogSender:
         self.last_sent_time = curr_time
 
         # 1. 상태 판정
-        if landmarks_data is None:
+        if (
+            landmarks_data is None 
+            or not landmarks_data.get('is_tracking_ok', True) 
+            or landmarks_data.get('is_out_of_bounds', False)
+        ):
             posture_status = "UNDETECTED"
             vision_angle = 0.0
             vibration_triggered = False
@@ -45,7 +49,7 @@ class PostureLogSender:
             vision_angle = 0.0
             vibration_triggered = False
             vibration_level = 0
-        elif len(issues) > 0:
+        elif issues and len(issues) > 0:
             posture_status = "BAD"
             vibration_triggered = True
             vibration_level = min(5, max(1, len(issues) * 2))
