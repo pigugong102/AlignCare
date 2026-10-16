@@ -29,8 +29,12 @@ if errorlevel 1 (
     exit /b 1
 )
 
+:: Conda 가상환경에서 누락되는 C-Runtime DLL(ffi.dll 등 _ctypes 필수 파일) 자동 동기화
+"%PYTHON_EXE%" -c "import sys, shutil, os, glob; lib_bin = os.path.join(sys.base_prefix, 'Library', 'bin'); [shutil.copy(f, target) for target in ['dist/scv-core/_internal', 'dist/scv-core'] if os.path.isdir(target) for f in glob.glob(os.path.join(lib_bin, '*.dll')) if os.path.isdir(lib_bin)]"
+
 echo [3/3] Build complete!
 echo Output folder: dist\scv-core\
 echo Executable: dist\scv-core\scv-core.exe
 echo ========================================================
 pause
+

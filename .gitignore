@@ -64,3 +64,4 @@ core/.idea/
 venv/
 .venv/
 env/
+*.spec
