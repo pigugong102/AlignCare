@@ -4,6 +4,26 @@ echo ===================================================
 echo [AlignCare] Windows Standalone App (.exe) Packaging
 echo ===================================================
 
+:: [0/5] Detecting and configuring JAVA_HOME
+if not defined JAVA_HOME (
+    if exist "%USERPROFILE%\.jdks\ms-21.0.11" (
+        set "JAVA_HOME=%USERPROFILE%\.jdks\ms-21.0.11"
+    ) else if exist "%USERPROFILE%\.jdks\openjdk-26.0.1" (
+        set "JAVA_HOME=%USERPROFILE%\.jdks\openjdk-26.0.1"
+    ) else if exist "C:\Program Files\Java\jdk-22" (
+        set "JAVA_HOME=C:\Program Files\Java\jdk-22"
+    ) else if exist "C:\Program Files\Java\jdk-21" (
+        set "JAVA_HOME=C:\Program Files\Java\jdk-21"
+    ) else if exist "C:\Program Files\Java\jdk-17" (
+        set "JAVA_HOME=C:\Program Files\Java\jdk-17"
+    )
+)
+
+if defined JAVA_HOME (
+    set "PATH=%JAVA_HOME%\bin;%PATH%"
+    set "JDK_BIN=%JAVA_HOME%\bin"
+)
+
 echo [1/5] Terminating running AlignCare and background processes...
 taskkill /f /im AlignCare.exe > nul 2>&1
 taskkill /f /im scv-core.exe > nul 2>&1
@@ -23,9 +43,9 @@ if errorlevel 1 (
 )
 
 echo [4/5] Building lightweight JRE runtime via jlink (stripping debug, headers, docs with zip compression)...
-set "JDK_BIN=C:\Program Files\Java\jdk-22\bin"
-if defined JAVA_HOME (
+if not defined JDK_BIN (
     if exist "%JAVA_HOME%\bin\jlink.exe" set "JDK_BIN=%JAVA_HOME%\bin"
+    if not defined JDK_BIN if exist "C:\Program Files\Java\jdk-22\bin" set "JDK_BIN=C:\Program Files\Java\jdk-22\bin"
 )
 
 if exist "build\custom-runtime" rmdir /s /q "build\custom-runtime" > nul 2>&1
