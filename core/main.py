@@ -42,16 +42,16 @@ def main():
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAM_HEIGHT)
     cap.set(cv2.CAP_PROP_FPS, CAM_FPS)
     
-    view_modes = ["DUAL", "CAM", "SKELETON"]
-    mode_idx = 0
-    view_mode = view_modes[mode_idx]
+    # 유저 화면 모드: 단일 웹캠 뷰(CAM 뷰) 및 관절 포인트 On/Off
+    view_mode = "CAM"
+    show_landmarks = True
     
     print("=" * 68)
-    print(" [SCV-CORE] 실시간 자세 모니터링 시스템 시작")
+    print(" [SCV-CORE] 실시간 자세 모니터링 시스템 시작 (단일 CAM 뷰)")
     print(f" - 데이터 백엔드: http://127.0.0.1:{args.port}/api/posture/log")
     print(f" - 웹캠 스트리밍: http://localhost:{args.stream_port}/video_feed")
+    print(" - 's' 키 : 관절 포인트(스켈레톤) 표시 On / Off")
     print(" - 'c' 키 : 캘리브레이션 (준비 3초 후 5초간 영점 수집)")
-    print(" - 'v' 키 : 뷰 모드 토글 (DUAL ↔ CAM ↔ SKELETON)")
     print(" - '1' 키 : 민감도 [강 (HIGH)] - 엄격 모드")
     print(" - '2' 키 : 민감도 [중 (MEDIUM)] - 기본 권장")
     print(" - '3' 키 : 민감도 [약 (LOW)] - 완화 모드")
@@ -72,8 +72,15 @@ def main():
             # 2. Analyzer 연산 (3초 시간 버퍼 판정 및 100점 스코어러 연동)
             issues, metrics, is_facing_side, status_texts, status_color = analyzer.evaluate(landmarks_data)
             
-            # 3. Renderer 렌더링 (실시간 점수 및 버퍼 카운트다운 HUD 표출)
-            output_frame = renderer.render(frame, view_mode, landmarks_data, status_texts, status_color)
+            # 3. Renderer 렌더링 (단일 CAM 뷰 + 관절 포인트 On/Off)
+            output_frame = renderer.render(
+                frame=frame,
+                view_mode=view_mode,
+                landmarks_data=landmarks_data,
+                status_texts=status_texts,
+                status_color=status_color,
+                show_landmarks=show_landmarks
+            )
             
             # 4. 앱(HTML <img>) 스트리밍 프레임 갱신 (포트 28080)
             if streamer is not None:
@@ -91,9 +98,9 @@ def main():
                     break
                 elif key == ord('c'):
                     analyzer.request_calibration()
-                elif key == ord('v'):
-                    mode_idx = (mode_idx + 1) % len(view_modes)
-                    view_mode = view_modes[mode_idx]
+                elif key == ord('s'):
+                    show_landmarks = not show_landmarks
+                    print(f"[관절 포인트] {'ON (표시)' if show_landmarks else 'OFF (숨김)'}")
                 elif key == ord('1'):
                     analyzer.set_sensitivity('high')
                 elif key == ord('2'):
