@@ -6,5 +6,9 @@ echo - 스트리밍 주소: http://localhost:28080/video_feed
 echo - 백엔드 연동: http://127.0.0.1:18080/api/posture/log
 echo ========================================================
 cd core
-python main.py
+if exist "C:\Users\%USERNAME%\anaconda3\envs\py311\python.exe" (
+    "C:\Users\%USERNAME%\anaconda3\envs\py311\python.exe" main.py
+) else (
+    python main.py
+)
 pause

@@ -160,9 +160,10 @@ public class VisionProcessManager {
     }
 
     private String findPythonExecutable() {
-        // 우선 시스템 anaconda 또는 표준 python 경로 확인
+        String username = System.getProperty("user.name");
         String[] pythonCandidates = {
-                "C:\\Users\\" + System.getProperty("user.name") + "\\anaconda3\\python.exe",
+                "C:\\Users\\" + username + "\\anaconda3\\envs\\py311\\python.exe",
+                "C:\\Users\\" + username + "\\anaconda3\\python.exe",
                 "python",
                 "py"
         };
@@ -174,19 +175,18 @@ public class VisionProcessManager {
                         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                         .redirectError(ProcessBuilder.Redirect.DISCARD)
                         .start();
-                if (!checkVer.waitFor(1000, java.util.concurrent.TimeUnit.MILLISECONDS) || checkVer.exitValue() != 0) {
+                if (!checkVer.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS) || checkVer.exitValue() != 0) {
                     continue;
                 }
 
-                // 2. 필수 라이브러리(mediapipe, cv2) 설치 여부 검증
-                Process checkLibs = new ProcessBuilder(candidate, "-c", "import mediapipe, cv2")
+                // 2. 필수 라이브러리(mediapipe.solutions, cv2, flask) 설치 여부 검증
+                Process checkLibs = new ProcessBuilder(candidate, "-c", "import mediapipe as mp, cv2, flask; _ = mp.solutions.pose")
                         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                         .redirectError(ProcessBuilder.Redirect.DISCARD)
                         .start();
-                if (checkLibs.waitFor(2000, java.util.concurrent.TimeUnit.MILLISECONDS) && checkLibs.exitValue() == 0) {
+                if (checkLibs.waitFor(3000, java.util.concurrent.TimeUnit.MILLISECONDS) && checkLibs.exitValue() == 0) {
+                    log.info("[VisionProcessManager] Verified working Python environment: {}", candidate);
                     return candidate;
-                } else {
-                    log.info("[VisionProcessManager] Python '{}' found, but mediapipe/cv2 is not installed. Run 'pip install -r core/requirements.txt' to enable auto-start.", candidate);
                 }
             } catch (Exception ignored) {}
         }
