@@ -1,4 +1,22 @@
+import os
 import sys
+
+# Windows 콘솔 UTF-8 입출력 인코딩 보장 (cp949 문자 깨짐 및 인코딩 오류 방지)
+if sys.platform.startswith('win'):
+    import io
+    if hasattr(sys.stdout, 'buffer'):
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
+    if hasattr(sys.stderr, 'buffer'):
+        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+
+# TensorFlow Lite 및 MediaPipe / absl C++ 불필요 콘솔 경고 음소거
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
+os.environ['GLOG_minloglevel'] = '3'
+os.environ['ABSL_LOG_LEVEL'] = 'error'
+
+import warnings
+warnings.filterwarnings('ignore')
+
 import argparse
 import cv2
 from src.config import *
