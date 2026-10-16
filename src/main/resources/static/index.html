@@ -1243,55 +1243,106 @@
 
         // # 파이썬 MJPEG 스트리밍 (Port 28080)
         let isWebcamStreaming = false;
+        let isWebcamStarting = false;
         const PYTHON_STREAM_URL = 'http://localhost:28080/video_feed';
 
-        // # 웹캠 스트리밍 토글
-        function toggleWebcam() {
+        // # 웹캠 스트리밍 토글 (카메라 켜기 시 파이썬 백그라운드 구동 및 연결)
+        async function toggleWebcam() {
+            if (isWebcamStarting) return;
+
             const img = document.getElementById('webcamStreamImg');
             const placeholder = document.getElementById('cameraPlaceholder');
             const btnText = document.getElementById('webcamBtnText');
 
             if (isWebcamStreaming) {
-                // 스트리밍 끄기
+                // 스트리밍 및 파이썬 엔진 끄기
                 isWebcamStreaming = false;
+                btnText.innerText = '카메라 끄는 중...';
                 img.onload = null;
                 img.onerror = null;
                 img.removeAttribute('src');
                 img.classList.add('hidden');
                 placeholder.classList.remove('hidden');
-                btnText.innerText = '카메라 켜기';
-                showToast('카메라 스트림이 종료되었습니다.');
-            } else {
-                // 스트리밍 켜기
-                isWebcamStreaming = true;
-                btnText.innerText = '카메라 끄기';
 
-                // 에러 발생 핸들러 (파이썬 서버가 꺼져 있거나 연결 실패 시)
-                img.onerror = () => {
-                    if (!isWebcamStreaming) return;
-                    console.error('파이썬 스트리밍 서버(포트 28080) 연결 실패');
-                    showToast('파이썬 스트리밍 서버(포트 28080)에 연결할 수 없습니다. 파이썬 서버가 실행 중인지 확인해주세요.', 'error');
+                try {
+                    await fetch('/api/vision/stop', { method: 'POST' });
+                } catch (e) {
+                    console.warn('카메라 종료 요청 중 오류:', e);
+                } finally {
+                    btnText.innerText = '카메라 켜기';
+                    showToast('카메라 및 비전 엔진이 종료되었습니다.');
+                }
+            } else {
+                // 파이썬 엔진 구동 및 스트리밍 켜기
+                isWebcamStarting = true;
+                btnText.innerText = '카메라 켜는 중...';
+                showToast('카메라 엔진을 시작하고 있습니다 (약 1~2초 소요)...');
+
+                try {
+                    const startRes = await fetch('/api/vision/start', { method: 'POST' });
+                    const startData = await startRes.json();
+                    if (!startData.success && !startData.running) {
+                        throw new Error('파이썬 엔진 시작 실패');
+                    }
+
+                    // 스트리밍 포트(28080)가 준비될 때까지 대기 폴링 (최대 12초)
+                    let ready = false;
+                    for (let i = 0; i < 30; i++) {
+                        await new Promise(r => setTimeout(r, 400));
+                        try {
+                            const statusRes = await fetch('/api/vision/status');
+                            const statusData = await statusRes.json();
+                            if (statusData.streamReady) {
+                                ready = true;
+                                break;
+                            }
+                        } catch (err) {}
+                    }
+
+                    if (!ready) {
+                        throw new Error('스트리밍 서버 응답 대기 시간 초과');
+                    }
+
+                    // 스트리밍 이미지 연결
+                    isWebcamStreaming = true;
+                    btnText.innerText = '카메라 끄기';
+                    img.classList.remove('hidden');
+                    placeholder.classList.add('hidden');
+
+                    img.onerror = () => {
+                        if (!isWebcamStreaming) return;
+                        console.error('카메라 스트림 중단 감지');
+                        isWebcamStreaming = false;
+                        img.removeAttribute('src');
+                        img.classList.add('hidden');
+                        placeholder.classList.remove('hidden');
+                        btnText.innerText = '카메라 켜기';
+                        showToast('카메라 연결이 중단되었습니다.', 'error');
+                    };
+
+                    img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
+                    showToast('카메라가 연결되어 자세 모니터링을 시작합니다!');
+
+                } catch (err) {
+                    console.error('카메라 켜기 실패:', err);
+                    showToast('카메라를 켜지 못했습니다. 파이썬 환경을 확인해주세요.', 'error');
                     isWebcamStreaming = false;
                     img.removeAttribute('src');
                     img.classList.add('hidden');
                     placeholder.classList.remove('hidden');
                     btnText.innerText = '카메라 켜기';
-                };
-
-                img.onload = () => {
-                    if (isWebcamStreaming) {
-                        img.classList.remove('hidden');
-                        placeholder.classList.add('hidden');
-                    }
-                };
-
-                // 연결 시작 (타임스탬프로 캐시 방지)
-                img.classList.remove('hidden');
-                placeholder.classList.add('hidden');
-                img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
-                showToast('파이썬 스트리밍 서버(28080)에 연결하는 중입니다...');
+                } finally {
+                    isWebcamStarting = false;
+                }
             }
         }
+
+        // 창 닫힘/새로고침 시 파이썬 카메라 엔진 자동 종료
+        window.addEventListener('beforeunload', () => {
+            if (isWebcamStreaming) {
+                navigator.sendBeacon('/api/vision/stop');
+            }
+        });
 
         // ==========================================
         // # ESP32 블루투스 시리얼 & 가상 센서 연동

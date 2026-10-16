@@ -17,7 +17,7 @@ public class VisionProcessManager {
 
     public static volatile Process visionProcess = null;
 
-    @Value("${app.vision-core.auto-start:true}")
+    @Value("${app.vision-core.auto-start:false}")
     private boolean autoStart;
 
     @Value("${server.port:18080}")
@@ -31,7 +31,7 @@ public class VisionProcessManager {
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
         if (!autoStart) {
-            log.info("[VisionProcessManager] Vision AI auto-start is disabled via config.");
+            log.info("[VisionProcessManager] Vision AI auto-start is disabled by default. Waiting for camera start request.");
             return;
         }
 
@@ -39,20 +39,27 @@ public class VisionProcessManager {
         new Thread(this::startVisionProcess, "vision-process-starter").start();
     }
 
-    public synchronized void startVisionProcess() {
+    public static synchronized boolean isRunning() {
+        return visionProcess != null && visionProcess.isAlive();
+    }
+
+    public synchronized boolean startVisionProcess() {
         if (visionProcess != null && visionProcess.isAlive()) {
             log.info("[VisionProcessManager] Vision process is already running (PID: {}).", visionProcess.pid());
-            return;
+            return true;
         }
 
         try {
+            // 시작 전 혹시 모를 잔류 28080 프로세스 정리
+            cleanupPort(28080);
+
             List<String> command = resolveVisionCommand(serverPort);
             if (command == null || command.isEmpty()) {
-                log.info("[VisionProcessManager] No Python or scv-core executable found. Skipping auto-start.");
-                return;
+                log.warn("[VisionProcessManager] No Python or scv-core executable found. Cannot start vision process.");
+                return false;
             }
 
-            log.info("[VisionProcessManager] Starting vision AI engine with command: {}", command);
+            log.info("[VisionProcessManager] Starting vision AI engine (headless) with command: {}", command);
             ProcessBuilder pb = new ProcessBuilder(command);
             
             // 작업 디렉토리 설정 (core 폴더가 존재하면 core/ 내부로 설정)
@@ -74,18 +81,21 @@ public class VisionProcessManager {
                 log.info("[VisionProcessManager] Vision AI process terminated with exit code: {}", exitCode);
             });
 
+            return true;
         } catch (Exception e) {
             log.warn("[VisionProcessManager] Failed to start vision process: {}", e.getMessage());
+            return false;
         }
     }
 
     public static synchronized void stopVisionProcess() {
-        if (visionProcess != null && visionProcess.isAlive()) {
+        if (visionProcess != null) {
             try {
                 log.info("[VisionProcessManager] Stopping vision AI process (PID: {})...", visionProcess.pid());
+                visionProcess.descendants().forEach(ProcessHandle::destroyForcibly);
                 visionProcess.destroy();
-                // 1.5초 대기 후 강제 종료
-                if (!visionProcess.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                // 1초 대기 후 강제 종료
+                if (!visionProcess.waitFor(1000, java.util.concurrent.TimeUnit.MILLISECONDS)) {
                     visionProcess.destroyForcibly();
                 }
             } catch (Exception ignored) {
@@ -94,7 +104,7 @@ public class VisionProcessManager {
             }
         }
 
-        // 윈도우 환경: 잔류 scv-core.exe 프로세스 완전 정리
+        // 윈도우 환경: 잔류 scv-core.exe 및 28080 포트 점유 프로세스 완전 정리 (웹캠 장치 즉시 반환)
         try {
             String os = System.getProperty("os.name", "").toLowerCase();
             if (os.contains("win")) {
@@ -102,6 +112,21 @@ public class VisionProcessManager {
                         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                         .redirectError(ProcessBuilder.Redirect.DISCARD)
                         .start();
+                cleanupPort(28080);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static void cleanupPort(int port) {
+        try {
+            String os = System.getProperty("os.name", "").toLowerCase();
+            if (os.contains("win")) {
+                String cmd = String.format("for /f \"tokens=5\" %%a in ('netstat -aon ^| findstr :%d ^| findstr LISTENING') do taskkill /f /pid %%a", port);
+                Process p = new ProcessBuilder("cmd.exe", "/c", cmd)
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start();
+                p.waitFor(1000, java.util.concurrent.TimeUnit.MILLISECONDS);
             }
         } catch (Exception ignored) {}
     }
@@ -131,6 +156,7 @@ public class VisionProcessManager {
                 cmd.add(exeFile.getAbsolutePath());
                 cmd.add("--port");
                 cmd.add(String.valueOf(port));
+                cmd.add("--headless"); // UI 앱 스트리밍 전용 (OpenCV 창 비활성화)
                 return cmd;
             }
         }
@@ -152,6 +178,7 @@ public class VisionProcessManager {
                 cmd.add(scriptPath);
                 cmd.add("--port");
                 cmd.add(String.valueOf(port));
+                cmd.add("--headless"); // UI 앱 스트리밍 전용 (OpenCV 창 비활성화)
                 return cmd;
             }
         }
