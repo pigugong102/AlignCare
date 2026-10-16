@@ -444,7 +444,7 @@
 
                     <!-- # 카메라 뷰포트 -->
                     <div id="videoContainer" class="relative w-full aspect-video max-h-[620px] bg-black rounded-xl overflow-hidden flex items-center justify-center border border-zinc-800 transition-all shadow-inner">
-                        <video id="webcamVideo" class="w-full h-full object-cover mirror-video hidden" autoplay playsinline muted></video>
+                        <img id="webcamStreamImg" class="w-full h-full object-contain hidden" alt="실시간 카메라 스트림">
 
                         <!-- # 카메라 꺼짐 안내 -->
                         <div id="cameraPlaceholder" class="flex flex-col items-center justify-center text-center p-8 text-zinc-500">
@@ -452,7 +452,7 @@
                                 <i class="fa-solid fa-video-slash"></i>
                             </div>
                             <p class="text-sm font-semibold text-zinc-300">카메라가 꺼져 있습니다</p>
-                            <p class="text-xs text-zinc-500 mt-1 max-w-md">상단의 <span class="text-zinc-300 font-medium">[카메라 켜기]</span>를 누르면 실시간 영상으로 자세를 모니터링합니다.</p>
+                            <p class="text-xs text-zinc-500 mt-1 max-w-md">상단의 <span class="text-zinc-300 font-medium">[카메라 켜기]</span>를 누르면 파이썬 스트리밍 서버(포트 28080)의 영상을 실시간으로 수신합니다.</p>
                         </div>
 
                         <!-- # 우측 상단 각도 표시 -->
@@ -1241,47 +1241,55 @@
             }, 3000);
         }
 
-        // # 웹캠 토글
-        async function toggleWebcam() {
-            const video = document.getElementById('webcamVideo');
+        // # 파이썬 MJPEG 스트리밍 (Port 28080)
+        let isWebcamStreaming = false;
+        const PYTHON_STREAM_URL = 'http://localhost:28080/video_feed';
+
+        // # 웹캠 스트리밍 토글
+        function toggleWebcam() {
+            const img = document.getElementById('webcamStreamImg');
             const placeholder = document.getElementById('cameraPlaceholder');
             const btnText = document.getElementById('webcamBtnText');
 
-            if (webcamStream) {
-                webcamStream.getTracks().forEach(track => track.stop());
-                webcamStream = null;
-                video.classList.add('hidden');
+            if (isWebcamStreaming) {
+                // 스트리밍 끄기
+                isWebcamStreaming = false;
+                img.onload = null;
+                img.onerror = null;
+                img.removeAttribute('src');
+                img.classList.add('hidden');
                 placeholder.classList.remove('hidden');
                 btnText.innerText = '카메라 켜기';
-                showToast('카메라가 종료되었습니다.');
+                showToast('카메라 스트림이 종료되었습니다.');
             } else {
-                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                    showToast('현재 환경에서 웹캠 API를 지원하지 않습니다.', 'error');
-                    return;
-                }
-                try {
-                    const stream = await navigator.mediaDevices.getUserMedia({
-                        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
-                        audio: false
-                    });
-                    webcamStream = stream;
-                    video.srcObject = stream;
-                    video.classList.remove('hidden');
-                    placeholder.classList.add('hidden');
-                    btnText.innerText = '카메라 끄기';
-                    showToast('실시간 카메라가 연결되었습니다.');
-                } catch (err) {
-                    console.error('카메라 접근 오류:', err);
-                    if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
-                        showToast('PC에 연결된 카메라(웹캠)가 없습니다. 웹캠을 연결해주세요.', 'warning');
-                    } else if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-                        showToast('카메라 접근 권한이 차단되었습니다. 브라우저 주소창이나 Windows 설정에서 허용해주세요.', 'error');
-                    } else if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
-                        showToast('카메라를 다른 프로그램(Zoom, Discord 등)에서 이미 사용 중입니다.', 'warning');
-                    } else {
-                        showToast('카메라 연결 실패: ' + (err.message || err.name), 'error');
+                // 스트리밍 켜기
+                isWebcamStreaming = true;
+                btnText.innerText = '카메라 끄기';
+
+                // 에러 발생 핸들러 (파이썬 서버가 꺼져 있거나 연결 실패 시)
+                img.onerror = () => {
+                    if (!isWebcamStreaming) return;
+                    console.error('파이썬 스트리밍 서버(포트 28080) 연결 실패');
+                    showToast('파이썬 스트리밍 서버(포트 28080)에 연결할 수 없습니다. 파이썬 서버가 실행 중인지 확인해주세요.', 'error');
+                    isWebcamStreaming = false;
+                    img.removeAttribute('src');
+                    img.classList.add('hidden');
+                    placeholder.classList.remove('hidden');
+                    btnText.innerText = '카메라 켜기';
+                };
+
+                img.onload = () => {
+                    if (isWebcamStreaming) {
+                        img.classList.remove('hidden');
+                        placeholder.classList.add('hidden');
                     }
-                }
+                };
+
+                // 연결 시작 (타임스탬프로 캐시 방지)
+                img.classList.remove('hidden');
+                placeholder.classList.add('hidden');
+                img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
+                showToast('파이썬 스트리밍 서버(28080)에 연결하는 중입니다...');
             }
         }
 
