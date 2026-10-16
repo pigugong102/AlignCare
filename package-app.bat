@@ -6,7 +6,9 @@ echo ===================================================
 
 echo [1/5] Terminating running AlignCare and background processes...
 taskkill /f /im AlignCare.exe > nul 2>&1
+taskkill /f /im scv-core.exe > nul 2>&1
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":1808[0-9]" ^| findstr "LISTENING"') do taskkill /f /pid %%a > nul 2>&1
+for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":28080" ^| findstr "LISTENING"') do taskkill /f /pid %%a > nul 2>&1
 ping 127.0.0.1 -n 2 > nul
 
 echo [2/5] Clearing browser application cache...
@@ -50,6 +52,18 @@ if errorlevel 1 (
     echo [ERROR] jpackage packaging failed.
     pause
     exit /b 1
+)
+
+echo [6/6] Bundling Vision AI module (core) into release...
+if exist "core\dist\scv-core" (
+    echo [AlignCare] Bundling compiled scv-core.exe into release\AlignCare\core...
+    if not exist "release\AlignCare\core" mkdir "release\AlignCare\core"
+    xcopy /e /i /y "core\dist\scv-core" "release\AlignCare\core\" > nul
+) else if exist "core\main.py" (
+    echo [AlignCare] Bundling core python scripts into release\AlignCare\core...
+    if not exist "release\AlignCare\core" mkdir "release\AlignCare\core"
+    xcopy /e /i /y "core\src" "release\AlignCare\core\src\" > nul
+    copy /y "core\main.py" "release\AlignCare\core\" > nul
 )
 
 echo Refreshing Windows Explorer icon cache...

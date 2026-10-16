@@ -311,6 +311,7 @@ public class AppSystemTray {
                 systemTray.remove(trayIcon);
             } catch (Exception ignored) {}
         }
+        VisionProcessManager.stopVisionProcess();
         AppWindowLauncher.terminateBrowserProcess();
         System.exit(0);
     }

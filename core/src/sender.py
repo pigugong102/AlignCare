@@ -1,0 +1,98 @@
+import time
+import threading
+import requests
+from datetime import datetime
+
+class PostureLogSender:
+    """
+    Spring Boot 백엔드(/api/posture/log)로 실시간 자세 측정 로그를
+    비동기(백그라운드 스레드)로 전송하는 모듈
+    """
+    def __init__(self, base_url="http://127.0.0.1:18080", interval=1.0):
+        self.endpoint = f"{base_url.rstrip('/')}/api/posture/log"
+        self.interval = interval
+        self.last_sent_time = 0.0
+        self.lock = threading.Lock()
+        self._pending_payload = None
+        self._running = True
+        
+        # 전송 전용 워커 스레드 (카메라 영상 렌더링에 딜레이가 발생하지 않도록 비동기 처리)
+        self.worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
+        self.worker_thread.start()
+        print(f"[SCV-CORE] PostureLogSender 초기화 완료 (엔드포인트: {self.endpoint}, 전송 주기: {self.interval}초)")
+
+    def update_base_url(self, base_url):
+        self.endpoint = f"{base_url.rstrip('/')}/api/posture/log"
+
+    def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side):
+        """
+        Analyzer의 판정 결과를 받아 1초 주기마다 백엔드로 전송 대기열에 등록
+        """
+        curr_time = time.time()
+        if curr_time - self.last_sent_time < self.interval:
+            return  # 1초 주기 스로틀링
+
+        self.last_sent_time = curr_time
+
+        # 1. 상태 판정
+        if landmarks_data is None:
+            posture_status = "UNDETECTED"
+            vision_angle = 0.0
+            vibration_triggered = False
+            vibration_level = 0
+        elif is_facing_side:
+            posture_status = "GOOD"
+            vision_angle = 0.0
+            vibration_triggered = False
+            vibration_level = 0
+        elif len(issues) > 0:
+            posture_status = "BAD"
+            vibration_triggered = True
+            vibration_level = min(5, max(1, len(issues) * 2))
+            # 목 굽힘/거북목 각도 또는 어깨 기울기를 비전 각도로 매핑 (-180 ~ 180도 제한)
+            vision_angle = 0.0
+            if metrics and 'neck_diff' in metrics:
+                vision_angle = max(-180.0, min(180.0, float(metrics['neck_diff'])))
+            elif metrics and 'tilt_ratio' in metrics:
+                vision_angle = max(-180.0, min(180.0, float(metrics['tilt_ratio'])))
+        else:
+            posture_status = "GOOD"
+            vibration_triggered = False
+            vibration_level = 0
+            vision_angle = 0.0
+            if metrics and 'neck_diff' in metrics:
+                vision_angle = max(-180.0, min(180.0, float(metrics['neck_diff'])))
+
+        payload = {
+            "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+            "visionAngle": round(vision_angle, 2),
+            "sensorAngle": 0.0,
+            "postureStatus": posture_status,
+            "vibrationTriggered": vibration_triggered,
+            "vibrationLevel": vibration_level
+        }
+
+        with self.lock:
+            self._pending_payload = payload
+
+    def _worker_loop(self):
+        while self._running:
+            payload = None
+            with self.lock:
+                if self._pending_payload is not None:
+                    payload = self._pending_payload
+                    self._pending_payload = None
+
+            if payload:
+                try:
+                    response = requests.post(self.endpoint, json=payload, timeout=0.8)
+                    if response.status_code not in (200, 201):
+                        pass
+                except requests.exceptions.RequestException:
+                    # 백엔드 서버가 아직 켜지지 않았거나 일시적 통신 불가 시 조용히 대기 (카메라 중단 방지)
+                    pass
+
+            time.sleep(0.1)
+
+    def close(self):
+        self._running = False

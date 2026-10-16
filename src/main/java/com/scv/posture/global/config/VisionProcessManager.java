@@ -1,0 +1,195 @@
+package com.scv.posture.global.config;
+
+import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Component;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+
+@Slf4j
+@Component
+public class VisionProcessManager {
+
+    public static volatile Process visionProcess = null;
+
+    @Value("${app.vision-core.auto-start:true}")
+    private boolean autoStart;
+
+    @Value("${server.port:18080}")
+    private int serverPort;
+
+    @EventListener(org.springframework.boot.web.context.WebServerInitializedEvent.class)
+    public void onWebServerInitialized(org.springframework.boot.web.context.WebServerInitializedEvent event) {
+        this.serverPort = event.getWebServer().getPort();
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void onApplicationReady() {
+        if (!autoStart) {
+            log.info("[VisionProcessManager] Vision AI auto-start is disabled via config.");
+            return;
+        }
+
+        // 비전 프로세스 백그라운드 기동
+        new Thread(this::startVisionProcess, "vision-process-starter").start();
+    }
+
+    public synchronized void startVisionProcess() {
+        if (visionProcess != null && visionProcess.isAlive()) {
+            log.info("[VisionProcessManager] Vision process is already running (PID: {}).", visionProcess.pid());
+            return;
+        }
+
+        try {
+            List<String> command = resolveVisionCommand(serverPort);
+            if (command == null || command.isEmpty()) {
+                log.info("[VisionProcessManager] No Python or scv-core executable found. Skipping auto-start.");
+                return;
+            }
+
+            log.info("[VisionProcessManager] Starting vision AI engine with command: {}", command);
+            ProcessBuilder pb = new ProcessBuilder(command);
+            
+            // 작업 디렉토리 설정 (core 폴더가 존재하면 core/ 내부로 설정)
+            File coreDir = new File("core");
+            if (coreDir.isDirectory()) {
+                pb.directory(coreDir);
+            }
+
+            pb.redirectErrorStream(true);
+            pb.redirectOutput(ProcessBuilder.Redirect.DISCARD); // 콘솔 버퍼 블로킹 방지
+
+            visionProcess = pb.start();
+            log.info("[VisionProcessManager] Vision AI process started successfully (PID: {}) on port {}", 
+                    visionProcess.pid(), serverPort);
+
+            // 프로세스 비정상 종료 모니터링
+            visionProcess.onExit().thenAccept(proc -> {
+                int exitCode = proc.exitValue();
+                log.info("[VisionProcessManager] Vision AI process terminated with exit code: {}", exitCode);
+            });
+
+        } catch (Exception e) {
+            log.warn("[VisionProcessManager] Failed to start vision process: {}", e.getMessage());
+        }
+    }
+
+    public static synchronized void stopVisionProcess() {
+        if (visionProcess != null && visionProcess.isAlive()) {
+            try {
+                log.info("[VisionProcessManager] Stopping vision AI process (PID: {})...", visionProcess.pid());
+                visionProcess.destroy();
+                // 1.5초 대기 후 강제 종료
+                if (!visionProcess.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    visionProcess.destroyForcibly();
+                }
+            } catch (Exception ignored) {
+            } finally {
+                visionProcess = null;
+            }
+        }
+
+        // 윈도우 환경: 잔류 scv-core.exe 프로세스 완전 정리
+        try {
+            String os = System.getProperty("os.name", "").toLowerCase();
+            if (os.contains("win")) {
+                new ProcessBuilder("taskkill", "/f", "/im", "scv-core.exe")
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @PreDestroy
+    public void onShutdown() {
+        stopVisionProcess();
+    }
+
+    /**
+     * 실행 가능한 비전 명령어(scv-core.exe 또는 python main.py)를 탐색
+     */
+    private List<String> resolveVisionCommand(int port) {
+        List<String> cmd = new ArrayList<>();
+
+        // 1. 패키징된 배포판: scv-core.exe 탐색
+        String[] candidateExePaths = {
+                "core/dist/scv-core/scv-core.exe",
+                "core/scv-core.exe",
+                "app/core/scv-core.exe",
+                "scv-core.exe"
+        };
+
+        for (String path : candidateExePaths) {
+            File exeFile = new File(path);
+            if (exeFile.isFile() && exeFile.canExecute()) {
+                cmd.add(exeFile.getAbsolutePath());
+                cmd.add("--port");
+                cmd.add(String.valueOf(port));
+                return cmd;
+            }
+        }
+
+        // 2. 개발 환경: python main.py 탐색
+        File scriptInCore = new File("core", "main.py");
+        File scriptAtRoot = new File("main.py");
+        String scriptPath = null;
+        if (scriptInCore.isFile()) {
+            scriptPath = "main.py"; // core 디렉토리 내부 기준
+        } else if (scriptAtRoot.isFile()) {
+            scriptPath = scriptAtRoot.getAbsolutePath();
+        }
+
+        if (scriptPath != null) {
+            String pythonCmd = findPythonExecutable();
+            if (pythonCmd != null) {
+                cmd.add(pythonCmd);
+                cmd.add(scriptPath);
+                cmd.add("--port");
+                cmd.add(String.valueOf(port));
+                return cmd;
+            }
+        }
+
+        return null;
+    }
+
+    private String findPythonExecutable() {
+        // 우선 시스템 anaconda 또는 표준 python 경로 확인
+        String[] pythonCandidates = {
+                "C:\\Users\\" + System.getProperty("user.name") + "\\anaconda3\\python.exe",
+                "python",
+                "py"
+        };
+
+        for (String candidate : pythonCandidates) {
+            try {
+                // 1. Python 버전 확인
+                Process checkVer = new ProcessBuilder(candidate, "--version")
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start();
+                if (!checkVer.waitFor(1000, java.util.concurrent.TimeUnit.MILLISECONDS) || checkVer.exitValue() != 0) {
+                    continue;
+                }
+
+                // 2. 필수 라이브러리(mediapipe, cv2) 설치 여부 검증
+                Process checkLibs = new ProcessBuilder(candidate, "-c", "import mediapipe, cv2")
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start();
+                if (checkLibs.waitFor(2000, java.util.concurrent.TimeUnit.MILLISECONDS) && checkLibs.exitValue() == 0) {
+                    return candidate;
+                } else {
+                    log.info("[VisionProcessManager] Python '{}' found, but mediapipe/cv2 is not installed. Run 'pip install -r core/requirements.txt' to enable auto-start.", candidate);
+                }
+            } catch (Exception ignored) {}
+        }
+        return null;
+    }
+}
