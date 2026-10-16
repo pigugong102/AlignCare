@@ -8,6 +8,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.io.File;
+import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -40,19 +41,34 @@ public class VisionProcessManager {
     }
 
     public static synchronized boolean isRunning() {
-        return visionProcess != null && visionProcess.isAlive();
+        if (visionProcess != null && visionProcess.isAlive()) {
+            return true;
+        }
+        return isStreamPortListening();
+    }
+
+    public static boolean isStreamPortListening() {
+        try (Socket socket = new Socket("127.0.0.1", 28080)) {
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     public synchronized boolean startVisionProcess() {
+        // 1. 이미 28080 스트리밍 포트가 열려 있다면(외부에서 직접 main.py를 켰거나 이전 프로세스가 유효한 경우)
+        if (isStreamPortListening()) {
+            log.info("[VisionProcessManager] Video stream server is already listening on port 28080. Using existing instance.");
+            return true;
+        }
+
+        // 2. 이미 백엔드가 관리 중인 비전 프로세스가 살아있다면
         if (visionProcess != null && visionProcess.isAlive()) {
             log.info("[VisionProcessManager] Vision process is already running (PID: {}).", visionProcess.pid());
             return true;
         }
 
         try {
-            // 시작 전 혹시 모를 잔류 28080 프로세스 정리
-            cleanupPort(28080);
-
             List<String> command = resolveVisionCommand(serverPort);
             if (command == null || command.isEmpty()) {
                 log.warn("[VisionProcessManager] No Python or scv-core executable found. Cannot start vision process.");
@@ -63,8 +79,8 @@ public class VisionProcessManager {
             ProcessBuilder pb = new ProcessBuilder(command);
             
             // 작업 디렉토리 설정 (core 폴더가 존재하면 core/ 내부로 설정)
-            File coreDir = new File("core");
-            if (coreDir.isDirectory()) {
+            File coreDir = resolveCoreDirectory();
+            if (coreDir != null && coreDir.isDirectory()) {
                 pb.directory(coreDir);
             }
 
@@ -136,6 +152,18 @@ public class VisionProcessManager {
         stopVisionProcess();
     }
 
+    private File resolveCoreDirectory() {
+        File c1 = new File("core");
+        if (c1.isDirectory()) return c1;
+        File c2 = new File("../core");
+        if (c2.isDirectory()) return c2;
+        File c3 = new File("../../core");
+        if (c3.isDirectory()) return c3;
+        File c4 = new File(System.getProperty("user.home"), "IdeaProjects/SCV-CORE/core");
+        if (c4.isDirectory()) return c4;
+        return null;
+    }
+
     /**
      * 실행 가능한 비전 명령어(scv-core.exe 또는 python main.py)를 탐색
      */
@@ -161,21 +189,32 @@ public class VisionProcessManager {
             }
         }
 
-        // 2. 개발 환경: python main.py 탐색
-        File scriptInCore = new File("core", "main.py");
-        File scriptAtRoot = new File("main.py");
-        String scriptPath = null;
-        if (scriptInCore.isFile()) {
-            scriptPath = "main.py"; // core 디렉토리 내부 기준
-        } else if (scriptAtRoot.isFile()) {
-            scriptPath = scriptAtRoot.getAbsolutePath();
+        // 2. 개발 환경 / 패키징 환경: python main.py 탐색
+        File scriptFile = null;
+        File[] candidateScripts = {
+                new File("core", "main.py"),
+                new File("main.py"),
+                new File("../core", "main.py"),
+                new File("../../core", "main.py"),
+                new File(System.getProperty("user.home"), "IdeaProjects/SCV-CORE/core/main.py")
+        };
+        for (File f : candidateScripts) {
+            if (f.isFile()) {
+                scriptFile = f;
+                break;
+            }
         }
 
-        if (scriptPath != null) {
+        if (scriptFile != null) {
             String pythonCmd = findPythonExecutable();
             if (pythonCmd != null) {
                 cmd.add(pythonCmd);
-                cmd.add(scriptPath);
+                File coreDir = resolveCoreDirectory();
+                if (coreDir != null && scriptFile.getAbsolutePath().startsWith(coreDir.getAbsolutePath())) {
+                    cmd.add("main.py");
+                } else {
+                    cmd.add(scriptFile.getAbsolutePath());
+                }
                 cmd.add("--port");
                 cmd.add(String.valueOf(port));
                 cmd.add("--headless"); // UI 앱 스트리밍 전용 (OpenCV 창 비활성화)
@@ -188,14 +227,36 @@ public class VisionProcessManager {
 
     private String findPythonExecutable() {
         String username = System.getProperty("user.name");
-        String[] pythonCandidates = {
-                new File(".venv/Scripts/python.exe").getAbsolutePath(),
-                new File("core/.venv/Scripts/python.exe").getAbsolutePath(),
-                "C:\\Users\\" + username + "\\anaconda3\\envs\\py311\\python.exe",
-                "C:\\Users\\" + username + "\\anaconda3\\python.exe",
-                "python",
-                "py"
+        List<String> pythonCandidates = new ArrayList<>();
+
+        // 1. 가상환경(.venv) 상대경로 및 상위 디렉토리 탐색
+        String[] relPaths = {
+                ".venv/Scripts/python.exe",
+                "core/.venv/Scripts/python.exe",
+                "../.venv/Scripts/python.exe",
+                "../../.venv/Scripts/python.exe",
+                "../../../.venv/Scripts/python.exe"
         };
+        for (String rel : relPaths) {
+            File f = new File(rel);
+            if (f.isFile()) {
+                pythonCandidates.add(f.getAbsolutePath());
+            }
+        }
+
+        // 2. 개발자 홈 디렉토리 내 프로젝트 가상환경
+        File ideaVenv = new File(System.getProperty("user.home"), "IdeaProjects/SCV-CORE/.venv/Scripts/python.exe");
+        if (ideaVenv.isFile()) {
+            pythonCandidates.add(ideaVenv.getAbsolutePath());
+        }
+
+        // 3. Anaconda / Conda py311 환경
+        pythonCandidates.add("C:\\Users\\" + username + "\\anaconda3\\envs\\py311\\python.exe");
+        pythonCandidates.add("C:\\Users\\" + username + "\\anaconda3\\python.exe");
+
+        // 4. 시스템 PATH
+        pythonCandidates.add("python");
+        pythonCandidates.add("py");
 
         for (String candidate : pythonCandidates) {
             try {

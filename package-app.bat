@@ -84,6 +84,10 @@ if exist "core\dist\scv-core" (
     if not exist "release\AlignCare\core" mkdir "release\AlignCare\core"
     xcopy /e /i /y "core\src" "release\AlignCare\core\src\" > nul
     copy /y "core\main.py" "release\AlignCare\core\" > nul
+    if exist ".venv" if not exist "release\AlignCare\.venv" (
+        echo [AlignCare] Linking Python .venv environment into release\AlignCare\.venv...
+        mklink /j "release\AlignCare\.venv" ".venv" > nul 2>&1
+    )
 )
 
 echo Refreshing Windows Explorer icon cache...
