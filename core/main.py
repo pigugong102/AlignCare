@@ -63,19 +63,6 @@ def main():
                 break
                 
             frame = cv2.flip(frame, 1)
-                
-            # AlignCare 데스크톱 화면비(1168/620 ≈ 1.884) 맞춤 스마트 중앙 크롭 (초고속 30 FPS 유지)
-            h, w = frame.shape[:2]
-            actual_ratio = w / h
-            if abs(actual_ratio - TARGET_ASPECT_RATIO) > 0.02:
-                if actual_ratio < TARGET_ASPECT_RATIO:
-                    new_h = int(w / TARGET_ASPECT_RATIO)
-                    offset_y = (h - new_h) // 2
-                    frame = frame[offset_y:offset_y + new_h, :]
-                else:
-                    new_w = int(h * TARGET_ASPECT_RATIO)
-                    offset_x = (w - new_w) // 2
-                    frame = frame[:, offset_x:offset_x + new_w]
             
             # 1. Tracker 처리 (Jitter 스무딩 필터 적용된 랜드마크 추출)
             landmarks_data = tracker.process(frame)
