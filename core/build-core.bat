@@ -5,7 +5,11 @@ echo [SCV-CORE] Windows Standalone Executable (scv-core.exe) Build
 echo ========================================================
 
 set "PYTHON_EXE=python"
-if exist "C:\Users\%USERNAME%\anaconda3\envs\py311\python.exe" (
+if exist "..\.venv\Scripts\python.exe" (
+    set "PYTHON_EXE=..\.venv\Scripts\python.exe"
+) else if exist ".venv\Scripts\python.exe" (
+    set "PYTHON_EXE=.venv\Scripts\python.exe"
+) else if exist "C:\Users\%USERNAME%\anaconda3\envs\py311\python.exe" (
     set "PYTHON_EXE=C:\Users\%USERNAME%\anaconda3\envs\py311\python.exe"
 )
 
