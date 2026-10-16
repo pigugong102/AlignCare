@@ -43,7 +43,7 @@ class DualViewRenderer:
             title = "SCV-CORE Posture Monitor"
 
         # 상단 타이틀 표출
-        cv2.putText(canvas, title, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
+        cv2.putText(canvas, title, (15, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
         
         # 1. 관절 포인트 및 스켈레톤 선 렌더링 (show_landmarks=True 일 때만)
         if show_landmarks and landmarks_data and landmarks_data.get('points'):
@@ -70,32 +70,32 @@ class DualViewRenderer:
         for p1, p2, color, thick in lines:
             cv2.line(canvas, p1, p2, color, thick)
         for pt in [pt1, pt234, pt454, pt11, pt12]:
-            cv2.circle(canvas, pt, 4, (0, 0, 255), -1)
+            cv2.circle(canvas, pt, 5, (0, 0, 255), -1)
 
     def _draw_hud(self, canvas, status_texts, status_color, show_landmarks):
-        """HUD 정보창 렌더링"""
+        """HUD 정보창 렌더링 (1280x720 16:9 와이드 비율 최적화)"""
         text_list = [status_texts] if isinstance(status_texts, str) else (status_texts or []).copy()
         
         # 관절 포인트 On/Off 상태 가이드 라인 추가
         pts_label = "ON" if show_landmarks else "OFF"
         text_list.append(f"Joint Points: {pts_label} (Toggle: 's')")
         
-        box_h = max(200, 50 + len(text_list) * 25 + 10)
-        cv2.rectangle(canvas, (10, 45), (320, box_h), (25, 25, 25), -1)
-        cv2.rectangle(canvas, (10, 45), (320, box_h), status_color, 2)
+        box_h = max(220, 60 + len(text_list) * 26 + 10)
+        cv2.rectangle(canvas, (15, 50), (380, box_h), (25, 25, 25), -1)
+        cv2.rectangle(canvas, (15, 50), (380, box_h), status_color, 2)
         
-        y_pos = 75
+        y_pos = 82
         for i, text in enumerate(text_list):
             if text.startswith("SCORE:"):
                 # 점수 대형 폰트 강조
-                cv2.putText(canvas, text, (20, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.75, status_color, 2, cv2.LINE_AA)
-                y_pos += 30
+                cv2.putText(canvas, text, (25, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.8, status_color, 2, cv2.LINE_AA)
+                y_pos += 32
             elif "Joint Points:" in text:
                 # 관절 포인트 상태 표시
                 badge_color = (0, 255, 128) if show_landmarks else (180, 180, 180)
-                cv2.putText(canvas, text, (20, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.43, badge_color, 1, cv2.LINE_AA)
-                y_pos += 22
+                cv2.putText(canvas, text, (25, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.48, badge_color, 1, cv2.LINE_AA)
+                y_pos += 24
             else:
                 line_color = status_color if i <= 2 else (210, 210, 210)
-                cv2.putText(canvas, text, (20, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.45, line_color, 1, cv2.LINE_AA)
-                y_pos += 24
+                cv2.putText(canvas, text, (25, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.50, line_color, 1, cv2.LINE_AA)
+                y_pos += 26

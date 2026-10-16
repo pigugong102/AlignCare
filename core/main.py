@@ -64,6 +64,22 @@ def main():
                 
             frame = cv2.flip(frame, 1)
             
+            # AlignCare 16:9 화면비 보정 (웹캠이 16:9가 아닐 경우 중앙 크롭 및 리사이즈)
+            h, w = frame.shape[:2]
+            target_ratio = CAM_WIDTH / CAM_HEIGHT  # 16:9 (1.777...)
+            actual_ratio = w / h
+            if abs(actual_ratio - target_ratio) > 0.05:
+                if actual_ratio < target_ratio:
+                    new_h = int(w / target_ratio)
+                    offset_y = (h - new_h) // 2
+                    frame = frame[offset_y:offset_y + new_h, :]
+                else:
+                    new_w = int(h * target_ratio)
+                    offset_x = (w - new_w) // 2
+                    frame = frame[:, offset_x:offset_x + new_w]
+            if (frame.shape[1], frame.shape[0]) != (CAM_WIDTH, CAM_HEIGHT):
+                frame = cv2.resize(frame, (CAM_WIDTH, CAM_HEIGHT))
+            
             # 1. Tracker 처리 (Jitter 스무딩 필터 적용된 랜드마크 추출)
             landmarks_data = tracker.process(frame)
             
