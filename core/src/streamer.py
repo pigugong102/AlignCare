@@ -55,8 +55,13 @@ class VideoStreamServer:
                 frame_bytes = self.latest_frame_bytes
 
             if frame_bytes is not None:
-                yield (b'--frame\r\n'
-                       b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+                try:
+                    yield (b'--frame\r\n'
+                           b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+                except (GeneratorExit, ConnectionResetError, BrokenPipeError):
+                    break
+                except Exception:
+                    break
             
             # 약 30 FPS 전송 주기
             time.sleep(0.033)
