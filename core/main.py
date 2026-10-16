@@ -56,37 +56,72 @@ def main():
     print(" - 'q' 키       : 프로그램 종료")
     print("=" * 68)
     
-    try:
-        while cap.isOpened():
-            ret, frame = cap.read()
-            if not ret:
-                break
-                
-            frame = cv2.flip(frame, 1)
-            
-            # 1. Tracker 처리 (Jitter 스무딩 필터 적용된 랜드마크 추출)
-            landmarks_data = tracker.process(frame)
-            
-            # 2. Analyzer 연산 (3초 시간 버퍼 판정 및 100점 스코어러 연동)
-            issues, metrics, is_facing_side, status_texts, status_color = analyzer.evaluate(landmarks_data)
-            
-            # 3. Renderer 렌더링 (단일 CAM 뷰 + 관절 포인트 On/Off)
-            output_frame = renderer.render(
-                frame=frame,
-                view_mode=view_mode,
-                landmarks_data=landmarks_data,
-                status_texts=status_texts,
-                status_color=status_color,
-                show_landmarks=show_landmarks
-            )
-            
-            # 4. 앱(HTML <img>) 스트리밍 프레임 갱신 (포트 28080)
-            if streamer is not None:
-                streamer.update_frame(output_frame)
+    consecutive_failures = 0
+    max_consecutive_failures = 60  # 약 2초간 프레임 수신 실패 시 재연결
 
-            # 5. Spring Boot 백엔드로 1초 주기 판정 로그 전송 (포트 18080)
-            if sender is not None:
-                sender.send_posture_evaluation(landmarks_data, issues, metrics, is_facing_side)
+    try:
+        while True:
+            if cap is None or not cap.isOpened():
+                print("[SCV-CORE] 카메라가 열려있지 않습니다. 재연결 시도 중...")
+                time.sleep(1.0)
+                cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+                if not cap.isOpened():
+                    cap = cv2.VideoCapture(0)
+                continue
+
+            try:
+                ret, frame = cap.read()
+            except Exception as read_err:
+                ret = False
+                frame = None
+
+            # 프레임 일시 누락(드롭) 방어: break 하지 않고 재시도
+            if not ret or frame is None:
+                consecutive_failures += 1
+                if consecutive_failures >= max_consecutive_failures:
+                    print(f"[SCV-CORE] 카메라 프레임 수신 실패가 지속되었습니다 ({consecutive_failures}회). 카메라 재시작 시도 중...")
+                    cap.release()
+                    time.sleep(0.5)
+                    cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+                    if not cap.isOpened():
+                        cap = cv2.VideoCapture(0)
+                    consecutive_failures = 0
+                time.sleep(0.03)
+                continue
+
+            consecutive_failures = 0
+
+            try:
+                frame = cv2.flip(frame, 1)
+                
+                # 1. Tracker 처리 (Jitter 스무딩 필터 적용된 랜드마크 추출)
+                landmarks_data = tracker.process(frame)
+                
+                # 2. Analyzer 연산 (3초 시간 버퍼 판정 및 100점 스코어러 연동)
+                issues, metrics, is_facing_side, status_texts, status_color = analyzer.evaluate(landmarks_data)
+                
+                # 3. Renderer 렌더링 (단일 CAM 뷰 + 관절 포인트 On/Off)
+                output_frame = renderer.render(
+                    frame=frame,
+                    view_mode=view_mode,
+                    landmarks_data=landmarks_data,
+                    status_texts=status_texts,
+                    status_color=status_color,
+                    show_landmarks=show_landmarks
+                )
+                
+                # 4. 앱(HTML <img>) 스트리밍 프레임 갱신 (포트 28080)
+                if streamer is not None:
+                    streamer.update_frame(output_frame)
+
+                # 5. Spring Boot 백엔드로 1초 주기 판정 로그 전송 (포트 18080)
+                if sender is not None:
+                    sender.send_posture_evaluation(landmarks_data, issues, metrics, is_facing_side)
+
+            except Exception as proc_err:
+                print(f"[SCV-CORE] 프레임 처리 중 일시적 오류 발생 (계속 진행): {proc_err}")
+                time.sleep(0.02)
+                continue
             
             # 6. 로컬 데스크톱 창 표출 (headless 모드가 아닐 때)
             if not args.headless:
@@ -112,8 +147,11 @@ def main():
 
     except KeyboardInterrupt:
         print("\n[SCV-CORE] 사용자에 의해 종료 요청됨.")
+    except Exception as main_err:
+        print(f"\n[SCV-CORE] 비전 루프 오류: {main_err}")
     finally:
-        cap.release()
+        if cap is not None:
+            cap.release()
         cv2.destroyAllWindows()
         tracker.close()
         if sender is not None:

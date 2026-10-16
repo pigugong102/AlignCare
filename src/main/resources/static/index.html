@@ -605,6 +605,126 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- # 꺾은선 차트 (유지율 추이 및 시간대별 분석 - SRS 5.0.7) -->
+                <div class="pt-5 border-t border-zinc-800/80 space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+                                <i class="fa-solid fa-chart-line text-blue-400 text-xs"></i>
+                                <span id="trendChartTitle">자세 유지율 추이 및 발생 빈도</span>
+                            </h3>
+                            <p id="trendChartSubtitle" class="text-xs text-zinc-400 mt-0.5">시간대별 / 요일별 자세 유지 패턴 및 변화 추이입니다.</p>
+                        </div>
+                        <div class="flex items-center gap-3 text-xs text-zinc-400">
+                            <span class="inline-flex items-center gap-1.5">
+                                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> 바른 자세 유지율(%)
+                            </span>
+                            <span class="inline-flex items-center gap-1.5">
+                                <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span> 불량 자세 발생(건)
+                            </span>
+                        </div>
+                    </div>
+
+                    <!-- 꺾은선 차트 캔버스 래퍼 & Empty State 컨테이너 (SRS 5.0.9) -->
+                    <div class="relative w-full h-64 sm:h-72 p-3 rounded-xl bg-[#0f1117] border border-zinc-800/80 flex items-center justify-center">
+                        <canvas id="trendLineChart" class="w-full h-full"></canvas>
+
+                        <!-- # 통계 데이터 부족 예외 처리 화면 (Empty State, SRS 5.0.9) -->
+                        <div id="dashboardEmptyState" class="absolute inset-0 bg-[#0f1117]/95 rounded-xl flex flex-col items-center justify-center p-6 text-center z-10 hidden">
+                            <div class="w-12 h-12 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500 text-xl mb-3 shadow-inner">
+                                <i class="fa-solid fa-chart-simple"></i>
+                            </div>
+                            <h4 class="text-sm font-bold text-zinc-200">아직 누적된 데이터가 충분하지 않습니다</h4>
+                            <p class="text-xs text-zinc-500 mt-1 max-w-sm leading-relaxed">
+                                실시간 모니터링을 시작하여 자세 데이터를 기록하면<br>시간대별 발생 빈도 및 추이 차트가 자동으로 생성됩니다.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- # 시간대별 세부 리포트 & 취약 시간대 인사이트 (SRS 5.0.7) -->
+                <div class="pt-2 grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <!-- 1. 취약 시간대 리포트 -->
+                    <div class="p-4 rounded-xl bg-[#0f1117] border border-zinc-800/80 flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-xs font-medium text-zinc-400">최대 취약 시간대</span>
+                            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30">주의 구간</span>
+                        </div>
+                        <div>
+                            <div class="text-lg font-bold text-amber-400 tracking-tight" id="vulnerableHourText">-</div>
+                            <p class="text-[11px] text-zinc-400 mt-1 leading-normal">
+                                집중도 저하로 인한 거북목 빈도가 전체의 <span class="font-bold text-zinc-200" id="vulnerableHourRate">0%</span>를 차지합니다.
+                            </p>
+                        </div>
+                        <div class="mt-3 pt-2.5 border-t border-zinc-800/60 flex items-center justify-between text-[11px] text-zinc-500">
+                            <span>권장 스트레칭</span>
+                            <span class="text-blue-400 font-medium">50분 주기 권장</span>
+                        </div>
+                    </div>
+
+                    <!-- 2. 지난주 대비 개선율 -->
+                    <div class="p-4 rounded-xl bg-[#0f1117] border border-zinc-800/80 flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-xs font-medium text-zinc-400">전주 대비 자세 개선율</span>
+                            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30" id="improvementBadge">-</span>
+                        </div>
+                        <div>
+                            <div class="text-lg font-bold text-emerald-400 tracking-tight flex items-center gap-1.5">
+                                <i class="fa-solid fa-arrow-trend-up text-sm" id="improvementIcon"></i>
+                                <span id="improvementRateText">-</span>
+                            </div>
+                            <p class="text-[11px] text-zinc-400 mt-1 leading-normal" id="improvementDesc">
+                                누적된 바른 자세 유지율 분석 결과입니다.
+                            </p>
+                        </div>
+                        <div class="mt-3 pt-2.5 border-t border-zinc-800/60 flex items-center justify-between text-[11px] text-zinc-500">
+                            <span>경고 후 복귀 반응</span>
+                            <span class="text-emerald-400 font-medium" id="responseStatusText">-</span>
+                        </div>
+                    </div>
+
+                    <!-- 3. 시간대별 구간 유지율 -->
+                    <div class="p-4 rounded-xl bg-[#0f1117] border border-zinc-800/80 flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-xs font-medium text-zinc-400">시간대별 구간 유지율</span>
+                            <span class="text-[10px] text-zinc-500">구간 평균</span>
+                        </div>
+                        <div class="space-y-2 text-xs">
+                            <div>
+                                <div class="flex justify-between text-[11px] mb-1">
+                                    <span class="text-zinc-400">오전 (09:00 ~ 12:00)</span>
+                                    <span class="font-bold text-emerald-400" id="rateMorningText">0%</span>
+                                </div>
+                                <div class="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden">
+                                    <div id="rateMorningBar" class="bg-emerald-500 h-full rounded-full" style="width: 0%"></div>
+                                </div>
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-[11px] mb-1">
+                                    <span class="text-zinc-400">오후 (13:00 ~ 18:00)</span>
+                                    <span class="font-bold text-amber-400" id="rateAfternoonText">0%</span>
+                                </div>
+                                <div class="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden">
+                                    <div id="rateAfternoonBar" class="bg-amber-500 h-full rounded-full" style="width: 0%"></div>
+                                </div>
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-[11px] mb-1">
+                                    <span class="text-zinc-400">야간 (19:00 ~ 23:00)</span>
+                                    <span class="font-bold text-blue-400" id="rateEveningText">0%</span>
+                                </div>
+                                <div class="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden">
+                                    <div id="rateEveningBar" class="bg-blue-500 h-full rounded-full" style="width: 0%"></div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="mt-3 pt-2.5 border-t border-zinc-800/60 flex items-center justify-between text-[11px] text-zinc-500">
+                            <span>권장 행동</span>
+                            <span class="text-zinc-300 font-medium" id="recommendActionText">-</span>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <!-- # 달력 기반 기간 범위 삭제 뷰 -->
@@ -982,6 +1102,7 @@
     <script>
         let currentPeriod = 'day';
         let postureChartInstance = null;
+        let trendLineChartInstance = null;
         let webcamStream = null;
         let zeroOffsetAngle = 0.0; // # 영점 기준 각도
 
@@ -1044,7 +1165,14 @@
                 }
             });
 
-            if (tab === 'dashboard') {
+            if (tab === 'monitor') {
+                if (isWebcamStreaming) {
+                    const img = document.getElementById('webcamStreamImg');
+                    if (img) {
+                        img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
+                    }
+                }
+            } else if (tab === 'dashboard') {
                 loadStats();
             } else if (tab === 'settings') {
                 loadUserConfig();
@@ -1188,8 +1316,28 @@
                     img.classList.remove('hidden');
                     placeholder.classList.add('hidden');
 
+                    let streamRetryCount = 0;
                     img.onerror = () => {
                         if (!isWebcamStreaming) return;
+
+                        // 사용자가 탭을 전환하여 모니터 탭이 숨겨진 상태인 경우, 브라우저의 일시 중지일 수 있으므로 중단하지 않음
+                        const monitorTab = document.getElementById('tabContentMonitor');
+                        if (monitorTab && monitorTab.classList.contains('hidden')) {
+                            return;
+                        }
+
+                        // 일시적 프레임 지연/네트워크 지연 시 최대 5회 자동 재연결
+                        if (streamRetryCount < 5) {
+                            streamRetryCount++;
+                            console.warn(`카메라 스트림 재연결 시도 중 (${streamRetryCount}/5)...`);
+                            setTimeout(() => {
+                                if (isWebcamStreaming) {
+                                    img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
+                                }
+                            }, 800);
+                            return;
+                        }
+
                         console.error('카메라 스트림 중단 감지');
                         isWebcamStreaming = false;
                         img.removeAttribute('src');
@@ -1197,6 +1345,10 @@
                         placeholder.classList.remove('hidden');
                         btnText.innerText = '카메라 켜기';
                         showToast('카메라 연결이 중단되었습니다.', 'error');
+                    };
+
+                    img.onload = () => {
+                        streamRetryCount = 0; // 프레임 정상 수신 시 재연결 카운터 리셋
                     };
 
                     img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
@@ -1367,6 +1519,9 @@
                 vibrationLevel: currentVibration ? vibLevel : 0
             };
 
+            // 실시간 시간대별 분석을 위해 로컬 캐시에도 보관
+            saveLocalPostureLog(payload);
+
             try {
                 await fetch('/api/posture/log', {
                     method: 'POST',
@@ -1374,7 +1529,7 @@
                     body: JSON.stringify(payload)
                 });
             } catch (err) {
-                saveLocalPostureLog(payload);
+                renderLocalStatsFallback();
             }
         }
 
@@ -1515,7 +1670,6 @@
                 });
                 if (logs.length > 500) logs.shift();
                 localStorage.setItem(key, JSON.stringify(logs));
-                renderLocalStatsFallback();
             } catch (e) {}
         }
 
@@ -1579,6 +1733,15 @@
                 if (dUndet) dUndet.innerText = `${undetected}건`;
 
                 if (typeof updateChart === 'function') updateChart(good, bad, undetected);
+                if (typeof updateTrendChart === 'function') {
+                    updateTrendChart(currentPeriod, {
+                        goodCount: good,
+                        badCount: bad,
+                        undetectedCount: undetected,
+                        goodPostureRate: rate,
+                        totalCount: total
+                    });
+                }
             } catch (e) {}
         }
 
@@ -1615,6 +1778,7 @@
                 document.getElementById('detailUndetectedCount').innerText = `${data.undetectedCount}건`;
 
                 updateChart(data.goodCount, data.badCount, data.undetectedCount);
+                if (typeof updateTrendChart === 'function') updateTrendChart(currentPeriod, data);
             } catch (err) {
                 renderLocalStatsFallback();
             }
@@ -1662,6 +1826,405 @@
                         cutout: '74%'
                     }
                 });
+            }
+        }
+
+        // # 꺾은선 차트 및 시간대별 세부 리포트 렌더링 (SRS 5.0.7, 5.0.9)
+        function updateTrendChart(period, data) {
+            const emptyState = document.getElementById('dashboardEmptyState');
+            const canvas = document.getElementById('trendLineChart');
+            if (!canvas) return;
+
+            const good = Number(data?.goodCount) || 0;
+            const bad = Number(data?.badCount) || 0;
+            const undetected = Number(data?.undetectedCount) || 0;
+            const validCount = good + bad;
+
+            // [SRS 5.0.9] 바른 자세 또는 불량 자세의 유효 측정 데이터가 없거나 0건일 때 (미인식만 있는 경우 포함)
+            if (validCount === 0) {
+                if (emptyState) emptyState.classList.remove('hidden');
+                if (trendLineChartInstance) {
+                    trendLineChartInstance.destroy();
+                    trendLineChartInstance = null;
+                }
+                const vText = document.getElementById('vulnerableHourText');
+                if (vText) vText.innerText = '-';
+                const vRate = document.getElementById('vulnerableHourRate');
+                if (vRate) vRate.innerText = '0%';
+                const impText = document.getElementById('improvementRateText');
+                if (impText) impText.innerText = '-';
+                const impBadge = document.getElementById('improvementBadge');
+                if (impBadge) {
+                    impBadge.innerText = '측정 대기';
+                    impBadge.className = 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700';
+                }
+                const impDesc = document.getElementById('improvementDesc');
+                if (impDesc) impDesc.innerText = '유효한 자세 측정 기록이 없어 분석을 대기 중입니다.';
+                const respText = document.getElementById('responseStatusText');
+                if (respText) respText.innerText = '-';
+                const rMText = document.getElementById('rateMorningText');
+                if (rMText) rMText.innerText = '0%';
+                const rMBar = document.getElementById('rateMorningBar');
+                if (rMBar) rMBar.style.width = '0%';
+                const rAText = document.getElementById('rateAfternoonText');
+                if (rAText) rAText.innerText = '0%';
+                const rABar = document.getElementById('rateAfternoonBar');
+                if (rABar) rABar.style.width = '0%';
+                const rEText = document.getElementById('rateEveningText');
+                if (rEText) rEText.innerText = '0%';
+                const rEBar = document.getElementById('rateEveningBar');
+                if (rEBar) rEBar.style.width = '0%';
+                const recText = document.getElementById('recommendActionText');
+                if (recText) recText.innerText = '실시간 모니터링을 시작해주세요';
+                return;
+            }
+
+            if (emptyState) emptyState.classList.add('hidden');
+
+            const isLight = document.documentElement.classList.contains('light');
+            const gridColor = isLight ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.05)';
+            const textColor = isLight ? '#64748b' : '#a1a1aa';
+
+            // 실제 측정된 로컬 로그가 있는지 확인하여 시간대별 집계
+            let localLogs = [];
+            try {
+                localLogs = JSON.parse(localStorage.getItem('aligncare_local_logs') || '[]');
+            } catch (e) {}
+
+            let labels = [];
+            let goodRateData = [];
+            let badCountData = [];
+
+            const validLogs = localLogs.filter(l => l.postureStatus === 'GOOD' || l.postureStatus === 'BAD');
+
+            if (period === 'day') {
+                const titleEl = document.getElementById('trendChartTitle');
+                if (titleEl) titleEl.innerText = '오늘 시간대별 자세 유지율 및 불량 자세 빈도';
+                const subEl = document.getElementById('trendChartSubtitle');
+                if (subEl) subEl.innerText = '09:00 ~ 18:00 근무/학습 시간대별 집중도 및 자세 변화 추이입니다.';
+
+                labels = ['09시', '10시', '11시', '12시', '13시', '14시', '15시', '16시', '17시', '18시'];
+                const hours = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+
+                if (validLogs.length > 0) {
+                    let maxBad = 0;
+                    let worstHour = null;
+
+                    hours.forEach(h => {
+                        const logsInHour = validLogs.filter(l => {
+                            const d = new Date(l.timestamp || Date.now());
+                            return d.getHours() === h;
+                        });
+                        const goodInHour = logsInHour.filter(l => l.postureStatus === 'GOOD').length;
+                        const badInHour = logsInHour.filter(l => l.postureStatus === 'BAD').length;
+                        const totalInHour = goodInHour + badInHour;
+
+                        if (totalInHour > 0) {
+                            goodRateData.push(Math.round((goodInHour / totalInHour) * 100));
+                            badCountData.push(badInHour);
+                            if (badInHour > maxBad) {
+                                maxBad = badInHour;
+                                worstHour = h;
+                            }
+                        } else {
+                            goodRateData.push(null);
+                            badCountData.push(0);
+                        }
+                    });
+
+                    const vText = document.getElementById('vulnerableHourText');
+                    const vRate = document.getElementById('vulnerableHourRate');
+                    if (worstHour !== null && maxBad > 0) {
+                        if (vText) vText.innerText = `${worstHour}:00 ~ ${worstHour + 1}:00`;
+                        const totalBad = validLogs.filter(l => l.postureStatus === 'BAD').length || 1;
+                        if (vRate) vRate.innerText = `${Math.round((maxBad / totalBad) * 100)}%`;
+                    } else {
+                        if (vText) vText.innerText = '취약 구간 없음 (양호)';
+                        if (vRate) vRate.innerText = '0%';
+                    }
+
+                    const morningLogs = validLogs.filter(l => {
+                        const h = new Date(l.timestamp || Date.now()).getHours();
+                        return h >= 9 && h < 12;
+                    });
+                    const afternoonLogs = validLogs.filter(l => {
+                        const h = new Date(l.timestamp || Date.now()).getHours();
+                        return h >= 12 && h < 18;
+                    });
+                    const eveningLogs = validLogs.filter(l => {
+                        const h = new Date(l.timestamp || Date.now()).getHours();
+                        return h >= 18 && h < 24;
+                    });
+
+                    const calcRate = (list) => {
+                        if (list.length === 0) return 0;
+                        const g = list.filter(l => l.postureStatus === 'GOOD').length;
+                        return Math.round((g / list.length) * 100);
+                    };
+
+                    const mRate = calcRate(morningLogs);
+                    const aRate = calcRate(afternoonLogs);
+                    const eRate = calcRate(eveningLogs);
+
+                    const rMText = document.getElementById('rateMorningText');
+                    if (rMText) rMText.innerText = `${mRate}%`;
+                    const rMBar = document.getElementById('rateMorningBar');
+                    if (rMBar) rMBar.style.width = `${mRate}%`;
+
+                    const rAText = document.getElementById('rateAfternoonText');
+                    if (rAText) rAText.innerText = `${aRate}%`;
+                    const rABar = document.getElementById('rateAfternoonBar');
+                    if (rABar) rABar.style.width = `${aRate}%`;
+
+                    const rEText = document.getElementById('rateEveningText');
+                    if (rEText) rEText.innerText = `${eRate}%`;
+                    const rEBar = document.getElementById('rateEveningBar');
+                    if (rEBar) rEBar.style.width = `${eRate}%`;
+
+                } else {
+                    const curHour = new Date().getHours();
+                    const actualRate = Math.round(data?.goodPostureRate != null ? data.goodPostureRate : (good / validCount) * 100);
+
+                    hours.forEach(h => {
+                        if (h === curHour || (curHour < 9 && h === 9) || (curHour > 18 && h === 18)) {
+                            goodRateData.push(actualRate);
+                            badCountData.push(bad);
+                        } else {
+                            goodRateData.push(null);
+                            badCountData.push(0);
+                        }
+                    });
+
+                    const vText = document.getElementById('vulnerableHourText');
+                    const vRate = document.getElementById('vulnerableHourRate');
+                    if (bad > 0) {
+                        if (vText) vText.innerText = '현재 측정 시간대';
+                        if (vRate) vRate.innerText = `${Math.round((bad / validCount) * 100)}%`;
+                    } else {
+                        if (vText) vText.innerText = '취약 구간 없음 (양호)';
+                        if (vRate) vRate.innerText = '0%';
+                    }
+
+                    const mRate = curHour < 12 ? actualRate : 0;
+                    const aRate = (curHour >= 12 && curHour < 18) ? actualRate : 0;
+                    const eRate = curHour >= 18 ? actualRate : 0;
+
+                    const rMText = document.getElementById('rateMorningText');
+                    if (rMText) rMText.innerText = `${mRate}%`;
+                    const rMBar = document.getElementById('rateMorningBar');
+                    if (rMBar) rMBar.style.width = `${mRate}%`;
+
+                    const rAText = document.getElementById('rateAfternoonText');
+                    if (rAText) rAText.innerText = `${aRate}%`;
+                    const rABar = document.getElementById('rateAfternoonBar');
+                    if (rABar) rABar.style.width = `${aRate}%`;
+
+                    const rEText = document.getElementById('rateEveningText');
+                    if (rEText) rEText.innerText = `${eRate}%`;
+                    const rEBar = document.getElementById('rateEveningBar');
+                    if (rEBar) rEBar.style.width = `${eRate}%`;
+                }
+
+            } else if (period === 'week') {
+                const titleEl = document.getElementById('trendChartTitle');
+                if (titleEl) titleEl.innerText = '최근 7일 요일별 자세 유지율 및 불량 자세 빈도';
+                const subEl = document.getElementById('trendChartSubtitle');
+                if (subEl) subEl.innerText = '한 주 동안의 요일별 자세 유지율(%) 추이 및 일자별 불량 자세 발생 건수입니다.';
+
+                labels = ['월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일'];
+                const curDay = (new Date().getDay() + 6) % 7;
+                const actualRate = Math.round(data?.goodPostureRate != null ? data.goodPostureRate : (good / validCount) * 100);
+
+                labels.forEach((_, idx) => {
+                    if (idx === curDay) {
+                        goodRateData.push(actualRate);
+                        badCountData.push(bad);
+                    } else {
+                        goodRateData.push(null);
+                        badCountData.push(0);
+                    }
+                });
+
+                const vText = document.getElementById('vulnerableHourText');
+                const vRate = document.getElementById('vulnerableHourRate');
+                if (bad > 0) {
+                    if (vText) vText.innerText = `${labels[curDay]} (현재)`;
+                    if (vRate) vRate.innerText = `${Math.round((bad / validCount) * 100)}%`;
+                } else {
+                    if (vText) vText.innerText = '취약 구간 없음 (양호)';
+                    if (vRate) vRate.innerText = '0%';
+                }
+
+            } else {
+                const titleEl = document.getElementById('trendChartTitle');
+                if (titleEl) titleEl.innerText = '최근 30일 주차별 자세 유지율 및 불량 자세 빈도';
+                const subEl = document.getElementById('trendChartSubtitle');
+                if (subEl) subEl.innerText = '월간 주차별 자세 교정 개선 추세선입니다.';
+
+                labels = ['1주차', '2주차', '3주차', '4주차'];
+                const actualRate = Math.round(data?.goodPostureRate != null ? data.goodPostureRate : (good / validCount) * 100);
+
+                labels.forEach((_, idx) => {
+                    if (idx === 3) {
+                        goodRateData.push(actualRate);
+                        badCountData.push(bad);
+                    } else {
+                        goodRateData.push(null);
+                        badCountData.push(0);
+                    }
+                });
+
+                const vText = document.getElementById('vulnerableHourText');
+                const vRate = document.getElementById('vulnerableHourRate');
+                if (bad > 0) {
+                    if (vText) vText.innerText = '현재 4주차';
+                    if (vRate) vRate.innerText = `${Math.round((bad / validCount) * 100)}%`;
+                } else {
+                    if (vText) vText.innerText = '취약 구간 없음 (양호)';
+                    if (vRate) vRate.innerText = '0%';
+                }
+            }
+
+            // 개선율 카드 실제 수치 반영
+            const overallRate = Math.round(data?.goodPostureRate != null ? data.goodPostureRate : (good / validCount) * 100);
+            const impText = document.getElementById('improvementRateText');
+            if (impText) impText.innerText = `${overallRate}%`;
+
+            const impBadge = document.getElementById('improvementBadge');
+            const impDesc = document.getElementById('improvementDesc');
+            const respText = document.getElementById('responseStatusText');
+            const recText = document.getElementById('recommendActionText');
+
+            if (overallRate >= 70) {
+                if (impBadge) {
+                    impBadge.innerText = '우수';
+                    impBadge.className = 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+                }
+                if (impDesc) impDesc.innerText = `현재 유효 측정 기준 유지율 ${overallRate}%로 안정적인 자세를 유지하고 있습니다.`;
+                if (respText) respText.innerText = '매우 양호';
+                if (recText) recText.innerText = '현재의 바른 자세를 꾸준히 유지해주세요';
+            } else if (overallRate >= 50) {
+                if (impBadge) {
+                    impBadge.innerText = '보통';
+                    impBadge.className = 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30';
+                }
+                if (impDesc) impDesc.innerText = `현재 유지율 ${overallRate}%입니다. 진동 알림 시 턱을 당겨 바른 자세를 취해주세요.`;
+                if (respText) respText.innerText = '양호';
+                if (recText) recText.innerText = '50분 작업 후 10분 휴식 권장';
+            } else {
+                if (impBadge) {
+                    impBadge.innerText = '주의';
+                    impBadge.className = 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-400 border border-rose-500/30';
+                }
+                if (impDesc) impDesc.innerText = `불량 자세 비율이 높습니다 (${100 - overallRate}%). 모니터 높이와 의자 조절이 권장됩니다.`;
+                if (respText) respText.innerText = '주의 필요';
+                if (recText) recText.innerText = '모니터 높이 조절 및 목 스트레칭 권장';
+            }
+
+            // 차트 렌더링 또는 업데이트
+            const ctx = canvas.getContext('2d');
+            if (trendLineChartInstance) {
+                trendLineChartInstance.data.labels = labels;
+                trendLineChartInstance.data.datasets[0].data = goodRateData;
+                trendLineChartInstance.data.datasets[1].data = badCountData;
+                trendLineChartInstance.update();
+            } else {
+                trendLineChartInstance = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: labels,
+                        datasets: [
+                            {
+                                label: '바른 자세 유지율 (%)',
+                                data: goodRateData,
+                                borderColor: '#10b981',
+                                backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                                fill: true,
+                                tension: 0.35,
+                                pointBackgroundColor: '#10b981',
+                                pointBorderColor: '#ffffff',
+                                pointBorderWidth: 1.5,
+                                pointRadius: 4,
+                                pointHoverRadius: 6,
+                                spanGaps: true,
+                                yAxisID: 'y'
+                            },
+                            {
+                                label: '불량 자세 발생 (건)',
+                                data: badCountData,
+                                borderColor: '#f43f5e',
+                                backgroundColor: 'transparent',
+                                borderDash: [4, 4],
+                                tension: 0.35,
+                                pointBackgroundColor: '#f43f5e',
+                                pointBorderColor: '#ffffff',
+                                pointBorderWidth: 1.5,
+                                pointRadius: 3,
+                                pointHoverRadius: 5,
+                                spanGaps: true,
+                                yAxisID: 'y1'
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        interaction: {
+                            mode: 'index',
+                            intersect: false
+                        },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: isLight ? '#ffffff' : '#18181b',
+                                titleColor: isLight ? '#0f172a' : '#f4f4f5',
+                                bodyColor: isLight ? '#64748b' : '#a1a1aa',
+                                borderColor: isLight ? '#e2e8f0' : '#27272a',
+                                borderWidth: 1,
+                                padding: 10,
+                                callbacks: {
+                                    label: function(context) {
+                                        if (context.parsed.y === null || context.parsed.y === undefined) return '';
+                                        return context.datasetIndex === 0
+                                            ? ` ${context.dataset.label}: ${context.parsed.y}%`
+                                            : ` ${context.dataset.label}: ${context.parsed.y}건`;
+                                    }
+                                }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                grid: { color: gridColor },
+                                ticks: { color: textColor, font: { size: 11 } }
+                            },
+                            y: {
+                                type: 'linear',
+                                display: true,
+                                position: 'left',
+                                min: 0,
+                                max: 100,
+                                grid: { color: gridColor },
+                                ticks: {
+                                    color: textColor,
+                                    font: { size: 11 },
+                                    callback: value => `${value}%`
+                                }
+                            },
+                            y1: {
+                                type: 'linear',
+                                display: true,
+                                position: 'right',
+                                grid: { drawOnChartArea: false },
+                                ticks: {
+                                    color: '#f43f5e',
+                                    font: { size: 11 },
+                                    precision: 0
+                                }
+                            }
+                        }
+                    }
+                });
+            }
         }
 
         function changePeriod(period) {
@@ -2017,6 +2580,31 @@
                 postureChartInstance.options.plugins.tooltip.bodyColor = theme === 'light' ? '#64748b' : '#a1a1aa';
                 postureChartInstance.options.plugins.tooltip.borderColor = theme === 'light' ? '#e2e8f0' : '#27272a';
                 postureChartInstance.update('none');
+            }
+
+            // 꺾은선 차트 테마 동기화 (SRS 5.0.7)
+            if (trendLineChartInstance && trendLineChartInstance.options) {
+                const isLight = theme === 'light';
+                const gridColor = isLight ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.05)';
+                const textColor = isLight ? '#64748b' : '#a1a1aa';
+
+                if (trendLineChartInstance.options.scales) {
+                    if (trendLineChartInstance.options.scales.x) {
+                        trendLineChartInstance.options.scales.x.grid.color = gridColor;
+                        trendLineChartInstance.options.scales.x.ticks.color = textColor;
+                    }
+                    if (trendLineChartInstance.options.scales.y) {
+                        trendLineChartInstance.options.scales.y.grid.color = gridColor;
+                        trendLineChartInstance.options.scales.y.ticks.color = textColor;
+                    }
+                }
+                if (trendLineChartInstance.options.plugins && trendLineChartInstance.options.plugins.tooltip) {
+                    trendLineChartInstance.options.plugins.tooltip.backgroundColor = isLight ? '#ffffff' : '#18181b';
+                    trendLineChartInstance.options.plugins.tooltip.titleColor = isLight ? '#0f172a' : '#f4f4f5';
+                    trendLineChartInstance.options.plugins.tooltip.bodyColor = isLight ? '#64748b' : '#a1a1aa';
+                    trendLineChartInstance.options.plugins.tooltip.borderColor = isLight ? '#e2e8f0' : '#27272a';
+                }
+                trendLineChartInstance.update('none');
             }
         }
 
