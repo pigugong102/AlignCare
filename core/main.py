@@ -47,15 +47,13 @@ def main():
     show_landmarks = True
     
     print("=" * 68)
-    print(" [SCV-CORE] 실시간 자세 모니터링 시스템 시작 (단일 CAM 뷰)")
+    print(" [SCV-CORE] 유저 실시간 자세 교정 모니터링 시작 (단일 CAM 뷰)")
     print(f" - 데이터 백엔드: http://127.0.0.1:{args.port}/api/posture/log")
     print(f" - 웹캠 스트리밍: http://localhost:{args.stream_port}/video_feed")
-    print(" - 's' 키 : 관절 포인트(스켈레톤) 표시 On / Off")
-    print(" - 'c' 키 : 캘리브레이션 (준비 3초 후 5초간 영점 수집)")
-    print(" - '1' 키 : 민감도 [강 (HIGH)] - 엄격 모드")
-    print(" - '2' 키 : 민감도 [중 (MEDIUM)] - 기본 권장")
-    print(" - '3' 키 : 민감도 [약 (LOW)] - 완화 모드")
-    print(" - 'q' 키 : 프로그램 종료")
+    print(" - 's' 키       : 관절 포인트(스켈레톤) 표시 On / Off")
+    print(" - 'c' 키       : 영점 캘리브레이션 (준비 3초 후 5초 수집)")
+    print(" - '1' / '2' / '3' 키 : 민감도 [강 / 중 / 약] 실시간 변경")
+    print(" - 'q' 키       : 프로그램 종료")
     print("=" * 68)
     
     try:
