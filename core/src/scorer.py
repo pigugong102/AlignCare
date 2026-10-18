@@ -57,17 +57,17 @@ class PostureScorer:
 
     # 기본 가중치 (최대 감점 배점: 합계 100점)
     DEFAULT_WEIGHTS: Dict[str, float] = {
-        'turtle_neck': 30.0,        # 거북목: 최대 30점
-        'round_shoulder': 30.0,     # 라운드숄더: 최대 30점
-        'screen_close': 20.0,       # 화면 밀착: 최대 20점
-        'shoulder_asymmetry': 20.0  # 어깨 비대칭: 최대 20점
+        'turtle_neck': 30.0,        # 거북목: 최대 -30점 (만성화 위험도 및 검출 신뢰도 반영)
+        'round_shoulder': 30.0,     # 라운드숄더: 최대 -30점 (어깨 내전 및 자세 변형 핵심 지표)
+        'trunk_flexion': 20.0,      # 허리 굽힘 / 상체 숙임: 최대 -20점 (정면 카메라 간접 추정 안전 마진)
+        'shoulder_asymmetry': 20.0  # 어깨 비대칭: 최대 -20점 (거치/환경 노이즈 마진)
     }
 
     # 기본 판정 임계치 (Threshold)
     DEFAULT_THRESHOLDS: Dict[str, float] = {
-        'turtle_neck': -12.0,       # 코-어깨 높이 -12% 이하 시 감점 시작
+        'turtle_neck': -12.0,       # 코-목 기저 높이 -12% 이하 시 감점 시작
         'round_shoulder': -5.0,     # 어깨 폭 -5% 이하 시 감점 시작
-        'screen_close': 15.0,       # 얼굴 폭 +15% 이상 시 감점 시작
+        'trunk_flexion': 15.0,      # 상체 전방 숙임/스케일 +15% 이상 시 감점 시작
         'shoulder_asymmetry': 8.5   # 어깨 기울기 비율 +8.5% 이상 시 감점 시작
     }
 
@@ -75,7 +75,7 @@ class PostureScorer:
     DEFAULT_ERROR_CAPS: Dict[str, float] = {
         'turtle_neck': 15.0,        # 임계치 대비 15%p 추가 하강 시 30점 전액 감점 (-27% 이하)
         'round_shoulder': 10.0,     # 임계치 대비 10%p 추가 수축 시 30점 전액 감점 (-15% 이하)
-        'screen_close': 20.0,       # 임계치 대비 20%p 추가 전진 시 20점 전액 감점 (+35% 이상)
+        'trunk_flexion': 20.0,      # 임계치 대비 20%p 추가 숙임 시 20점 전액 감점 (+35% 이상)
         'shoulder_asymmetry': 10.0  # 임계치 대비 10%p 추가 기울기 시 20점 전액 감점 (+18.5% 이상)
     }
 
@@ -86,16 +86,21 @@ class PostureScorer:
         'neck_diff': 'turtle_neck',
         'turtle neck': 'turtle_neck',
         'turtleneck': 'turtle_neck',
+        'turtle': 'turtle_neck',
         # 라운드숄더
         'round_shoulder': 'round_shoulder',
         'sh_diff': 'round_shoulder',
         'round shoulder': 'round_shoulder',
         'roundshoulder': 'round_shoulder',
-        # 화면 밀착
-        'screen_close': 'screen_close',
-        'scale_diff': 'screen_close',
-        'screen close': 'screen_close',
-        'screenclose': 'screen_close',
+        # 허리 굽힘 / 상체 숙임 (Trunk Flexion) - 구 화면 밀착 호환
+        'trunk_flexion': 'trunk_flexion',
+        'trunk flexion': 'trunk_flexion',
+        'trunkflexion': 'trunk_flexion',
+        'flexion': 'trunk_flexion',
+        'screen_close': 'trunk_flexion',
+        'scale_diff': 'trunk_flexion',
+        'screen close': 'trunk_flexion',
+        'screenclose': 'trunk_flexion',
         # 어깨 비대칭
         'shoulder_asymmetry': 'shoulder_asymmetry',
         'shoulder_tilt': 'shoulder_asymmetry',
@@ -138,6 +143,13 @@ class PostureScorer:
             for k, v in error_caps.items():
                 self.error_caps[self.normalize_metric(k)] = float(v)
 
+        # 하위 호환 별칭 동기화
+        for d in (self.weights, self.thresholds, self.error_caps):
+            if 'trunk_flexion' in d:
+                d['screen_close'] = d['trunk_flexion']
+            if 'shoulder_asymmetry' in d:
+                d['shoulder_tilt'] = d['shoulder_asymmetry']
+
         # EMA 상태 저장 변수
         self.smoothed_score: Optional[float] = None
         self.last_raw_score: float = 100.0
@@ -145,7 +157,7 @@ class PostureScorer:
 
     @classmethod
     def normalize_metric(cls, name: str) -> str:
-        """지표명을 표준 키(turtle_neck, round_shoulder, screen_close, shoulder_asymmetry)로 정규화"""
+        """지표명을 표준 키(turtle_neck, round_shoulder, trunk_flexion, shoulder_asymmetry)로 정규화"""
         clean = str(name).strip().lower()
         return cls.ALIAS_MAP.get(clean, clean)
 
@@ -160,21 +172,38 @@ class PostureScorer:
         """개별 지표 최대 감점 배점 설정"""
         norm_key = self.normalize_metric(metric)
         self.weights[norm_key] = float(weight)
+        if norm_key == 'trunk_flexion':
+            self.weights['screen_close'] = float(weight)
+        elif norm_key == 'shoulder_asymmetry':
+            self.weights['shoulder_tilt'] = float(weight)
 
     def set_threshold(self, metric: str, threshold: float) -> None:
         """개별 지표 임계값 설정"""
         norm_key = self.normalize_metric(metric)
         self.thresholds[norm_key] = float(threshold)
+        if norm_key == 'trunk_flexion':
+            self.thresholds['screen_close'] = float(threshold)
+        elif norm_key == 'shoulder_asymmetry':
+            self.thresholds['shoulder_tilt'] = float(threshold)
 
     def update_thresholds(self, thresholds: Dict[str, float]) -> None:
         """임계값 딕셔너리를 입력받아 정규화 후 안전하게 일괄 갱신"""
         for k, v in thresholds.items():
-            self.thresholds[self.normalize_metric(k)] = float(v)
+            norm_k = self.normalize_metric(k)
+            self.thresholds[norm_k] = float(v)
+            if norm_k == 'trunk_flexion':
+                self.thresholds['screen_close'] = float(v)
+            elif norm_k == 'shoulder_asymmetry':
+                self.thresholds['shoulder_tilt'] = float(v)
 
     def set_error_cap(self, metric: str, cap: float) -> None:
         """개별 지표 초과 오차 한계선 설정"""
         norm_key = self.normalize_metric(metric)
         self.error_caps[norm_key] = max(1e-5, float(cap))
+        if norm_key == 'trunk_flexion':
+            self.error_caps['screen_close'] = self.error_caps[norm_key]
+        elif norm_key == 'shoulder_asymmetry':
+            self.error_caps['shoulder_tilt'] = self.error_caps[norm_key]
 
     def reset(self) -> None:
         """추적 끊김 또는 영점 재설정 시 스무딩 점수 초기화"""
@@ -190,7 +219,7 @@ class PostureScorer:
         4대 지표 편차 딕셔너리를 입력받아 실시간 자세 점수를 산출.
 
         :param metrics_dict: 각 지표의 실시간 편차 딕셔너리
-               (예: {'neck_diff': -18.0, 'sh_diff': -7.0, 'scale_diff': 10.0, 'tilt_ratio': 5.0} 또는
+               (예: {'neck_diff': -18.0, 'sh_diff': -7.0, 'trunk_flexion': 18.0, 'tilt_ratio': 5.0} 또는
                     {'turtle_neck': -18.0, 'round_shoulder': -7.0, ...})
         :return: (스무딩된 점수, 원시 점수, 지표별 세부 감점 내역 dict)
         """
@@ -202,7 +231,7 @@ class PostureScorer:
         total_deduction = 0.0
         deduction_details: Dict[str, DeductionInfo] = {}
 
-        for metric in ('turtle_neck', 'round_shoulder', 'screen_close', 'shoulder_asymmetry'):
+        for metric in ('turtle_neck', 'round_shoulder', 'trunk_flexion', 'shoulder_asymmetry'):
             val = inputs.get(metric, 0.0)
             th = self.thresholds[metric]
             weight = self.weights[metric]
@@ -231,6 +260,10 @@ class PostureScorer:
                 excess=round(excess, 1),
                 max_penalty=weight
             )
+
+        # 기존 키 하위 호환성 지원
+        deduction_details['screen_close'] = deduction_details['trunk_flexion']
+        deduction_details['shoulder_tilt'] = deduction_details['shoulder_asymmetry']
 
         # 3. 원시 점수 계산 (0점 ~ 100점 클램핑)
         raw_score = max(0.0, min(100.0, 100.0 - total_deduction))

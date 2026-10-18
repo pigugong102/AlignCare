@@ -55,9 +55,10 @@ class DualViewRenderer:
         return canvas
 
     def _draw_skeleton(self, canvas, points):
-        """관절 포인트(코, 귀, 어깨) 및 스켈레톤 연결선 렌더링"""
+        """관절 포인트(코, 귀, 어깨, 목 기저 앵커) 및 스켈레톤 연결선 렌더링"""
         pt1, pt234, pt454 = points['pt1'], points['pt234'], points['pt454']
         pt11, pt12 = points['pt11'], points['pt12']
+        neck_anchor = points.get('neck_anchor')
         
         lines = [
             (pt234, pt1, (0, 255, 255), 2),
@@ -66,11 +67,17 @@ class DualViewRenderer:
             (pt1, pt12, (255, 255, 255), 2),
             (pt11, pt12, (255, 255, 255), 2)
         ]
+        if neck_anchor:
+            # 코 -> 가상 목 기저 앵커 보조선
+            lines.append((pt1, neck_anchor, (0, 215, 255), 1))
         
         for p1, p2, color, thick in lines:
             cv2.line(canvas, p1, p2, color, thick)
         for pt in [pt1, pt234, pt454, pt11, pt12]:
             cv2.circle(canvas, pt, 4, (0, 0, 255), -1)
+        if neck_anchor:
+            # 가상 목 기저 좌표 앵커 포인트 (하늘색 강조)
+            cv2.circle(canvas, neck_anchor, 5, (255, 200, 0), -1)
 
     def _draw_hud(self, canvas, status_texts, status_color, show_landmarks):
         """HUD 정보창 렌더링"""

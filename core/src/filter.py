@@ -8,7 +8,7 @@ class EMAFilter:
     - alpha 값이 클수록(1.0에 가까움): 반응 속도 빠름, 지연(Lag) 최소, 스무딩 효과 감소
     - alpha 값이 작을수록(0.0에 가까움): 부드러움 극대화, 노이즈/떨림 억제, 약간의 지연 발생
     """
-    def __init__(self, alpha=0.5):
+    def __init__(self, alpha=0.7):
         if not (0.0 < alpha <= 1.0):
             raise ValueError("alpha는 0.0 초과 1.0 이하여야 합니다.")
         self.alpha = float(alpha)
@@ -51,7 +51,7 @@ class OneEuroFilter:
     움직임 속도(Derivative)에 따라 차단 주파수(Cutoff Frequency)를 동적으로 조절하여
     정지 시에는 떨림(Jitter)을 강력히 잡고, 빠른 움직임 시에는 지연(Lag) 없이 추종함.
     """
-    def __init__(self, min_cutoff=1.0, beta=0.007, d_cutoff=1.0):
+    def __init__(self, min_cutoff=1.2, beta=0.05, d_cutoff=1.0):
         self.min_cutoff = float(min_cutoff)
         self.beta = float(beta)
         self.d_cutoff = float(d_cutoff)
@@ -105,7 +105,7 @@ class PointOneEuroFilter:
     """
     1€ 필터를 다차원 좌표 (x, y) 또는 (x, y, z)에 적용하는 래퍼 클래스
     """
-    def __init__(self, min_cutoff=1.0, beta=0.007, d_cutoff=1.0):
+    def __init__(self, min_cutoff=1.2, beta=0.05, d_cutoff=1.0):
         self.min_cutoff = min_cutoff
         self.beta = beta
         self.d_cutoff = d_cutoff
@@ -140,9 +140,9 @@ class LandmarkFilter:
     def __init__(
         self,
         method="EMA",
-        alpha=0.5,
-        min_cutoff=1.0,
-        beta=0.007,
+        alpha=0.7,
+        min_cutoff=1.2,
+        beta=0.05,
         d_cutoff=1.0
     ):
         self.method = method.upper()
