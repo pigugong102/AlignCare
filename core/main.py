@@ -5,9 +5,9 @@ import sys
 if sys.platform.startswith('win'):
     import io
     if hasattr(sys.stdout, 'buffer'):
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace', line_buffering=True)
     if hasattr(sys.stderr, 'buffer'):
-        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace', line_buffering=True)
 
 # TensorFlow Lite 및 MediaPipe / absl C++ 불필요 콘솔 경고 음소거
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
@@ -69,7 +69,7 @@ def main():
     print(f" - 데이터 백엔드: http://127.0.0.1:{args.port}/api/posture/log")
     print(f" - 웹캠 스트리밍: http://localhost:{args.stream_port}/video_feed")
     print(" - 's' 키       : 관절 포인트(스켈레톤) 표시 On / Off")
-    print(" - 'c' 키       : 영점 캘리브레이션 (준비 3초 후 5초 수집)")
+    print(" - 'c' 키       : 영점 캘리브레이션 (준비 1.5초 후 5초 수집)")
     print(" - '1' / '2' / '3' 키 : 민감도 [강 / 중 / 약] 실시간 변경")
     print(" - 'q' 키       : 프로그램 종료")
     print("=" * 68)
