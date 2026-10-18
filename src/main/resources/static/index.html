@@ -463,21 +463,10 @@
                             </div>
                         </div>
 
-                        <!-- # 5초 영점 보정 카운트다운 모달 -->
-                        <div id="calibrationModalOverlay" class="absolute inset-0 bg-black/85 backdrop-blur-sm z-20 flex flex-col items-center justify-center p-6 hidden transition-all duration-300">
-                            <div class="w-16 h-16 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center mb-3 shadow-md">
-                                <span id="calibCountdownNum" class="text-2xl font-bold text-white">5</span>
-                            </div>
-                            <h3 class="text-base font-semibold text-white flex items-center gap-2">
-                                <i class="fa-brands fa-bluetooth-b text-blue-400"></i>
-                                <span>ESP32 9축 센서 영점 보정 중</span>
-                            </h3>
-                            <p class="text-xs text-zinc-400 mt-1 max-w-sm text-center leading-relaxed">
-                                바른 자세를 유지한 채 <span class="text-zinc-200 font-semibold">5초 동안 자세를 고정해주세요.</span><br>
-                                센서에서 측정한 5초간의 기준자세를 0°로 보정합니다.
-                            </p>
-                            <div class="w-56 bg-zinc-800 h-1.5 rounded-full mt-4 overflow-hidden border border-zinc-700/60">
-                                <div id="calibProgressBar" class="h-full bg-blue-600 transition-all duration-1000 ease-linear" style="width: 0%"></div>
+                        <!-- # 5초 영점 보정 카운트다운 (화면 흐림 없이 중앙 숫자만 표시) -->
+                        <div id="calibrationModalOverlay" class="absolute inset-0 z-20 flex items-center justify-center pointer-events-none hidden">
+                            <div class="w-14 h-14 rounded-full bg-black/60 border border-white/20 flex items-center justify-center shadow-lg">
+                                <span id="calibCountdownNum" class="text-3xl font-extrabold text-white select-none">5</span>
                             </div>
                         </div>
 
@@ -500,11 +489,6 @@
                         <button onclick="resetZeroPoint()" class="px-3 py-2 rounded-lg border border-zinc-700 bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700 text-xs font-medium transition-colors" title="영점 초기화">
                             <span>초기화</span>
                         </button>
-                    </div>
-
-                    <div class="text-xs text-zinc-400 flex items-center gap-1.5">
-                        <i class="fa-solid fa-circle-info text-zinc-500"></i>
-                        <span>영점 버튼을 누르면 ESP32 센서로 신호를 보내 <strong>5초간 현재 자세를 0°</strong>로 보정합니다.</span>
                     </div>
                 </div>
             </div>
@@ -1150,8 +1134,35 @@
             }
         }
 
+        // # 대시보드 스마트 자동 갱신 (3초 주기 폴링, 다른 탭 이동/화면 비활성화 시 자동 정지)
+        let currentActiveTab = 'monitor';
+        let dashboardPollingTimer = null;
+        const DASHBOARD_POLL_INTERVAL_MS = 3000;
+
+        function startDashboardPolling() {
+            stopDashboardPolling();
+            // 화면 복귀 또는 탭 전환 즉시 1회 최신 데이터 갱신
+            loadStats();
+            // 화면이 활성화되어 있고 기록 삭제 뷰가 아닐 때만 3초 주기 인터벌 가동
+            if (!document.hidden && currentPeriod !== 'delete') {
+                dashboardPollingTimer = setInterval(() => {
+                    if (currentActiveTab === 'dashboard' && !document.hidden && currentPeriod !== 'delete') {
+                        loadStats();
+                    }
+                }, DASHBOARD_POLL_INTERVAL_MS);
+            }
+        }
+
+        function stopDashboardPolling() {
+            if (dashboardPollingTimer) {
+                clearInterval(dashboardPollingTimer);
+                dashboardPollingTimer = null;
+            }
+        }
+
         // # 탭 전환 처리
         function switchTab(tab) {
+            currentActiveTab = tab;
             const tabs = ['monitor', 'dashboard', 'settings'];
             tabs.forEach(t => {
                 const content = document.getElementById(`tabContent${capitalize(t)}`);
@@ -1166,6 +1177,7 @@
             });
 
             if (tab === 'monitor') {
+                stopDashboardPolling();
                 if (isWebcamStreaming) {
                     const img = document.getElementById('webcamStreamImg');
                     if (img) {
@@ -1173,8 +1185,9 @@
                     }
                 }
             } else if (tab === 'dashboard') {
-                loadStats();
+                startDashboardPolling();
             } else if (tab === 'settings') {
+                stopDashboardPolling();
                 loadUserConfig();
             }
         }
@@ -1546,33 +1559,31 @@
 
             const modal = document.getElementById('calibrationModalOverlay');
             const countdownNum = document.getElementById('calibCountdownNum');
-            const progressBar = document.getElementById('calibProgressBar');
             const btn = document.getElementById('zeroCalibBtn');
             const btnText = document.getElementById('zeroCalibBtnText');
 
-            modal.classList.remove('hidden');
-            btn.disabled = true;
-            btn.classList.add('opacity-60', 'cursor-not-allowed');
+            if (modal) modal.classList.remove('hidden');
+            if (btn) {
+                btn.disabled = true;
+                btn.classList.add('opacity-60', 'cursor-not-allowed');
+            }
 
             let remaining = 5;
-            countdownNum.innerText = remaining;
-            progressBar.style.width = '0%';
-            btnText.innerText = `ESP32 센서 영점 보정 중 (${remaining}초)...`;
+            if (countdownNum) countdownNum.innerText = remaining;
+            if (btnText) btnText.innerText = `영점 보정 중 (${remaining}초)...`;
 
-            showToast('ESP32 9축 센서 영점 신호를 송출했습니다. 5초간 바른 자세를 유지해주세요.');
+            showToast('5초간 바른 자세를 유지해주세요.');
 
             const timer = setInterval(() => {
                 remaining--;
-                const progress = ((5 - remaining) / 5) * 100;
-                progressBar.style.width = `${progress}%`;
 
                 if (remaining > 0) {
-                    countdownNum.innerText = remaining;
-                    btnText.innerText = `ESP32 센서 영점 보정 중 (${remaining}초)...`;
+                    if (countdownNum) countdownNum.innerText = remaining;
+                    if (btnText) btnText.innerText = `영점 보정 중 (${remaining}초)...`;
                 } else {
                     clearInterval(timer);
-                    countdownNum.innerText = 'OK';
-                    btnText.innerText = '영점 보정 완료';
+                    if (countdownNum) countdownNum.innerText = 'OK';
+                    if (btnText) btnText.innerText = '영점 보정 완료';
                     
                     // # 기준 자세 0도 보정
                     zeroOffsetAngle = (currentSensorAngle !== null && currentSensorAngle !== undefined) ? currentSensorAngle : 0.0;
@@ -1581,13 +1592,15 @@
                     syncAnglesToOverlay();
 
                     setTimeout(() => {
-                        modal.classList.add('hidden');
-                        btn.disabled = false;
-                        btn.classList.remove('opacity-60', 'cursor-not-allowed');
-                        btnText.innerText = '자세 영점 맞추기 (5초)';
+                        if (modal) modal.classList.add('hidden');
+                        if (btn) {
+                            btn.disabled = false;
+                            btn.classList.remove('opacity-60', 'cursor-not-allowed');
+                        }
+                        if (btnText) btnText.innerText = '자세 영점 맞추기 (5초)';
                         isCalibrating = false;
-                        showToast(`ESP32 9축 센서 영점 보정이 완료되었습니다. (기준 자세: ${zeroOffsetAngle.toFixed(1)}° 등록)`);
-                    }, 800);
+                        showToast(`영점 보정이 완료되었습니다. (기준 자세: ${zeroOffsetAngle.toFixed(1)}° 등록)`);
+                    }, 500);
                 }
             }, 1000);
         }
@@ -1745,8 +1758,12 @@
             } catch (e) {}
         }
 
+        let isStatsLoading = false;
+
         // # 통계 데이터 조회
         async function loadStats() {
+            if (isStatsLoading) return;
+            isStatsLoading = true;
             try {
                 const res = await fetch(`/api/stats?period=${currentPeriod}`);
                 if (!res.ok) throw new Error('통계 데이터를 불러오지 못했습니다.');
@@ -1781,6 +1798,8 @@
                 if (typeof updateTrendChart === 'function') updateTrendChart(currentPeriod, data);
             } catch (err) {
                 renderLocalStatsFallback();
+            } finally {
+                isStatsLoading = false;
             }
         }
 
@@ -2127,7 +2146,7 @@
                 trendLineChartInstance.data.labels = labels;
                 trendLineChartInstance.data.datasets[0].data = goodRateData;
                 trendLineChartInstance.data.datasets[1].data = badCountData;
-                trendLineChartInstance.update();
+                trendLineChartInstance.update('none');
             } else {
                 trendLineChartInstance = new Chart(ctx, {
                     type: 'line',
@@ -2247,6 +2266,7 @@
             const deleteView = document.getElementById('dashboardDeleteView');
 
             if (period === 'delete') {
+                stopDashboardPolling();
                 if (statsView) statsView.classList.add('hidden');
                 if (deleteView) {
                     deleteView.classList.remove('hidden');
@@ -2255,7 +2275,11 @@
             } else {
                 if (deleteView) deleteView.classList.add('hidden');
                 if (statsView) statsView.classList.remove('hidden');
-                loadStats();
+                if (currentActiveTab === 'dashboard') {
+                    startDashboardPolling();
+                } else {
+                    loadStats();
+                }
             }
         }
 
@@ -2926,9 +2950,17 @@
             } catch (e) {}
         }
 
-        // # 트레이 등에서 창이 다시 표시/활성화될 때 잔여 닫기 모달 자동 닫기 및 부드러운 열림 전환
+        // # 트레이 또는 브라우저 탭/창 활성화 상태 전환 시 대시보드 스마트 폴링 및 닫기 모달 제어
         document.addEventListener('visibilitychange', () => {
-            if (!isDesktopAppMode) return; // 웹 브라우저 환경에서는 탭 전환 시 화면을 숨기지 않음
+            if (document.hidden) {
+                stopDashboardPolling();
+            } else {
+                if (currentActiveTab === 'dashboard') {
+                    startDashboardPolling();
+                }
+            }
+
+            if (!isDesktopAppMode) return; // 웹 브라우저 환경에서는 창 최소화 애니메이션을 처리하지 않음
             if (!document.hidden) {
                 closeAppCloseModal();
                 triggerWindowOpenAnimation();
