@@ -8,6 +8,9 @@ class PostureAnalyzer:
         self.calib_state = 'IDLE'
         self.timer_start = 0.0
         self.calib_samples = []
+        self.calib_banner_msg = None
+        self.calib_banner_expire = 0.0
+        self.calib_banner_color = (0, 255, 255)
         self.is_facing_side = False
         
         self.base_face_width = None
@@ -30,6 +33,65 @@ class PostureAnalyzer:
             thresholds=self.config.get_all_thresholds()
         )
         
+    @staticmethod
+    def _check_calibration_stability(samples, threshold=CALIB_MOTION_THRESHOLD):
+        """
+        수집된 랜드마크 프레임 샘플의 표준편차(Standard Deviation) 및 분산(Variance)을 계산하여
+        움직임 안정성 검증 (True: 안정 확정, False: 과도한 움직임으로 실패)
+        """
+        import math
+        n = len(samples)
+        if n < 5:
+            return True, 0.0, {}
+
+        # 1. 안면 코 좌표 (x, y) 분산 및 표준편차
+        nose_xs = [s['nose_x'] for s in samples]
+        nose_ys = [s['nose_y'] for s in samples]
+        mean_nx = sum(nose_xs) / n
+        mean_ny = sum(nose_ys) / n
+        var_nx = sum((x - mean_nx) ** 2 for x in nose_xs) / n
+        var_ny = sum((y - mean_ny) ** 2 for y in nose_ys) / n
+        std_nose = math.sqrt(var_nx + var_ny)
+
+        # 2. 어깨 중점(목 기저) 좌표 분산 및 표준편차
+        sh_ys = [s['sh_y'] for s in samples]
+        mean_shy = sum(sh_ys) / n
+        var_shy = sum((y - mean_shy) ** 2 for y in sh_ys) / n
+        std_sh_y = math.sqrt(var_shy)
+
+        # 3. 목 높이 편차 (상하 들썩임/끄덕임) 분산 및 표준편차
+        neck_drops = [s['neck_drop'] for s in samples]
+        mean_nd = sum(neck_drops) / n
+        var_nd = sum((x - mean_nd) ** 2 for x in neck_drops) / n
+        std_neck = math.sqrt(var_nd)
+
+        # 4. 얼굴 너비 (전방 쏠림/후퇴) 분산 및 표준편차
+        fw_list = [s['face_width'] for s in samples]
+        mean_fw = sum(fw_list) / n
+        var_fw = sum((x - mean_fw) ** 2 for x in fw_list) / n
+        std_fw = math.sqrt(var_fw)
+
+        # 5. 어깨 폭 분산 및 표준편차
+        sd_list = [s['sh_dist'] for s in samples]
+        mean_sd = sum(sd_list) / n
+        var_sd = sum((x - mean_sd) ** 2 for x in sd_list) / n
+        std_sd = math.sqrt(var_sd)
+
+        # 종합 움직임 표준편차 (픽셀 단위 가중 합성)
+        composite_motion_std = (std_nose * 0.35) + (std_neck * 0.30) + (std_sh_y * 0.15) + (std_fw * 0.10) + (std_sd * 0.10)
+
+        details = {
+            'composite': composite_motion_std,
+            'std_nose': std_nose,
+            'std_neck': std_neck,
+            'std_sh_y': std_sh_y,
+            'std_face_width': std_fw,
+            'std_sh_dist': std_sd
+        }
+
+        is_stable = composite_motion_std <= threshold
+        return is_stable, composite_motion_std, details
+
     def set_sensitivity(self, level: str):
         """민감도 실시간 변경 ('high', 'medium', 'low') 및 스코어러 임계치 동기화"""
         self.config.set_sensitivity(level)
@@ -42,29 +104,49 @@ class PostureAnalyzer:
         print(f"[설정 변경] 시간 버퍼: {seconds:.1f}초")
         
     def request_calibration(self):
-        """영점 캘리브레이션 요청 (READY -> CALIBRATING -> DONE)"""
-        if self.calib_state in ['IDLE', 'DONE']:
-            self.calib_state = 'READY'
-            self.timer_start = time.time()
-            self.buffer.reset()
-            self.scorer.reset()
+        """영점 캘리브레이션 요청 (READY 1.5초 -> CALIBRATING 5.0초 -> 검증 후 확정/롤백)"""
+        self.calib_state = 'READY'
+        self.timer_start = time.time()
+        self.calib_samples.clear()
+        self.calib_banner_msg = None
+        self.buffer.reset()
+        self.scorer.reset()
+        print(f"[캘리브레이션] 영점 설정 시작: {READY_DURATION}초 준비 후 {CALIB_DURATION}초간 안정성 검증 데이터를 수집합니다.")
             
     def evaluate(self, landmarks_data):
         curr_time = time.time()
         
-        # 추적 예외 처리: 사람 미감지, 가시성 저하, 화면 이탈
+        # 1. 화면 미인식(UNDETECTED) 안전 처리: 사람 미감지, 가시성 저하, 화면 이탈
         if not landmarks_data:
-            self.buffer.reset()
+            self.buffer.reset_on_undetected()
             self.scorer.reset()
-            return None, None, False, ["No Person Detected"], (0, 0, 255)
+            status_texts = [
+                "SCORE: --.- pt (Undetected)",
+                f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
+                "STATUS: UNDETECTED",
+                "No Person Detected"
+            ]
+            return None, None, False, status_texts, (0, 0, 255)
             
         if not landmarks_data.get('is_tracking_ok'):
-            self.buffer.reset()
-            return None, None, False, ["Adjust Body: Tracking Low"], (0, 165, 255)
+            self.buffer.reset_on_undetected()
+            status_texts = [
+                "SCORE: --.- pt (Undetected)",
+                f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
+                "STATUS: UNDETECTED",
+                "Adjust Body: Tracking Low"
+            ]
+            return None, None, False, status_texts, (0, 165, 255)
             
         if landmarks_data.get('is_out_of_bounds'):
-            self.buffer.reset()
-            return None, None, False, ["Position: Adjust Cam or Step Back"], (0, 165, 255)
+            self.buffer.reset_on_undetected()
+            status_texts = [
+                "SCORE: --.- pt (Undetected)",
+                f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
+                "STATUS: UNDETECTED",
+                "Position: Adjust Cam or Step Back"
+            ]
+            return None, None, False, status_texts, (0, 165, 255)
             
         raw = landmarks_data['metrics_raw']
         
@@ -76,12 +158,13 @@ class PostureAnalyzer:
         issues = []
         metrics_dict = None
         
-        # 1. 캘리브레이션 준비 단계 (READY, 3초)
+        # 2. 캘리브레이션 시퀀스 및 움직임 안정성 검증
+        # 2-1. 준비 단계 (READY, 1.5초)
         if self.calib_state == 'READY':
             elapsed = curr_time - self.timer_start
             rem = max(0.0, READY_DURATION - elapsed)
             status_color = (0, 255, 255)
-            status_texts.append("SCORE: --.- pt (Calibrating)")
+            status_texts.append("SCORE: --.- pt (Ready)")
             status_texts.append(f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s")
             status_texts.append(f"Get Ready... {rem:.1f}s")
             status_texts.append("Sit Upright & Look Forward")
@@ -90,32 +173,72 @@ class PostureAnalyzer:
                 self.timer_start = curr_time
                 self.calib_samples.clear()
                 
-        # 2. 영점 데이터 수집 단계 (CALIBRATING, 5초)
+        # 2-2. 영점 데이터 수집 및 실시간 분산 검증 (CALIBRATING, 5.0초)
         elif self.calib_state == 'CALIBRATING':
             elapsed = curr_time - self.timer_start
             rem = max(0.0, CALIB_DURATION - elapsed)
-            self.calib_samples.append((
-                raw['curr_face_width'],
-                raw['curr_sh_dist'],
-                raw['curr_neck_drop'],
-                raw['curr_sh_tilt']
-            ))
-            status_color = (0, 255, 255)
+            
+            # 랜드마크 프레임 샘플 수집
+            pt1 = landmarks_data['points']['pt1']
+            self.calib_samples.append({
+                'face_width': float(raw['curr_face_width']),
+                'sh_dist': float(raw['curr_sh_dist']),
+                'neck_drop': float(raw['curr_neck_drop']),
+                'sh_tilt': float(raw['curr_sh_tilt']),
+                'nose_x': float(raw['nose_x']),
+                'nose_y': float(pt1[1]),
+                'sh_y': float(raw['neck_anchor_y'])
+            })
+            
+            # 실시간 분산 및 표준편차 안정성 모니터링
+            is_stable, curr_motion_std, _ = self._check_calibration_stability(self.calib_samples)
+            if is_stable:
+                status_color = (0, 255, 255)
+                stability_tag = "STABLE"
+            else:
+                status_color = (0, 140, 255)
+                stability_tag = "UNSTABLE - HOLD STILL!"
+                
             status_texts.append("SCORE: --.- pt (Calibrating)")
             status_texts.append(f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s")
             status_texts.append(f"Calibrating Zero Point... {rem:.1f}s")
-            status_texts.append("Hold Still...")
+            status_texts.append(f"Motion Std: {curr_motion_std:.1f}px (Limit: {CALIB_MOTION_THRESHOLD:.1f}px) [{stability_tag}]")
             
+            # 5.0초 수집 완료 시 안정성 판정 및 확정/롤백
             if elapsed >= CALIB_DURATION:
-                self.calib_state = 'DONE'
-                self.base_face_width = sum(s[0] for s in self.calib_samples) / len(self.calib_samples)
-                self.base_sh_dist = sum(s[1] for s in self.calib_samples) / len(self.calib_samples)
-                self.base_neck_drop = sum(s[2] for s in self.calib_samples) / len(self.calib_samples)
-                self.base_sh_tilt = sum(s[3] for s in self.calib_samples) / len(self.calib_samples)
-                print(f"[완료] 영점 저장 (Face={self.base_face_width:.1f}, Sh={self.base_sh_dist:.1f}, Neck={self.base_neck_drop:.1f}, Tilt={self.base_sh_tilt:.1f})")
-                self.buffer.reset()
-                self.scorer.reset()
+                is_final_stable, final_std, _ = self._check_calibration_stability(self.calib_samples)
                 
+                if is_final_stable:
+                    # [성공] 안정 상태 유지 -> 평균값을 최종 영점 기준값으로 확정 및 저장
+                    self.calib_state = 'DONE'
+                    self.base_face_width = sum(s['face_width'] for s in self.calib_samples) / len(self.calib_samples)
+                    self.base_sh_dist = sum(s['sh_dist'] for s in self.calib_samples) / len(self.calib_samples)
+                    self.base_neck_drop = sum(s['neck_drop'] for s in self.calib_samples) / len(self.calib_samples)
+                    self.base_sh_tilt = sum(s['sh_tilt'] for s in self.calib_samples) / len(self.calib_samples)
+                    self.calib_samples.clear()
+                    
+                    self.calib_banner_msg = f"Zero Point Set OK (Std: {final_std:.1f}px)"
+                    self.calib_banner_expire = curr_time + 3.0
+                    self.calib_banner_color = (0, 255, 0)
+                    print(f"[성공] 영점 확정 저장 (Face={self.base_face_width:.1f}, Sh={self.base_sh_dist:.1f}, Neck={self.base_neck_drop:.1f}, Tilt={self.base_sh_tilt:.1f}, Std={final_std:.1f}px)")
+                    self.buffer.reset()
+                    self.scorer.reset()
+                else:
+                    # [실패 및 롤백] 과도한 움직임 감지 -> 수집 데이터 즉시 폐기 및 기존 영점 유지
+                    self.calib_samples.clear()
+                    self.calib_banner_msg = "Motion High! Hold still & press 'c'"
+                    self.calib_banner_expire = curr_time + 5.0
+                    self.calib_banner_color = (0, 0, 255)
+                    print(f"[실패] 움직임이 심해 영점 설정에 실패했습니다 (표준편차: {final_std:.1f}px > 임계치: {CALIB_MOTION_THRESHOLD:.1f}px). 수집 데이터를 폐기하고 기존 영점을 유지합니다. 바른 자세 유지 후 다시 'c'를 눌러주세요.")
+                    
+                    # 기존 영점 기준값 존재 여부에 따른 상태 복원
+                    if self.base_face_width is not None:
+                        self.calib_state = 'DONE'
+                    else:
+                        self.calib_state = 'IDLE'
+                    self.buffer.reset()
+                    self.scorer.reset()
+                    
         # 3. 실시간 자세 분석 및 평가 단계 (DONE)
         elif self.calib_state == 'DONE':
             neck_diff = ((raw['curr_neck_drop'] / max(1e-5, self.base_neck_drop)) - 1.0) * 100
@@ -224,5 +347,11 @@ class PostureAnalyzer:
             status_texts.append(f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s")
             status_texts.append("Press 'c' to Calibrate")
             status_texts.append("Keys: 1(High) 2(Med) 3(Low)")
+            
+        # 4. 캘리브레이션 결과 알림 배너 표출 (성공 확정 또는 실패/재시도 권유)
+        if self.calib_banner_msg and curr_time < self.calib_banner_expire:
+            status_texts.append(self.calib_banner_msg)
+            if self.calib_banner_color == (0, 0, 255):
+                status_color = self.calib_banner_color
             
         return issues, metrics_dict, self.is_facing_side, status_texts, status_color

@@ -171,6 +171,13 @@ class PostureStateBuffer:
             self.elapsed[m] = 0.0
             self.states[m] = 'NORMAL'
 
+    def reset_on_undetected(self) -> None:
+        """
+        화면 미인식(UNDETECTED) 또는 이탈 시 호출:
+        진행 중이던 WARNING 버퍼 타이머를 즉시 초기화하여 부재 중 BAD로 잘못 전이되지 않도록 방지
+        """
+        self.reset()
+
     def update(
         self,
         detected_issues: Union[List[str], Set[str], Dict[str, bool]],
