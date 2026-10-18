@@ -53,12 +53,20 @@ class PostureLogSender:
             posture_status = "BAD"
             vibration_triggered = True
             vibration_level = min(5, max(1, len(issues) * 2))
-            # 목 굽힘/거북목 각도 또는 어깨 기울기를 비전 각도로 매핑 (-180 ~ 180도 제한)
+            # 4대 지표(거북목, 허리 굽힘, 어깨 비대칭, 라운드숄더) 발생 편차를 대표 비전 각도/편차(-180 ~ 180도)로 매핑
             vision_angle = 0.0
-            if metrics and 'neck_diff' in metrics:
+            issue_str = " ".join(str(x).upper() for x in issues)
+            if 'TURTLE' in issue_str and metrics and 'neck_diff' in metrics:
                 vision_angle = max(-180.0, min(180.0, float(metrics['neck_diff'])))
-            elif metrics and 'tilt_ratio' in metrics:
+            elif ('TRUNK' in issue_str or 'FLEXION' in issue_str) and metrics:
+                val = metrics.get('trunk_flexion', metrics.get('scale_diff', 0.0))
+                vision_angle = max(-180.0, min(180.0, float(val)))
+            elif ('ASYMMETRY' in issue_str or 'TILT' in issue_str) and metrics and 'tilt_ratio' in metrics:
                 vision_angle = max(-180.0, min(180.0, float(metrics['tilt_ratio'])))
+            elif 'ROUND' in issue_str and metrics and 'sh_diff' in metrics:
+                vision_angle = max(-180.0, min(180.0, float(metrics['sh_diff'])))
+            elif metrics and 'neck_diff' in metrics:
+                vision_angle = max(-180.0, min(180.0, float(metrics['neck_diff'])))
         else:
             posture_status = "GOOD"
             vibration_triggered = False

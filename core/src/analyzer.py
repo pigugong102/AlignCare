@@ -149,8 +149,13 @@ class PostureAnalyzer:
                 sh_diff = ((raw['curr_sh_dist'] / max(1e-5, self.base_sh_dist)) - 1.0) * 100
                 tilt_ratio = (raw['curr_sh_tilt'] / max(1e-5, raw['curr_sh_dist'])) * 100
                 
+                # 4대 지표 편차 딕셔너리 (표준 키 및 하위 호환 키 동시 지원)
                 metrics_dict = {
-                    'scale_diff': scale_diff,
+                    'trunk_flexion': scale_diff,       # 허리 굽힘 / 상체 숙임 (Trunk Flexion)
+                    'turtle_neck': neck_diff,           # 거북목 (Turtle Neck)
+                    'round_shoulder': sh_diff,          # 라운드숄더 (Round Shoulders)
+                    'shoulder_asymmetry': tilt_ratio,   # 어깨 비대칭 (Shoulder Asymmetry)
+                    'scale_diff': scale_diff,           # 기존 키 호환
                     'neck_diff': neck_diff,
                     'sh_diff': sh_diff,
                     'tilt_ratio': tilt_ratio
@@ -158,14 +163,14 @@ class PostureAnalyzer:
                 
                 # 민감도 프리셋 임계치를 기준으로 순수 감지 여부 판정
                 raw_detected = []
-                if scale_diff > self.config.get_threshold('screen_close'):
-                    raw_detected.append('screen_close')
+                if scale_diff > self.config.get_threshold('trunk_flexion'):
+                    raw_detected.append('trunk_flexion')
                 if neck_diff < self.config.get_threshold('turtle_neck'):
                     raw_detected.append('turtle_neck')
                 if sh_diff < self.config.get_threshold('round_shoulder'):
                     raw_detected.append('round_shoulder')
-                if tilt_ratio > self.config.get_threshold('shoulder_tilt'):
-                    raw_detected.append('shoulder_tilt')
+                if tilt_ratio > self.config.get_threshold('shoulder_asymmetry'):
+                    raw_detected.append('shoulder_asymmetry')
                     
                 # [적용 1] PostureStateBuffer 시간 누적 상태 갱신 (3초 버퍼 머신)
                 buffer_status = self.buffer.update(raw_detected, curr_time=curr_time)
@@ -175,7 +180,7 @@ class PostureAnalyzer:
                 # [적용 2] PostureScorer 100점 만점 실시간 점수 산출 및 EMA 스무딩
                 smooth_score, raw_score, deductions = self.scorer.calculate(metrics_dict)
                 
-                # 전체 상태 타이틀 및 색상 결정
+                # 전체 상태 타이틀 및 색상 결정 (NORMAL -> WARNING -> BAD)
                 buf_dur = self.config.buffer_duration
                 if len(confirmed_bad) > 0:
                     status_color = (0, 0, 255)  # 빨강 (3초 이상 지속되어 BAD 확정)
@@ -184,8 +189,8 @@ class PostureAnalyzer:
                     status_color = (0, 165, 255) # 주황 (3초 미만 버퍼링 WARNING)
                     status_title = "STATUS: WARNING (Buffering)"
                 else:
-                    status_color = (0, 255, 0)   # 초록 (정상 GOOD)
-                    status_title = "STATUS: GOOD"
+                    status_color = (0, 255, 0)   # 초록 (정상 NORMAL)
+                    status_title = "STATUS: NORMAL"
                     
                 # HUD 표시 텍스트 조립
                 status_texts.append(f"SCORE: {smooth_score:.1f} pt")
@@ -194,21 +199,23 @@ class PostureAnalyzer:
                 
                 # 진행 중인 불량 자세의 실시간 경과 시간 표출
                 active_badges = []
-                for m_key, info in buffer_status.items():
-                    st = info['state']
-                    el = info['elapsed']
-                    name = info['display_name']
-                    if st == 'BAD':
-                        active_badges.append(f"{name}: BAD ({el:.1f}s)")
-                    elif st == 'WARNING':
-                        active_badges.append(f"{name}: WARN ({el:.1f}s/{buf_dur:.0f}s)")
+                for m_key in ('turtle_neck', 'trunk_flexion', 'shoulder_asymmetry', 'round_shoulder'):
+                    if m_key in buffer_status:
+                        info = buffer_status[m_key]
+                        st = info['state']
+                        el = info['elapsed']
+                        name = info['display_name']
+                        if st == 'BAD':
+                            active_badges.append(f"{name}: BAD ({el:.1f}s)")
+                        elif st == 'WARNING':
+                            active_badges.append(f"{name}: WARN ({el:.1f}s/{buf_dur:.0f}s)")
                         
                 if active_badges:
                     status_texts.append(", ".join(active_badges[:2]))
                     
                 # 세부 편차 수치 표시
                 status_texts.append(f"Neck: {neck_diff:+.1f}% | Shld: {sh_diff:+.1f}%")
-                status_texts.append(f"Scale: {scale_diff:+.1f}% | Tilt: {tilt_ratio:.1f}%")
+                status_texts.append(f"Trunk: {scale_diff:+.1f}% | Tilt: {tilt_ratio:.1f}%")
                 
                 issues = confirmed_bad
         else:
