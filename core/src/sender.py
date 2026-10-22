@@ -15,6 +15,7 @@ class PostureLogSender:
         self.lock = threading.Lock()
         self._pending_payload = None
         self._running = True
+        self._session = requests.Session()
         
         # 전송 전용 워커 스레드 (카메라 영상 렌더링에 딜레이가 발생하지 않도록 비동기 처리)
         self.worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
@@ -24,10 +25,14 @@ class PostureLogSender:
     def update_base_url(self, base_url):
         self.endpoint = f"{base_url.rstrip('/')}/api/posture/log"
 
-    def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side):
+    def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side, is_calibrated=True):
         """
         Analyzer의 판정 결과를 받아 1초 주기마다 백엔드로 전송 대기열에 등록
+        (영점 캘리브레이션이 완료된 상태일 때만 DB 적재 수행)
         """
+        if not is_calibrated:
+            return
+
         curr_time = time.time()
         if curr_time - self.last_sent_time < self.interval:
             return  # 1초 주기 스로틀링
@@ -97,7 +102,7 @@ class PostureLogSender:
 
             if payload:
                 try:
-                    response = requests.post(self.endpoint, json=payload, timeout=0.8)
+                    response = self._session.post(self.endpoint, json=payload, timeout=0.8)
                     if response.status_code not in (200, 201):
                         pass
                 except requests.exceptions.RequestException:
@@ -108,3 +113,7 @@ class PostureLogSender:
 
     def close(self):
         self._running = False
+        try:
+            self._session.close()
+        except Exception:
+            pass

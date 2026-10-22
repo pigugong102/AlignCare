@@ -18,6 +18,7 @@ import warnings
 warnings.filterwarnings('ignore')
 
 import argparse
+import time
 import cv2
 from src.config import *
 from src.tracker import HybridTracker
@@ -132,9 +133,15 @@ def main():
                 if streamer is not None:
                     streamer.update_frame(output_frame)
 
-                # 5. Spring Boot 백엔드로 1초 주기 판정 로그 전송 (포트 18080)
+                # 5. Spring Boot 백엔드로 1초 주기 판정 로그 전송 (포트 18080, 캘리브레이션 완료 시에만 적재)
                 if sender is not None:
-                    sender.send_posture_evaluation(landmarks_data, issues, metrics, is_facing_side)
+                    sender.send_posture_evaluation(
+                        landmarks_data,
+                        issues,
+                        metrics,
+                        is_facing_side,
+                        is_calibrated=(analyzer.calib_state == 'DONE')
+                    )
 
             except Exception as proc_err:
                 print(f"[SCV-CORE] 프레임 처리 중 일시적 오류 발생 (계속 진행): {proc_err}")
@@ -160,7 +167,6 @@ def main():
                     analyzer.set_sensitivity('low')
             else:
                 # headless 모드일 때 CPU 과열 방지 미세 딜레이
-                import time
                 time.sleep(0.01)
 
     except KeyboardInterrupt:

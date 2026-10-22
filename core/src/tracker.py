@@ -80,7 +80,7 @@ class HybridTracker:
             lm = face_lms[pt_idx]
             return float(lm.x * w), float(lm.y * h), float(lm.z * w)
             
-        # 원시(raw) 3D 좌표 추출
+        # 원시(raw) 3D 좌표 추출 (핵심 사용 랜드마크만 추출)
         raw_pt1 = get_face_coords(1)      # FaceMesh 코끝
         raw_pt234 = get_face_coords(234)  # FaceMesh 좌측 귀/볼
         raw_pt454 = get_face_coords(454)  # FaceMesh 우측 귀/볼
@@ -88,15 +88,6 @@ class HybridTracker:
         raw_pt11 = get_pose_coords(self.mp_pose.PoseLandmark.LEFT_SHOULDER)   # Pose 좌측 어깨
         raw_pt12 = get_pose_coords(self.mp_pose.PoseLandmark.RIGHT_SHOULDER)  # Pose 우측 어깨
         raw_pose_nose = get_pose_coords(self.mp_pose.PoseLandmark.NOSE)       # Pose 코
-        raw_pose_l_ear = get_pose_coords(self.mp_pose.PoseLandmark.LEFT_EAR) # Pose 좌측 귀
-        raw_pose_r_ear = get_pose_coords(self.mp_pose.PoseLandmark.RIGHT_EAR) # Pose 우측 귀
-
-        # 가상 목 기저 좌표(Virtual Neck Anchor) 명시적 합성 (좌우 어깨 중점)
-        raw_neck_anchor = (
-            (raw_pt11[0] + raw_pt12[0]) / 2.0,
-            (raw_pt11[1] + raw_pt12[1]) / 2.0,
-            (raw_pt11[2] + raw_pt12[2]) / 2.0
-        )
         
         # 화면 이탈 판정 (원시 좌표 기준 마진 체크)
         margin_x, margin_y = int(w * 0.05), int(h * 0.05)
@@ -119,9 +110,13 @@ class HybridTracker:
         sm_pt11 = self.landmark_filter.filter_point('pt11', raw_pt11, curr_time)
         sm_pt12 = self.landmark_filter.filter_point('pt12', raw_pt12, curr_time)
         sm_pose_nose = self.landmark_filter.filter_point('pose_nose', raw_pose_nose, curr_time)
-        sm_pose_l_ear = self.landmark_filter.filter_point('pose_l_ear', raw_pose_l_ear, curr_time)
-        sm_pose_r_ear = self.landmark_filter.filter_point('pose_r_ear', raw_pose_r_ear, curr_time)
-        sm_neck_anchor = self.landmark_filter.filter_point('neck_anchor', raw_neck_anchor, curr_time)
+
+        # 가상 목 기저 좌표(Virtual Neck Anchor): 이미 스무딩된 좌우 어깨의 중점으로 즉시 합성 (중복 필터링 제거)
+        sm_neck_anchor = (
+            (sm_pt11[0] + sm_pt12[0]) / 2.0,
+            (sm_pt11[1] + sm_pt12[1]) / 2.0,
+            (sm_pt11[2] + sm_pt12[2]) / 2.0,
+        )
         
         return {
             'is_tracking_ok': True,
@@ -134,8 +129,6 @@ class HybridTracker:
                 'pt11': (int(round(sm_pt11[0])), int(round(sm_pt11[1]))),
                 'pt12': (int(round(sm_pt12[0])), int(round(sm_pt12[1]))),
                 'pose_nose': (int(round(sm_pose_nose[0])), int(round(sm_pose_nose[1]))),
-                'pose_l_ear': (int(round(sm_pose_l_ear[0])), int(round(sm_pose_l_ear[1]))),
-                'pose_r_ear': (int(round(sm_pose_r_ear[0])), int(round(sm_pose_r_ear[1]))),
                 'neck_anchor': (int(round(sm_neck_anchor[0])), int(round(sm_neck_anchor[1]))),
             },
             # 정밀 3D 좌표 (추가 분석 및 확장용)
@@ -146,8 +139,6 @@ class HybridTracker:
                 'pt11': sm_pt11,
                 'pt12': sm_pt12,
                 'pose_nose': sm_pose_nose,
-                'pose_l_ear': sm_pose_l_ear,
-                'pose_r_ear': sm_pose_r_ear,
                 'neck_anchor': sm_neck_anchor,
             },
             # 스무딩된 좌표 기반 자세 평가 지표 (가상 목 기저 앵커 상대 기하 편차 산출)
@@ -156,8 +147,8 @@ class HybridTracker:
                 'curr_face_center_x': (sm_pt234[0] + sm_pt454[0]) / 2.0,
                 'curr_sh_dist': math.hypot(sm_pt11[0] - sm_pt12[0], sm_pt11[1] - sm_pt12[1]),
                 'curr_neck_drop': sm_neck_anchor[1] - sm_pose_nose[1],
-                'curr_ear_neck_drop': sm_neck_anchor[1] - ((sm_pose_l_ear[1] + sm_pose_r_ear[1]) / 2.0),
                 'curr_sh_tilt': abs(sm_pt11[1] - sm_pt12[1]),
+                'curr_sh_tilt_signed': sm_pt11[1] - sm_pt12[1],
                 'neck_anchor_x': sm_neck_anchor[0],
                 'neck_anchor_y': sm_neck_anchor[1],
                 'neck_anchor_z': sm_neck_anchor[2],

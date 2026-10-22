@@ -17,6 +17,7 @@ class PostureAnalyzer:
         self.base_sh_dist = None
         self.base_neck_drop = None
         self.base_sh_tilt = None
+        self.base_sh_tilt_signed = None
         
         # 1. 민감도 프리셋 관리 (high / medium / low)
         self.config = PostureConfig(
@@ -112,12 +113,26 @@ class PostureAnalyzer:
         self.buffer.reset()
         self.scorer.reset()
         print(f"[캘리브레이션] 영점 설정 시작: {READY_DURATION}초 준비 후 {CALIB_DURATION}초간 안정성 검증 데이터를 수집합니다.")
+
+    def _abort_calibration_on_undetected(self, curr_time):
+        """캘리브레이션(READY / CALIBRATING) 도중 화면 이탈/미인식 발생 시 즉시 중단 및 기존 영점 롤백"""
+        if self.calib_state in ('READY', 'CALIBRATING'):
+            self.calib_samples.clear()
+            self.calib_banner_msg = "Calib Aborted! Keep in frame & press 'c'"
+            self.calib_banner_expire = curr_time + 4.0
+            self.calib_banner_color = (0, 0, 255)
+            print("[실패] 캘리브레이션 도중 화면 이탈/미인식이 발생하여 영점 설정을 중단했습니다. 화면 안에서 바른 자세로 다시 'c'를 눌러주세요.")
+            if self.base_face_width is not None:
+                self.calib_state = 'DONE'
+            else:
+                self.calib_state = 'IDLE'
             
     def evaluate(self, landmarks_data):
         curr_time = time.time()
         
         # 1. 화면 미인식(UNDETECTED) 안전 처리: 사람 미감지, 가시성 저하, 화면 이탈
         if not landmarks_data:
+            self._abort_calibration_on_undetected(curr_time)
             self.buffer.reset_on_undetected()
             self.scorer.reset()
             status_texts = [
@@ -126,9 +141,12 @@ class PostureAnalyzer:
                 "STATUS: UNDETECTED",
                 "No Person Detected"
             ]
+            if self.calib_banner_msg and curr_time < self.calib_banner_expire:
+                status_texts.append(self.calib_banner_msg)
             return None, None, False, status_texts, (0, 0, 255)
             
         if not landmarks_data.get('is_tracking_ok'):
+            self._abort_calibration_on_undetected(curr_time)
             self.buffer.reset_on_undetected()
             status_texts = [
                 "SCORE: --.- pt (Undetected)",
@@ -136,9 +154,12 @@ class PostureAnalyzer:
                 "STATUS: UNDETECTED",
                 "Adjust Body: Tracking Low"
             ]
+            if self.calib_banner_msg and curr_time < self.calib_banner_expire:
+                status_texts.append(self.calib_banner_msg)
             return None, None, False, status_texts, (0, 165, 255)
             
         if landmarks_data.get('is_out_of_bounds'):
+            self._abort_calibration_on_undetected(curr_time)
             self.buffer.reset_on_undetected()
             status_texts = [
                 "SCORE: --.- pt (Undetected)",
@@ -146,6 +167,8 @@ class PostureAnalyzer:
                 "STATUS: UNDETECTED",
                 "Position: Adjust Cam or Step Back"
             ]
+            if self.calib_banner_msg and curr_time < self.calib_banner_expire:
+                status_texts.append(self.calib_banner_msg)
             return None, None, False, status_texts, (0, 165, 255)
             
         raw = landmarks_data['metrics_raw']
@@ -185,6 +208,7 @@ class PostureAnalyzer:
                 'sh_dist': float(raw['curr_sh_dist']),
                 'neck_drop': float(raw['curr_neck_drop']),
                 'sh_tilt': float(raw['curr_sh_tilt']),
+                'sh_tilt_signed': float(raw.get('curr_sh_tilt_signed', raw['curr_sh_tilt'])),
                 'nose_x': float(raw['nose_x']),
                 'nose_y': float(pt1[1]),
                 'sh_y': float(raw['neck_anchor_y'])
@@ -204,17 +228,20 @@ class PostureAnalyzer:
             status_texts.append(f"Calibrating Zero Point... {rem:.1f}s")
             status_texts.append(f"Motion Std: {curr_motion_std:.1f}px (Limit: {CALIB_MOTION_THRESHOLD:.1f}px) [{stability_tag}]")
             
-            # 5.0초 수집 완료 시 안정성 판정 및 확정/롤백
+            # 5.0초 수집 완료 시 안정성 판정 및 확정/롤백 (최소 샘플 수 검증 포함)
             if elapsed >= CALIB_DURATION:
                 is_final_stable, final_std, _ = self._check_calibration_stability(self.calib_samples)
+                has_enough_samples = len(self.calib_samples) >= 5
                 
-                if is_final_stable:
+                if is_final_stable and has_enough_samples:
                     # [성공] 안정 상태 유지 -> 평균값을 최종 영점 기준값으로 확정 및 저장
                     self.calib_state = 'DONE'
-                    self.base_face_width = sum(s['face_width'] for s in self.calib_samples) / len(self.calib_samples)
-                    self.base_sh_dist = sum(s['sh_dist'] for s in self.calib_samples) / len(self.calib_samples)
-                    self.base_neck_drop = sum(s['neck_drop'] for s in self.calib_samples) / len(self.calib_samples)
-                    self.base_sh_tilt = sum(s['sh_tilt'] for s in self.calib_samples) / len(self.calib_samples)
+                    n_samples = len(self.calib_samples)
+                    self.base_face_width = sum(s['face_width'] for s in self.calib_samples) / n_samples
+                    self.base_sh_dist = sum(s['sh_dist'] for s in self.calib_samples) / n_samples
+                    self.base_neck_drop = sum(s['neck_drop'] for s in self.calib_samples) / n_samples
+                    self.base_sh_tilt = sum(s['sh_tilt'] for s in self.calib_samples) / n_samples
+                    self.base_sh_tilt_signed = sum(s['sh_tilt_signed'] for s in self.calib_samples) / n_samples
                     self.calib_samples.clear()
                     
                     self.calib_banner_msg = f"Zero Point Set OK (Std: {final_std:.1f}px)"
@@ -241,7 +268,11 @@ class PostureAnalyzer:
                     
         # 3. 실시간 자세 분석 및 평가 단계 (DONE)
         elif self.calib_state == 'DONE':
-            neck_diff = ((raw['curr_neck_drop'] / max(1e-5, self.base_neck_drop)) - 1.0) * 100
+            # 상체 전방 숙임(카메라 근접) 시 픽셀 스케일 확대에 따른 거북목(neck_drop) 왜곡 보정
+            face_scale_ratio = raw['curr_face_width'] / max(1e-5, self.base_face_width)
+            scale_comp = max(1.0, face_scale_ratio)  # 상체를 앞으로 숙여 가까워진 경우에만 스케일 확대분 정규화
+            corrected_neck_drop = raw['curr_neck_drop'] / scale_comp
+            neck_diff = ((corrected_neck_drop / max(1e-5, self.base_neck_drop)) - 1.0) * 100
             
             # 고개 숙임에 따른 Yaw 임계치 적응형 보정
             if neck_diff < PITCH_DROP_THRESHOLD:
@@ -268,9 +299,20 @@ class PostureAnalyzer:
                 status_texts.append("Monitoring Paused (Side Monitor)")
             else:
                 # 4대 지표 실시간 편차 계산 (%)
-                scale_diff = ((raw['curr_face_width'] / max(1e-5, self.base_face_width)) - 1.0) * 100
+                scale_diff = (face_scale_ratio - 1.0) * 100
                 sh_diff = ((raw['curr_sh_dist'] / max(1e-5, self.base_sh_dist)) - 1.0) * 100
-                tilt_ratio = (raw['curr_sh_tilt'] / max(1e-5, raw['curr_sh_dist'])) * 100
+                
+                # 어깨 비대칭: 영점(base_sh_tilt) 대비 상대적 기울기 변화율 계산 (카메라 거치 기울기 오프셋 보정)
+                if 'curr_sh_tilt_signed' in raw and self.base_sh_tilt_signed is not None:
+                    curr_tilt_pct = (raw['curr_sh_tilt_signed'] / max(1e-5, raw['curr_sh_dist'])) * 100
+                    base_tilt_pct = (self.base_sh_tilt_signed / max(1e-5, self.base_sh_dist)) * 100
+                    tilt_ratio = abs(curr_tilt_pct - base_tilt_pct)
+                elif self.base_sh_tilt is not None:
+                    curr_tilt_pct = (raw['curr_sh_tilt'] / max(1e-5, raw['curr_sh_dist'])) * 100
+                    base_tilt_pct = (self.base_sh_tilt / max(1e-5, self.base_sh_dist)) * 100
+                    tilt_ratio = abs(curr_tilt_pct - base_tilt_pct)
+                else:
+                    tilt_ratio = (raw['curr_sh_tilt'] / max(1e-5, raw['curr_sh_dist'])) * 100
                 
                 # 4대 지표 편차 딕셔너리 (표준 키 및 하위 호환 키 동시 지원)
                 metrics_dict = {
