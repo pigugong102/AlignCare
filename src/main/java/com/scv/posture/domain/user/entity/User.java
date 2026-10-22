@@ -76,11 +76,30 @@ public class User {
         }
     }
 
+    public void updatePassword(String newHashedPassword) {
+        if (newHashedPassword != null && !newHashedPassword.isBlank()) {
+            this.password = newHashedPassword;
+        }
+    }
+
+    public void updateUserId(String newUserId) {
+        if (newUserId != null && !newUserId.isBlank()) {
+            this.userId = newUserId;
+        }
+    }
+
+    public void updateEmail(String newEmail) {
+        if (newEmail != null && !newEmail.isBlank()) {
+            this.email = newEmail;
+        }
+    }
+
     public Map<String, Object> toFirestoreMap() {
         Map<String, Object> map = new HashMap<>();
         map.put("userId", this.userId);
         map.put("email", this.email);
         map.put("name", this.name);
+        map.put("password", this.password);
         map.put("authProvider", this.authProvider);
         map.put("firebaseUid", this.firebaseUid);
         map.put("createdAt", this.createdAt != null ? this.createdAt.toString() : null);

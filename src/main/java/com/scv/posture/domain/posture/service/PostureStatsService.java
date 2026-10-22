@@ -7,6 +7,7 @@ import com.scv.posture.domain.posture.repository.PostureLogRepository;
 import com.scv.posture.domain.posture.repository.PostureStatsProjection;
 import com.scv.posture.global.exception.CustomException;
 import com.scv.posture.global.exception.ErrorCode;
+import com.scv.posture.global.firebase.FirebaseFirestoreService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -23,6 +24,7 @@ public class PostureStatsService {
 
     private final PostureLogRepository postureLogRepository;
     private final AuthService authService;
+    private final FirebaseFirestoreService firebaseFirestoreService;
 
     // # [호환용] 기간별 자세 통계 산출 (현재 활성 사용자 기준)
     @Transactional(readOnly = true)
@@ -38,20 +40,23 @@ public class PostureStatsService {
 
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime startTime;
-        LocalDateTime endTime = now;
+        LocalDateTime endTime;
 
         switch (normalizedPeriod) {
             case "day":
-                // # 오늘 00시부터 현재까지
+                // # 오늘 00시부터 23:59:59까지 (오늘 전체)
                 startTime = LocalDate.now().atStartOfDay();
+                endTime = LocalDate.now().atTime(LocalTime.MAX);
                 break;
             case "week":
                 // # 최근 7일
                 startTime = now.minusDays(7);
+                endTime = now.plusMinutes(1);
                 break;
             case "month":
                 // # 최근 30일
                 startTime = now.minusDays(30);
+                endTime = now.plusMinutes(1);
                 break;
             default:
                 throw new CustomException(ErrorCode.INVALID_PERIOD_TYPE,
@@ -63,7 +68,7 @@ public class PostureStatsService {
 
         // # 0건 예외 방어
         if (totalCount == 0L) {
-            return PostureStatsResponseDto.builder()
+            PostureStatsResponseDto emptyDto = PostureStatsResponseDto.builder()
                     .period(normalizedPeriod)
                     .startTime(startTime)
                     .endTime(endTime)
@@ -78,6 +83,11 @@ public class PostureStatsService {
                     .badCount(0L)
                     .undetectedCount(0L)
                     .build();
+
+            if ("day".equalsIgnoreCase(normalizedPeriod)) {
+                firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, emptyDto);
+            }
+            return emptyDto;
         }
 
         long goodCount = projection.getGoodCount() != null ? projection.getGoodCount() : 0L;
@@ -98,7 +108,7 @@ public class PostureStatsService {
         long totalSeconds = totalCount;
         String formattedTime = formatSeconds(totalSeconds);
 
-        return PostureStatsResponseDto.builder()
+        PostureStatsResponseDto response = PostureStatsResponseDto.builder()
                 .period(normalizedPeriod)
                 .startTime(startTime)
                 .endTime(endTime)
@@ -113,6 +123,13 @@ public class PostureStatsService {
                 .badCount(badCount)
                 .undetectedCount(undetectedCount)
                 .build();
+
+        // Firebase Cloud Firestore에 일별/실시간 요약 통계 동기화 (관리자 콘솔 모니터링용)
+        if ("day".equalsIgnoreCase(normalizedPeriod)) {
+            firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, response);
+        }
+
+        return response;
     }
 
     // # [호환용] 최근 N분 데이터 일괄 삭제

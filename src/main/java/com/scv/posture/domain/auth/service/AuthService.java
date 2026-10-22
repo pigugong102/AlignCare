@@ -3,8 +3,12 @@ package com.scv.posture.domain.auth.service;
 import com.scv.posture.domain.auth.dto.request.FirebaseLoginRequestDto;
 import com.scv.posture.domain.auth.dto.request.LoginRequestDto;
 import com.scv.posture.domain.auth.dto.request.RegisterRequestDto;
+import com.scv.posture.domain.auth.dto.request.UpdateNameRequestDto;
+import com.scv.posture.domain.auth.dto.request.UpdatePasswordRequestDto;
+import com.scv.posture.domain.auth.dto.request.UpdateUserIdRequestDto;
 import com.scv.posture.domain.auth.dto.response.AuthResponseDto;
 import com.scv.posture.domain.auth.dto.response.UserProfileResponseDto;
+import com.scv.posture.domain.posture.repository.PostureLogRepository;
 import com.scv.posture.domain.user.entity.User;
 import com.scv.posture.domain.user.entity.UserConfig;
 import com.scv.posture.domain.user.repository.UserConfigRepository;
@@ -29,9 +33,10 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final UserConfigRepository userConfigRepository;
+    private final PostureLogRepository postureLogRepository;
     private final FirebaseFirestoreService firebaseFirestoreService;
 
-    // # 현재 데스크톱 프로세스에서 활성화된 사용자 ID (기본값: user1)
+    // # 현재 데스크톱 프로세스에서 활성화된 사용자 ID (초기값: user1)
     private volatile String activeUserId = "user1";
 
     public String getActiveUserId() {
@@ -45,19 +50,26 @@ public class AuthService {
         }
     }
 
-    // # 회원가입
+    // # 회원가입 (아이디 또는 이메일 지원, 이메일 인증 없이 즉시 가입 및 활성화)
     @Transactional
     public AuthResponseDto register(RegisterRequestDto dto) {
-        if (userRepository.existsByEmail(dto.getEmail())) {
-            throw new CustomException(ErrorCode.DUPLICATE_EMAIL, "이미 존재하는 이메일입니다: " + dto.getEmail());
+        String input = dto.getEmail().trim().toLowerCase();
+        if (userRepository.existsByEmail(input) || userRepository.existsByUserId(input)) {
+            throw new CustomException(ErrorCode.DUPLICATE_EMAIL, "이미 사용 중인 아이디 또는 이메일입니다: " + input);
         }
 
-        String userId = generateUserIdFromEmail(dto.getEmail());
+        // 클라우드 Firestore 중복 확인 (다른 PC에서 이미 가입한 아이디 차단)
+        if (firebaseFirestoreService.existsUser(input)) {
+            throw new CustomException(ErrorCode.DUPLICATE_EMAIL, "클라우드에 이미 등록된 아이디 또는 이메일입니다: " + input);
+        }
+
+        String userId = input.contains("@") ? generateUserIdFromEmail(input) : input;
+        String email = input.contains("@") ? input : input + "@aligncare.local";
         String hashedPassword = hashPassword(dto.getPassword());
 
         User user = User.builder()
                 .userId(userId)
-                .email(dto.getEmail().trim().toLowerCase())
+                .email(email)
                 .password(hashedPassword)
                 .name(dto.getName().trim())
                 .authProvider("LOCAL")
@@ -88,13 +100,13 @@ public class AuthService {
         );
     }
 
-    // # 로컬 로그인
-    @Transactional(readOnly = true)
+    // # 로그인 (로컬 및 클라우드 Firestore 통합 조회)
+    @Transactional
     public AuthResponseDto login(LoginRequestDto dto) {
         String input = dto.getEmail().trim().toLowerCase();
         User user = userRepository.findByEmail(input)
                 .or(() -> userRepository.findByUserId(input))
-                .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "등록되지 않은 사용자입니다."));
+                .orElseGet(() -> fetchAndSaveUserFromFirebase(input));
 
         String inputHashed = hashPassword(dto.getPassword());
         if (user.getPassword() != null && !user.getPassword().equals(inputHashed)) {
@@ -112,6 +124,38 @@ public class AuthService {
                 user.getAuthProvider(),
                 firebaseFirestoreService.isFirebaseEnabled()
         );
+    }
+
+    // # 클라우드 Firestore에서 사용자 계정 조회 후 로컬 DB에 자동 동기화 (다른 기기 로그인 지원)
+    private User fetchAndSaveUserFromFirebase(String input) {
+        return firebaseFirestoreService.findUser(input)
+                .map(data -> {
+                    String userId = (String) data.get("userId");
+                    String email = (String) data.get("email");
+                    String name = (String) data.getOrDefault("name", userId);
+                    String password = (String) data.get("password");
+                    String authProvider = (String) data.getOrDefault("authProvider", "LOCAL");
+                    String firebaseUid = (String) data.get("firebaseUid");
+
+                    User newUser = User.builder()
+                            .userId(userId)
+                            .email(email)
+                            .name(name)
+                            .password(password)
+                            .authProvider(authProvider)
+                            .firebaseUid(firebaseUid)
+                            .build();
+
+                    User saved = userRepository.save(newUser);
+
+                    if (!userConfigRepository.existsByUserId(userId)) {
+                        userConfigRepository.save(UserConfig.createDefault(userId));
+                    }
+
+                    log.info("[AuthService] Cloud user '{}' successfully synced into local DB.", userId);
+                    return saved;
+                })
+                .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "등록되지 않은 아이디 또는 이메일입니다."));
     }
 
     // # Firebase 소셜 / 토큰 연동 로그인
@@ -165,7 +209,7 @@ public class AuthService {
     // # 로그아웃
     public void logout() {
         log.info("[AuthService] Logging out user: {}", activeUserId);
-        this.activeUserId = "user1"; // 기본 게스트 사용자 세션으로 리셋
+        this.activeUserId = "user1";
     }
 
     // # 현재 활성 사용자 프로필 조회
@@ -181,6 +225,99 @@ public class AuthService {
                         .build());
 
         return UserProfileResponseDto.from(user, firebaseFirestoreService.isFirebaseEnabled());
+    }
+
+    // # 1. 사용자 이름 변경
+    @Transactional
+    public UserProfileResponseDto updateName(String targetUserId, UpdateNameRequestDto dto) {
+        String uid = (targetUserId != null && !targetUserId.isBlank()) ? targetUserId.trim() : getActiveUserId();
+        User user = userRepository.findByUserId(uid)
+                .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "사용자를 찾을 수 없습니다: " + uid));
+
+        user.updateProfile(dto.getName().trim(), null);
+        User saved = userRepository.save(user);
+        firebaseFirestoreService.syncUser(saved);
+        log.info("[AuthService] User name updated: {} -> {}", uid, saved.getName());
+
+        return UserProfileResponseDto.from(saved, firebaseFirestoreService.isFirebaseEnabled());
+    }
+
+    // # 2. 사용자 ID(아이디) 변경 및 기존 설정/자세로그/Firestore 문서 일괄 이관
+    @Transactional
+    public AuthResponseDto updateUserId(String targetUserId, UpdateUserIdRequestDto dto) {
+        String oldUserId = (targetUserId != null && !targetUserId.isBlank()) ? targetUserId.trim() : getActiveUserId();
+        String newUserId = dto.getNewUserId().trim().toLowerCase();
+
+        if (oldUserId.equalsIgnoreCase(newUserId)) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "현재 사용 중인 아이디와 동일합니다.");
+        }
+
+        if (userRepository.existsByUserId(newUserId) || userRepository.existsByEmail(newUserId)) {
+            throw new CustomException(ErrorCode.DUPLICATE_EMAIL, "이미 사용 중인 아이디입니다: " + newUserId);
+        }
+
+        if (firebaseFirestoreService.existsUser(newUserId)) {
+            throw new CustomException(ErrorCode.DUPLICATE_EMAIL, "클라우드에 이미 등록된 아이디입니다: " + newUserId);
+        }
+
+        User user = userRepository.findByUserId(oldUserId)
+                .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "사용자를 찾을 수 없습니다: " + oldUserId));
+
+        // 가상 이메일 포맷인 경우 아이디 변경에 맞춰 이메일도 자동 갱신
+        if (user.getEmail() != null && user.getEmail().endsWith("@aligncare.local")) {
+            user.updateEmail(newUserId + "@aligncare.local");
+        }
+
+        user.updateUserId(newUserId);
+        User savedUser = userRepository.save(user);
+
+        // UserConfig 이관
+        userConfigRepository.findByUserId(oldUserId).ifPresent(config -> {
+            config.updateUserId(newUserId);
+            userConfigRepository.save(config);
+            firebaseFirestoreService.syncUserConfig(config);
+        });
+
+        // 자세 로그 데이터 전체 이관
+        postureLogRepository.updateUserIdBulk(oldUserId, newUserId);
+
+        // Firestore 신규 동기화 및 구 문서 삭제
+        firebaseFirestoreService.syncUser(savedUser);
+        firebaseFirestoreService.deleteDocument("users", oldUserId);
+        firebaseFirestoreService.deleteDocument("user_configs", oldUserId);
+
+        setActiveUserId(newUserId);
+        String token = generateSimpleToken(savedUser);
+
+        log.info("[AuthService] UserId updated successfully: {} -> {}", oldUserId, newUserId);
+
+        return AuthResponseDto.success(
+                token,
+                savedUser.getUserId(),
+                savedUser.getEmail(),
+                savedUser.getName(),
+                savedUser.getAuthProvider(),
+                firebaseFirestoreService.isFirebaseEnabled()
+        );
+    }
+
+    // # 3. 비밀번호 변경
+    @Transactional
+    public void updatePassword(String targetUserId, UpdatePasswordRequestDto dto) {
+        String uid = (targetUserId != null && !targetUserId.isBlank()) ? targetUserId.trim() : getActiveUserId();
+        User user = userRepository.findByUserId(uid)
+                .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "사용자를 찾을 수 없습니다: " + uid));
+
+        String currentHashed = hashPassword(dto.getCurrentPassword());
+        if (user.getPassword() != null && !user.getPassword().equals(currentHashed)) {
+            throw new CustomException(ErrorCode.INVALID_PASSWORD, "현재 비밀번호가 일치하지 않습니다.");
+        }
+
+        String newHashed = hashPassword(dto.getNewPassword());
+        user.updatePassword(newHashed);
+        User saved = userRepository.save(user);
+        firebaseFirestoreService.syncUser(saved);
+        log.info("[AuthService] Password updated successfully for user: {}", uid);
     }
 
     // # 헬퍼: 이메일 기반 고유 userId 생성

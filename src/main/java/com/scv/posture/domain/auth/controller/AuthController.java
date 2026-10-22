@@ -3,6 +3,9 @@ package com.scv.posture.domain.auth.controller;
 import com.scv.posture.domain.auth.dto.request.FirebaseLoginRequestDto;
 import com.scv.posture.domain.auth.dto.request.LoginRequestDto;
 import com.scv.posture.domain.auth.dto.request.RegisterRequestDto;
+import com.scv.posture.domain.auth.dto.request.UpdateNameRequestDto;
+import com.scv.posture.domain.auth.dto.request.UpdatePasswordRequestDto;
+import com.scv.posture.domain.auth.dto.request.UpdateUserIdRequestDto;
 import com.scv.posture.domain.auth.dto.response.AuthResponseDto;
 import com.scv.posture.domain.auth.dto.response.UserProfileResponseDto;
 import com.scv.posture.domain.auth.service.AuthService;
@@ -55,11 +58,46 @@ public class AuthController {
         ));
     }
 
+    // # 세션 복원 및 활성 사용자 동기화
+    @PostMapping("/session")
+    public ResponseEntity<Map<String, Object>> restoreSession(@RequestBody Map<String, String> request) {
+        String userId = request.get("userId");
+        if (userId != null && !userId.isBlank()) {
+            authService.setActiveUserId(userId);
+            return ResponseEntity.ok(Map.of(
+                    "success", true,
+                    "activeUserId", authService.getActiveUserId()
+            ));
+        }
+        return ResponseEntity.badRequest().body(Map.of("success", false, "message", "userId is required"));
+    }
+
     // # 현재 로그인된 사용자 정보 조회
     @GetMapping("/me")
     public ResponseEntity<UserProfileResponseDto> getMe() {
         UserProfileResponseDto response = authService.getMe();
         return ResponseEntity.ok(response);
+    }
+
+    // # 사용자 이름 변경
+    @RequestMapping(value = "/profile/name", method = {RequestMethod.POST, RequestMethod.PATCH})
+    public ResponseEntity<UserProfileResponseDto> updateName(@Valid @RequestBody UpdateNameRequestDto requestDto) {
+        UserProfileResponseDto response = authService.updateName(authService.getActiveUserId(), requestDto);
+        return ResponseEntity.ok(response);
+    }
+
+    // # 사용자 아이디 변경
+    @RequestMapping(value = "/profile/user-id", method = {RequestMethod.POST, RequestMethod.PATCH})
+    public ResponseEntity<AuthResponseDto> updateUserId(@Valid @RequestBody UpdateUserIdRequestDto requestDto) {
+        AuthResponseDto response = authService.updateUserId(authService.getActiveUserId(), requestDto);
+        return ResponseEntity.ok(response);
+    }
+
+    // # 비밀번호 변경
+    @RequestMapping(value = "/profile/password", method = {RequestMethod.POST, RequestMethod.PATCH})
+    public ResponseEntity<Map<String, Object>> updatePassword(@Valid @RequestBody UpdatePasswordRequestDto requestDto) {
+        authService.updatePassword(authService.getActiveUserId(), requestDto);
+        return ResponseEntity.ok(Map.of("success", true, "message", "비밀번호가 성공적으로 변경되었습니다."));
     }
 
     // # 인증 및 Firebase 동기화 상태 종합 조회

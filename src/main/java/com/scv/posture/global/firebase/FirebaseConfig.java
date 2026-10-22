@@ -79,23 +79,35 @@ public class FirebaseConfig {
             }
         }
 
-        // 2. 지정된 상대경로 파일(프로젝트 루트 등) 확인
-        File localFile = new File(configPath);
-        if (localFile.isFile()) {
+        // 2. 파일 시스템 및 클래스패스 후보 경로 순차 탐색
+        String[] candidatePaths = {
+                configPath,
+                "scv-aligncare-firebase.json",
+                "firebase-service-account.json",
+                "serviceAccountKey.json"
+        };
+
+        for (String path : candidatePaths) {
+            if (path == null || path.isBlank()) continue;
+
+            // 로컬 파일 경로 확인
+            File localFile = new File(path);
+            if (localFile.isFile()) {
+                try {
+                    log.info("[FirebaseConfig] Using service account key from file: {}", localFile.getAbsolutePath());
+                    return new FileInputStream(localFile);
+                } catch (Exception ignored) {}
+            }
+
+            // 클래스패스 리소스 확인
             try {
-                log.info("[FirebaseConfig] Using service account key from file: {}", localFile.getAbsolutePath());
-                return new FileInputStream(localFile);
+                ClassPathResource resource = new ClassPathResource(path);
+                if (resource.exists()) {
+                    log.info("[FirebaseConfig] Using service account key from classpath: {}", path);
+                    return resource.getInputStream();
+                }
             } catch (Exception ignored) {}
         }
-
-        // 3. 클래스패스 리소스 확인
-        try {
-            ClassPathResource resource = new ClassPathResource(configPath);
-            if (resource.exists()) {
-                log.info("[FirebaseConfig] Using service account key from classpath: {}", configPath);
-                return resource.getInputStream();
-            }
-        } catch (Exception ignored) {}
 
         return null;
     }

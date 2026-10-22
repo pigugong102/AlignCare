@@ -46,8 +46,6 @@ Thumbs.db
 data/
 release/
 
-
-
 # Python / Core AI
 __pycache__/
 *.py[cod]

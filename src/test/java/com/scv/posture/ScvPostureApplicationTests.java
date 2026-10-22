@@ -3,7 +3,11 @@ package com.scv.posture;
 import com.scv.posture.domain.auth.dto.request.FirebaseLoginRequestDto;
 import com.scv.posture.domain.auth.dto.request.LoginRequestDto;
 import com.scv.posture.domain.auth.dto.request.RegisterRequestDto;
+import com.scv.posture.domain.auth.dto.request.UpdateNameRequestDto;
+import com.scv.posture.domain.auth.dto.request.UpdatePasswordRequestDto;
+import com.scv.posture.domain.auth.dto.request.UpdateUserIdRequestDto;
 import com.scv.posture.domain.auth.dto.response.AuthResponseDto;
+import com.scv.posture.domain.auth.dto.response.UserProfileResponseDto;
 import com.scv.posture.domain.auth.service.AuthService;
 import com.scv.posture.domain.posture.dto.request.PostureLogRequestDto;
 import com.scv.posture.domain.posture.dto.response.PostureDeleteResponseDto;
@@ -12,6 +16,8 @@ import com.scv.posture.domain.posture.dto.response.PostureStatsResponseDto;
 import com.scv.posture.domain.posture.service.PostureLogService;
 import com.scv.posture.domain.posture.service.PostureStatsService;
 import com.scv.posture.domain.user.dto.response.UserConfigResponseDto;
+import com.scv.posture.domain.user.entity.User;
+import com.scv.posture.domain.user.repository.UserRepository;
 import com.scv.posture.domain.user.service.UserConfigService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -38,6 +44,9 @@ class ScvPostureApplicationTests {
 
     @Autowired
     private AuthService authService;
+
+    @Autowired
+    private UserRepository userRepository;
 
     @Test
     @DisplayName("스프링 부트 컨텍스트 및 기본 서비스 빈 로딩 검증")
@@ -90,7 +99,8 @@ class ScvPostureApplicationTests {
                 .vibrationTriggered(false)
                 .vibrationLevel(0)
                 .build();
-        postureLogService.savePostureLog(logDto);
+        PostureLogResponseDto savedLogRes = postureLogService.savePostureLog(logDto);
+        assertNotNull(savedLogRes);
 
         // 해당 사용자의 통계 조회 시 최소 1건 확인
         PostureStatsResponseDto userStats = postureStatsService.getPostureStats("day", testUserId);
@@ -163,5 +173,76 @@ class ScvPostureApplicationTests {
         assertTrue(deleteResult.getDeletedCount() >= 1);
         assertEquals(today.toString(), deleteResult.getStartDate());
         assertEquals(today.toString(), deleteResult.getEndDate());
+    }
+
+    @Test
+    @DisplayName("Firebase 서비스 계정 키 파일 유효성 및 로딩 검증")
+    void testFirebaseKeyFileLoads() throws Exception {
+        org.springframework.core.io.ClassPathResource resource =
+                new org.springframework.core.io.ClassPathResource("scv-aligncare-firebase.json");
+        assertTrue(resource.exists(), "scv-aligncare-firebase.json이 resources에 존재해야 합니다.");
+        try (java.io.InputStream is = resource.getInputStream()) {
+            com.google.auth.oauth2.GoogleCredentials credentials =
+                    com.google.auth.oauth2.GoogleCredentials.fromStream(is);
+            assertNotNull(credentials);
+        }
+    }
+
+    @Test
+    @DisplayName("user1 ~ user10 가짜 이름(김가짜, 이가상 등) 초기화 및 존재 확인")
+    void testDummyAccountsFakeNames() {
+        String[] expectedNames = {
+                "김가짜", "이가상", "박더미", "최모의", "정가공",
+                "강허구", "조임시", "윤미존", "임허상", "한테스트"
+        };
+        for (int i = 1; i <= 10; i++) {
+            String uid = "user" + i;
+            User user = userRepository.findByUserId(uid).orElse(null);
+            assertNotNull(user, uid + " 계정이 존재해야 합니다.");
+            assertEquals(expectedNames[i - 1], user.getName(), uid + "의 이름이 가짜 이름이어야 합니다.");
+        }
+    }
+
+    @Test
+    @DisplayName("내 계정 정보 변경(이름 변경, 비밀번호 변경, 아이디 변경) 통합 검증")
+    void testAccountModifications() {
+        String origUid = "mod_user_" + System.currentTimeMillis();
+        RegisterRequestDto reg = RegisterRequestDto.builder()
+                .name("변경전이름")
+                .email(origUid)
+                .password("oldPass123")
+                .build();
+        AuthResponseDto regRes = authService.register(reg);
+        assertEquals(origUid, regRes.getUserId());
+
+        // 1. 이름 변경 검증
+        UpdateNameRequestDto nameReq = UpdateNameRequestDto.builder().name("새로운이름").build();
+        UserProfileResponseDto nameRes = authService.updateName(origUid, nameReq);
+        assertEquals("새로운이름", nameRes.getName());
+
+        // 2. 비밀번호 변경 검증
+        UpdatePasswordRequestDto pwReq = UpdatePasswordRequestDto.builder()
+                .currentPassword("oldPass123")
+                .newPassword("newPass456")
+                .build();
+        authService.updatePassword(origUid, pwReq);
+
+        // 변경된 비밀번호로 정상 로그인 확인
+        AuthResponseDto loginRes = authService.login(LoginRequestDto.builder().email(origUid).password("newPass456").build());
+        assertTrue(loginRes.isSuccess());
+
+        // 3. 아이디 변경 검증
+        String newUid = "mod_new_" + System.currentTimeMillis();
+        UpdateUserIdRequestDto idReq = UpdateUserIdRequestDto.builder().newUserId(newUid).build();
+        AuthResponseDto idRes = authService.updateUserId(origUid, idReq);
+        assertEquals(newUid, idRes.getUserId());
+
+        // 새 아이디로 로그인 확인
+        AuthResponseDto newLoginRes = authService.login(LoginRequestDto.builder().email(newUid).password("newPass456").build());
+        assertTrue(newLoginRes.isSuccess());
+        assertEquals(newUid, newLoginRes.getUserId());
+
+        // 구 아이디는 더 이상 조회되지 않음 확인
+        assertTrue(userRepository.findByUserId(origUid).isEmpty());
     }
 }

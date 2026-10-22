@@ -56,6 +56,12 @@ public class UserConfig {
         }
     }
 
+    public void updateUserId(String newUserId) {
+        if (newUserId != null && !newUserId.isBlank()) {
+            this.userId = newUserId;
+        }
+    }
+
     public static UserConfig createDefault(String userId) {
         return UserConfig.builder()
                 .userId(userId != null ? userId : "user1")

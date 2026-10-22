@@ -21,8 +21,8 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [2/3] Building scv-core.exe with PyInstaller...
-"%PYTHON_EXE%" -m PyInstaller --noconfirm --onedir --windowed --name "scv-core" --collect-all mediapipe --collect-all cv2 --collect-all flask main.py
+echo [2/3] Building scv-core.exe with PyInstaller (optimized exclusions)...
+"%PYTHON_EXE%" -m PyInstaller --noconfirm --clean --onedir --windowed --name "scv-core" --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module matplotlib --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask main.py
 if errorlevel 1 (
     echo [ERROR] PyInstaller build failed.
     pause

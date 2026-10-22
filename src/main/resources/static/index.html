@@ -321,6 +321,107 @@
             box-shadow: 0 10px 25px -5px rgba(245, 158, 11, 0.15) !important;
         }
 
+
+        /* 라이트 모드 완전 오버라이드 (검은 배경 박스 및 인풋 완벽 제거) */
+        html:not(.dark) .bg-\[\#0a0c12\],
+        html:not(.dark) [class*="bg-[#0a0c12]"],
+        html:not(.dark) .bg-\[\#141722\],
+        html:not(.dark) [class*="bg-[#141722]"],
+        html:not(.dark) .bg-\[\#0b0d14\],
+        html:not(.dark) [class*="bg-[#0b0d14]"],
+        html:not(.dark) .bg-\[\#121520\],
+        html:not(.dark) [class*="bg-[#121520]"],
+        html:not(.dark) .bg-\[\#161a24\],
+        html:not(.dark) [class*="bg-[#161a24]"] {
+            background-color: #ffffff !important;
+            border-color: #e2e8f0 !important;
+            color: #0f172a !important;
+        }
+
+        html:not(.dark) input:not(.bg-transparent),
+        html:not(.dark) input[type="text"]:not(.bg-transparent),
+        html:not(.dark) input[type="password"],
+        html:not(.dark) input[type="number"]:not(.bg-transparent),
+        html:not(.dark) select,
+        html:not(.dark) textarea {
+            background-color: #ffffff !important;
+            border-color: #cbd5e1 !important;
+            color: #0f172a !important;
+        }
+
+        html:not(.dark) input.bg-transparent {
+            background-color: transparent !important;
+            color: #2563eb !important;
+        }
+
+        html:not(.dark) input::placeholder,
+        html:not(.dark) textarea::placeholder {
+            color: #94a3b8 !important;
+        }
+
+        html:not(.dark) select option {
+            background-color: #ffffff !important;
+            color: #0f172a !important;
+        }
+
+        /* 설정 탭 및 마이페이지 내 테마 카드 / 박스 라이트 테마 */
+        html:not(.dark) #mypageThemeDark,
+        html:not(.dark) #mypageThemeLight,
+        html:not(.dark) #themeCardDark,
+        html:not(.dark) #themeCardLight {
+            background-color: #ffffff !important;
+            border-color: #e2e8f0 !important;
+        }
+        html:not(.dark) #mypageThemeDark:hover,
+        html:not(.dark) #mypageThemeLight:hover,
+        html:not(.dark) #themeCardDark:hover,
+        html:not(.dark) #themeCardLight:hover {
+            background-color: #f8fafc !important;
+            border-color: #cbd5e1 !important;
+        }
+        html:not(.dark) #mypageThemeDark .bg-zinc-900,
+        html:not(.dark) #themeCardDark .bg-zinc-900 {
+            background-color: #f1f5f9 !important;
+            border-color: #e2e8f0 !important;
+        }
+
+        /* 마이페이지 서브탭 비활성 버튼 */
+        html:not(.dark) #tabContentMypage button:not(.bg-blue-600):not(.bg-emerald-600):not(.bg-amber-600):not(.text-rose-400):not(.bg-rose-600) {
+            color: #475569 !important;
+        }
+        html:not(.dark) #tabContentMypage button:not(.bg-blue-600):not(.bg-emerald-600):not(.bg-amber-600):not(.text-rose-400):not(.bg-rose-600):hover {
+            color: #0f172a !important;
+            background-color: #f1f5f9 !important;
+        }
+
+        /* 로그아웃 확인 모달 라이트 테마 */
+        html:not(.dark) #logoutConfirmModal .bg-\[\#13161f\] {
+            background-color: #ffffff !important;
+            border-color: #e2e8f0 !important;
+        }
+        html:not(.dark) #logoutConfirmModal .border-zinc-800 {
+            border-color: #e2e8f0 !important;
+        }
+
+        /* 헤더 우측 유저 및 배터리 UI 라이트 테마 */
+        html:not(.dark) #headerBatteryStatus,
+        html:not(.dark) #headerAuthBtn,
+        html:not(.dark) #settingsModalBtn,
+        html:not(.dark) #headerLogoutBtn {
+            background-color: #ffffff !important;
+            border-color: #e2e8f0 !important;
+        }
+        html:not(.dark) #headerBatteryStatus:hover,
+        html:not(.dark) #headerAuthBtn:hover,
+        html:not(.dark) #settingsModalBtn:hover {
+            background-color: #f8fafc !important;
+            border-color: #cbd5e1 !important;
+        }
+        html:not(.dark) #headerLogoutBtn:hover {
+            background-color: #fff1f2 !important;
+            border-color: #fecdd3 !important;
+        }
+
         /* 컬러 버튼 텍스트 흰색 보장 */
         html:not(.dark) .bg-blue-600,
         html:not(.dark) .bg-blue-600 *,
@@ -362,68 +463,180 @@
     <!-- # 토스트 알림 컨테이너 (화면 하단 중앙 플로팅) -->
     <div id="toastContainer" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-2 pointer-events-none w-full max-w-md px-4"></div>
 
-    <!-- # 상단 헤더 (데스크톱 앱 창 모드 상단 여백 최적화) -->
-    <header class="bg-[#141720]/95 backdrop-blur-md border-b border-zinc-800/80 sticky top-0 z-30 pt-3.5 pb-3 sm:pt-4 sm:pb-3.5 transition-colors">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between relative min-h-[44px]">
-            <div class="flex items-center gap-3 z-10">
-                <div class="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-sm border border-blue-400/30">
-                    <i class="fa-solid fa-child-reaching text-lg"></i>
+    <!-- # 최초 진입 / 로그아웃 시 전용 로그인 & 회원가입 화면 (스크롤바 완전 제거 및 깔끔한 폼 구성) -->
+    <div id="authScreenView" class="fixed inset-0 z-50 bg-[#0b0d14] flex items-center justify-center p-4 overflow-hidden select-none">
+        <!-- 배경 조명 효과 (부모 overflow-hidden으로 스크롤바 유발 차단) -->
+        <div class="absolute -top-32 -left-32 w-80 h-80 bg-blue-600/10 rounded-full blur-3xl pointer-events-none"></div>
+        <div class="absolute -bottom-32 -right-32 w-80 h-80 bg-emerald-600/10 rounded-full blur-3xl pointer-events-none"></div>
+
+        <div class="w-full max-w-[390px] bg-[#121520] border border-zinc-800/90 rounded-2xl shadow-2xl p-6 sm:p-7 space-y-4.5 relative overflow-hidden my-auto">
+            <!-- 상단 브랜드 로고 및 타이틀 -->
+            <div class="text-center space-y-1.5">
+                <div class="w-11 h-11 mx-auto rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-lg shadow-blue-600/30 border border-blue-400/30">
+                    <i class="fa-solid fa-child-reaching text-xl"></i>
                 </div>
+                <h2 class="text-xl font-extrabold text-zinc-100 tracking-tight">AlignCare</h2>
+                <p class="text-[11px] text-zinc-400">비전-센서 융합 스마트 자세 교정 시스템</p>
+            </div>
+
+            <!-- 로그인 / 회원가입 탭 버튼 -->
+            <div class="grid grid-cols-2 p-1 bg-[#0a0c12] rounded-xl border border-zinc-800">
+                <button type="button" id="authScreenTabBtnLogin" onclick="switchAuthScreenTab('login')" class="py-2 text-xs font-semibold rounded-lg bg-blue-600 text-white shadow-sm transition-all">
+                    로그인
+                </button>
+                <button type="button" id="authScreenTabBtnRegister" onclick="switchAuthScreenTab('register')" class="py-2 text-xs font-semibold rounded-lg text-zinc-400 hover:text-zinc-200 transition-all">
+                    회원가입
+                </button>
+            </div>
+
+            <!-- 1. 로그인 폼 -->
+            <form id="screenLoginForm" onsubmit="submitScreenLogin(event)" class="space-y-3.5">
                 <div>
-                    <div class="flex items-center gap-2">
-                        <h1 class="font-bold text-base text-zinc-100 tracking-tight">AlignCare</h1>
-                    </div>
-                    <p class="text-[11px] text-zinc-400 font-normal">비전-센서 융합 스마트 자세 교정 시스템</p>
-                </div>
-            </div>
-
-            <!-- # 탭 메뉴 (화면 정중앙 완벽 정렬) -->
-            <div class="absolute left-1/2 -translate-x-1/2 flex items-center">
-                <nav class="flex items-center gap-1 bg-[#0f1117] p-1 rounded-xl border border-zinc-800 shadow-inner">
-                    <button id="navTabMonitor" onclick="switchTab('monitor')" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white shadow-sm transition-all flex items-center gap-1.5">
-                        <i class="fa-solid fa-video text-xs"></i>
-                        <span>실시간 모니터링</span>
-                    </button>
-                    <button id="navTabDashboard" onclick="switchTab('dashboard')" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg text-zinc-400 hover:text-zinc-200 transition-all flex items-center gap-1.5">
-                        <i class="fa-solid fa-chart-pie text-xs"></i>
-                        <span>통계 대시보드</span>
-                    </button>
-                    <button id="navTabSettings" onclick="switchTab('settings')" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg text-zinc-400 hover:text-zinc-200 transition-all flex items-center gap-1.5">
-                        <i class="fa-solid fa-sliders text-xs"></i>
-                        <span>기기 설정</span>
-                    </button>
-                </nav>
-            </div>
-
-            <!-- # 우측 액션 (배터리 및 설정 버튼) -->
-            <div class="flex items-center gap-2 z-10">
-                <!-- 사용자 계정 & Firebase Cloud DB 연동 버튼 -->
-                <button type="button" id="headerAuthBtn" onclick="openAuthModal()" class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-[#0f1117] hover:border-zinc-700 text-xs font-medium transition-all shadow-sm active:scale-95" title="사용자 계정 및 Firebase Cloud DB 연동">
-                    <div class="w-5 h-5 rounded-full bg-blue-600/20 border border-blue-500/30 text-blue-400 flex items-center justify-center text-[10px]">
-                        <i class="fa-solid fa-user"></i>
-                    </div>
-                    <div class="flex items-center gap-1.5">
-                        <span id="headerUserName" class="font-semibold text-zinc-200">user1</span>
-                        <span id="headerDbBadge" class="text-[10px] px-1.5 py-0.5 rounded-md font-medium bg-zinc-800 text-zinc-300 border border-zinc-700 flex items-center gap-1">
-                            <i class="fa-solid fa-database text-[9px]"></i>
-                            <span>로컬 DB</span>
+                    <label class="text-xs font-semibold text-zinc-300 block mb-1">아이디</label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500 text-xs">
+                            <i class="fa-solid fa-user"></i>
                         </span>
+                        <input type="text" id="screenLoginId" required placeholder="아이디 입력" autocomplete="username" class="w-full pl-9 pr-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-blue-500 transition-colors">
                     </div>
+                </div>
+
+                <div>
+                    <label class="text-xs font-semibold text-zinc-300 block mb-1">비밀번호</label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500 text-xs">
+                            <i class="fa-solid fa-lock"></i>
+                        </span>
+                        <input type="password" id="screenLoginPw" required placeholder="비밀번호 입력" autocomplete="current-password" class="w-full pl-9 pr-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-blue-500 transition-colors">
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between text-xs pt-0.5">
+                    <label class="flex items-center gap-2 cursor-pointer text-zinc-400 hover:text-zinc-300">
+                        <input type="checkbox" id="screenLoginRemember" checked class="rounded border-zinc-700 bg-zinc-900 text-blue-600 focus:ring-0 w-3.5 h-3.5">
+                        <span class="text-[11px]">이 컴퓨터 기억하기 (로그인 유지)</span>
+                    </label>
+                </div>
+
+                <button type="submit" class="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-blue-600/25 transition-all border border-blue-400/30 active:scale-95 flex items-center justify-center gap-1.5 mt-1">
+                    <span>로그인</span>
+                    <i class="fa-solid fa-arrow-right text-[10px]"></i>
                 </button>
 
-                <!-- 배터리 잔량 표시 UI (SRS 5.0.1) -->
-                <div id="headerBatteryStatus" class="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-zinc-800 bg-[#0f1117] text-xs font-medium transition-all shadow-sm" title="ESP32 기기 배터리 상태 (SRS 5.0.1)">
-                    <div class="flex items-center gap-1.5">
-                        <i id="headerBatteryIcon" class="fa-solid fa-battery-half text-zinc-400 text-sm"></i>
-                        <span id="headerBatteryPercent" class="font-bold text-zinc-300 font-mono">--%</span>
+                <p class="text-center text-xs text-zinc-500 pt-1">
+                    아직 계정이 없으신가요?
+                    <button type="button" onclick="switchAuthScreenTab('register')" class="text-blue-400 hover:underline font-semibold ml-1">
+                        회원가입하기
+                    </button>
+                </p>
+            </form>
+
+            <!-- 2. 회원가입 폼 (이름, 아이디, 비밀번호, 비밀번호 확인만 깔끔하게 구성) -->
+            <form id="screenRegisterForm" onsubmit="submitScreenRegister(event)" class="space-y-3 hidden">
+                <div>
+                    <label class="text-xs font-semibold text-zinc-300 block mb-1">이름</label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500 text-xs">
+                            <i class="fa-solid fa-id-card"></i>
+                        </span>
+                        <input type="text" id="screenRegName" required placeholder="이름 입력 (예: 홍길동)" autocomplete="name" class="w-full pl-9 pr-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-blue-500 transition-colors">
                     </div>
-                    <span id="headerBatteryStatusDot" class="w-2 h-2 rounded-full bg-zinc-600" title="기기 연결 대기 중"></span>
                 </div>
 
-                <!-- 설정 버튼 (모달 오픈) -->
-                <button id="settingsModalBtn" onclick="openSettingsModal()" class="px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 transition-all flex items-center gap-1.5 shadow-sm active:scale-95" title="환경 설정">
-                    <i class="fa-solid fa-gear text-xs text-zinc-400"></i>
-                    <span class="hidden md:inline">설정</span>
+                <div>
+                    <label class="text-xs font-semibold text-zinc-300 block mb-1">아이디</label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500 text-xs">
+                            <i class="fa-solid fa-at"></i>
+                        </span>
+                        <input type="text" id="screenRegId" required placeholder="사용할 아이디 입력" autocomplete="username" class="w-full pl-9 pr-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-blue-500 transition-colors">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="text-xs font-semibold text-zinc-300 block mb-1">비밀번호</label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500 text-xs">
+                            <i class="fa-solid fa-key"></i>
+                        </span>
+                        <input type="password" id="screenRegPw" required minlength="4" placeholder="비밀번호 (4자 이상)" autocomplete="new-password" class="w-full pl-9 pr-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-blue-500 transition-colors">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="text-xs font-semibold text-zinc-300 block mb-1">비밀번호 확인</label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500 text-xs">
+                            <i class="fa-solid fa-check-double"></i>
+                        </span>
+                        <input type="password" id="screenRegPwConfirm" required minlength="4" placeholder="비밀번호 재입력" autocomplete="new-password" class="w-full pl-9 pr-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-blue-500 transition-colors">
+                    </div>
+                </div>
+
+                <button type="submit" class="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-blue-600/25 transition-all border border-blue-400/30 active:scale-95 mt-1">
+                    회원가입 완료 및 시작
+                </button>
+
+                <p class="text-center text-xs text-zinc-500 pt-1">
+                    이미 계정이 있으신가요?
+                    <button type="button" onclick="switchAuthScreenTab('login')" class="text-blue-400 hover:underline font-semibold ml-1">
+                        로그인하기
+                    </button>
+                </p>
+            </form>
+        </div>
+    </div>
+
+    <!-- # 메인 애플리케이션 화면 래퍼 (로그인 성공 시 노출) -->
+    <div id="mainAppWrapper" class="flex flex-col min-h-screen hidden">
+    <!-- # 상단 헤더 (유저 배포 최적화 & 반응형 플렉스 레이아웃) -->
+    <header class="bg-[#141720]/95 backdrop-blur-md border-b border-zinc-800/80 sticky top-0 z-30 py-2.5 sm:py-3 transition-colors">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-4 flex-nowrap min-h-[44px]">
+            <!-- # 좌측: 브랜드 로고 및 타이틀 -->
+            <div class="flex items-center gap-2.5 sm:gap-3 flex-shrink-0">
+                <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-sm border border-blue-400/30 flex-shrink-0">
+                    <i class="fa-solid fa-child-reaching text-base sm:text-lg"></i>
+                </div>
+                <div class="flex flex-col justify-center">
+                    <h1 class="font-bold text-sm sm:text-base text-zinc-100 tracking-tight leading-tight whitespace-nowrap">AlignCare</h1>
+                    <p class="text-[10px] sm:text-[11px] text-zinc-400 font-normal hidden xl:block leading-tight whitespace-nowrap">비전-센서 융합 스마트 자세 교정 시스템</p>
+                </div>
+            </div>
+
+            <!-- # 중앙: 탭 메뉴 (Flex 일반 흐름으로 배치하여 좌/우 요소와 절대 겹치거나 밀리지 않음) -->
+            <nav class="flex items-center gap-1 bg-[#0f1117] p-1 rounded-xl border border-zinc-800 shadow-inner flex-shrink-0">
+                <button id="navTabMonitor" onclick="switchTab('monitor')" class="px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white shadow-sm transition-all flex items-center gap-1.5 whitespace-nowrap">
+                    <i class="fa-solid fa-video text-xs"></i>
+                    <span class="hidden sm:inline">실시간 모니터링</span>
+                    <span class="sm:hidden">모니터링</span>
+                </button>
+                <button id="navTabDashboard" onclick="switchTab('dashboard')" class="px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-lg text-zinc-400 hover:text-zinc-200 transition-all flex items-center gap-1.5 whitespace-nowrap">
+                    <i class="fa-solid fa-chart-pie text-xs"></i>
+                    <span class="hidden sm:inline">통계 대시보드</span>
+                    <span class="sm:hidden">통계</span>
+                </button>
+                <button id="navTabSettings" onclick="switchTab('settings')" class="px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-lg text-zinc-400 hover:text-zinc-200 transition-all flex items-center gap-1.5 whitespace-nowrap">
+                    <i class="fa-solid fa-sliders text-xs"></i>
+                    <span class="hidden sm:inline">기기 설정</span>
+                    <span class="sm:hidden">기기설정</span>
+                </button>
+            </nav>
+
+            <!-- # 우측: 액션 및 상태 영역 (배터리 -> 내 계정(마이페이지) 순서) -->
+            <div class="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
+                <!-- 1. ESP32 배터리 잔량 표시 UI -->
+                <div id="headerBatteryStatus" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-[#0f1117] text-xs font-medium transition-all shadow-sm whitespace-nowrap flex-shrink-0" title="ESP32 기기 배터리 상태 (SRS 5.0.1)">
+                    <i id="headerBatteryIcon" class="fa-solid fa-battery-half text-zinc-400 text-sm"></i>
+                    <span id="headerBatteryPercent" class="font-bold text-zinc-300 font-mono text-xs">--%</span>
+                    <span id="headerBatteryStatusDot" class="w-1.5 h-1.5 rounded-full bg-zinc-600" title="기기 연결 대기 중"></span>
+                </div>
+
+                <!-- 2. 내 계정 (김가짜) 버튼 -> 클릭 시 마이페이지 전체 화면 전환 -->
+                <button type="button" id="headerAuthBtn" onclick="switchTab('mypage')" class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-[#0f1117] hover:border-blue-500/40 text-xs font-medium transition-all shadow-sm active:scale-95 whitespace-nowrap flex-shrink-0" title="마이페이지 (내 계정 및 환경설정)">
+                    <div class="w-5 h-5 rounded-full bg-blue-600/20 border border-blue-500/30 text-blue-400 flex items-center justify-center text-[10px] flex-shrink-0">
+                        <i class="fa-solid fa-user"></i>
+                    </div>
+                    <span id="headerUserName" class="font-semibold text-zinc-200 text-xs max-w-[80px] sm:max-w-[120px] truncate">김가짜</span>
                 </button>
             </div>
         </div>
@@ -788,172 +1001,440 @@
 
 
         <!-- # 탭3 기기 설정 -->
+                        <!-- # 탭3: 기기 설정 (자세 교정 및 알림 설정 탭 롤백 유지) -->
         <div id="tabContentSettings" class="hidden">
-
             <!-- # ESP32 & 카메라 기기 동작 파라미터 -->
             <div class="max-w-2xl mx-auto bg-[#13161f] rounded-xl border border-zinc-800/80 shadow-sm p-6 sm:p-7">
-                    <div>
-                        <div class="flex items-center justify-between pb-3 mb-5 border-b border-zinc-800/80">
-                            <div>
-                                <h3 class="text-sm font-semibold text-zinc-100 flex items-center gap-2">
-                                    <i class="fa-solid fa-sliders text-blue-400 text-xs"></i>
-                                    <span>자세 교정 및 알림 설정</span>
-                                </h3>
-                                <p class="text-xs text-zinc-400 mt-0.5">목 각도 기준과 진동 알림, 카메라 감도를 설정합니다.</p>
+                <div>
+                    <div class="flex items-center justify-between pb-3 mb-5 border-b border-zinc-800/80">
+                        <div>
+                            <h3 class="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+                                <i class="fa-solid fa-sliders text-blue-400 text-xs"></i>
+                                <span>자세 교정 및 알림 설정</span>
+                            </h3>
+                            <p class="text-xs text-zinc-400 mt-0.5">목 각도 기준과 진동 알림, 카메라 감도를 설정합니다.</p>
+                        </div>
+                    </div>
+
+                    <form id="configForm" onsubmit="handleSaveConfig(event)" class="space-y-4">
+                        
+                        <!-- 1. 불량 자세 판정 각도 (Pitch Threshold) -->
+                        <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <label class="text-xs font-semibold text-zinc-200 block">불량 자세 판정 각도</label>
+                                <span id="badgePitchVal" class="text-xs font-bold text-blue-400 font-mono">15.0°</span>
+                            </div>
+
+                            <!-- 정밀 수치 조절기 (- / 숫자 / +) -->
+                            <div class="flex items-center gap-2">
+                                <button type="button" onclick="adjustValue('cfgPitchThreshold', -0.5, 5, 35)" class="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold border border-zinc-700 flex items-center justify-center text-sm active:scale-95 transition-all">
+                                    <i class="fa-solid fa-minus text-xs"></i>
+                                </button>
+                                <div class="flex-1 bg-[#161a24] border border-zinc-700/80 rounded-lg py-1 px-3 flex items-center justify-center gap-1">
+                                    <input type="number" id="cfgPitchThreshold" step="0.5" min="5" max="35" class="bg-transparent text-base font-bold text-blue-400 text-center w-20 outline-none" value="15.0" oninput="updateAllConfigHighlights()">
+                                    <span class="text-xs font-bold text-zinc-400">°</span>
+                                </div>
+                                <button type="button" onclick="adjustValue('cfgPitchThreshold', 0.5, 5, 35)" class="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold border border-zinc-700 flex items-center justify-center text-sm active:scale-95 transition-all">
+                                    <i class="fa-solid fa-plus text-xs"></i>
+                                </button>
+                            </div>
+
+                            <!-- 빠른 프리셋 버튼 -->
+                            <div class="grid grid-cols-4 gap-1.5">
+                                <button type="button" onclick="setPitch(10.0)" class="preset-pitch py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="10.0">10.0° (엄격)</button>
+                                <button type="button" onclick="setPitch(12.5)" class="preset-pitch py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="12.5">12.5° (민감)</button>
+                                <button type="button" onclick="setPitch(15.0)" class="preset-pitch py-1 text-[11px] rounded-lg border border-blue-500/40 bg-blue-950/20 text-blue-300 transition-all" data-val="15.0">15.0° (기본)</button>
+                                <button type="button" onclick="setPitch(18.0)" class="preset-pitch py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="18.0">18.0° (여유)</button>
                             </div>
                         </div>
 
-                        <form id="configForm" onsubmit="handleSaveConfig(event)" class="space-y-4">
-                            
-                            <!-- 1. 불량 자세 판정 각도 (Pitch Threshold) -->
-                            <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
-                                <div class="flex items-center justify-between">
-                                    <label class="text-xs font-semibold text-zinc-200 block">불량 자세 판정 각도</label>
-                                    <span id="badgePitchVal" class="text-xs font-bold text-blue-400 font-mono">15.0°</span>
-                                </div>
-
-                                <!-- 정밀 수치 조절기 (- / 숫자 / +) -->
-                                <div class="flex items-center gap-2">
-                                    <button type="button" onclick="adjustValue('cfgPitchThreshold', -0.5, 5, 35)" class="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold border border-zinc-700 flex items-center justify-center text-sm active:scale-95 transition-all">
-                                        <i class="fa-solid fa-minus text-xs"></i>
-                                    </button>
-                                    <div class="flex-1 bg-[#161a24] border border-zinc-700/80 rounded-lg py-1 px-3 flex items-center justify-center gap-1">
-                                        <input type="number" id="cfgPitchThreshold" step="0.5" min="5" max="35" class="bg-transparent text-base font-bold text-blue-400 text-center w-20 outline-none" value="15.0" oninput="updateAllConfigHighlights()">
-                                        <span class="text-xs font-bold text-zinc-400">°</span>
-                                    </div>
-                                    <button type="button" onclick="adjustValue('cfgPitchThreshold', 0.5, 5, 35)" class="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold border border-zinc-700 flex items-center justify-center text-sm active:scale-95 transition-all">
-                                        <i class="fa-solid fa-plus text-xs"></i>
-                                    </button>
-                                </div>
-
-                                <!-- 빠른 프리셋 버튼 -->
-                                <div class="grid grid-cols-4 gap-1.5">
-                                    <button type="button" onclick="setPitch(10.0)" class="preset-pitch py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="10.0">10.0° (엄격)</button>
-                                    <button type="button" onclick="setPitch(12.5)" class="preset-pitch py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="12.5">12.5° (민감)</button>
-                                    <button type="button" onclick="setPitch(15.0)" class="preset-pitch py-1 text-[11px] rounded-lg border border-blue-500/40 bg-blue-950/20 text-blue-300 transition-all" data-val="15.0">15.0° (기본)</button>
-                                    <button type="button" onclick="setPitch(18.0)" class="preset-pitch py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="18.0">18.0° (여유)</button>
-                                </div>
+                        <!-- 2. 진동 지연 시간 (Bad Posture Duration) -->
+                        <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <label class="text-xs font-semibold text-zinc-200 block">진동 알림 지연 시간</label>
+                                <span id="badgeDurationVal" class="text-xs font-bold text-blue-400 font-mono">3초</span>
                             </div>
 
-                            <!-- 2. 진동 지연 시간 (Bad Posture Duration: 1초~1분 5단계 + 직접 입력) -->
-                            <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
-                                <div class="flex items-center justify-between">
-                                    <label class="text-xs font-semibold text-zinc-200 block">진동 알림 지연 시간</label>
-                                    <span id="badgeDurationVal" class="text-xs font-bold text-blue-400 font-mono">3초</span>
+                            <div class="flex items-center gap-2">
+                                <button type="button" onclick="adjustValue('cfgDurationSec', -1, 1, 60)" class="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold border border-zinc-700 flex items-center justify-center text-sm active:scale-95 transition-all">
+                                    <i class="fa-solid fa-minus text-xs"></i>
+                                </button>
+                                <div class="flex-1 bg-[#161a24] border border-zinc-700/80 rounded-lg py-1 px-3 flex items-center justify-center gap-1">
+                                    <input type="number" id="cfgDurationSec" min="1" max="60" step="1" class="bg-transparent text-base font-bold text-blue-400 text-center w-20 outline-none" value="3" oninput="updateAllConfigHighlights()">
+                                    <span class="text-xs font-bold text-zinc-400">초</span>
                                 </div>
-
-                                <!-- 직접 입력 & 미세조정 (+/-) -->
-                                <div class="flex items-center gap-2">
-                                    <button type="button" onclick="adjustValue('cfgDurationSec', -1, 1, 60)" class="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold border border-zinc-700 flex items-center justify-center text-sm active:scale-95 transition-all">
-                                        <i class="fa-solid fa-minus text-xs"></i>
-                                    </button>
-                                    <div class="flex-1 bg-[#161a24] border border-zinc-700/80 rounded-lg py-1 px-3 flex items-center justify-center gap-1">
-                                        <input type="number" id="cfgDurationSec" min="1" max="60" step="1" class="bg-transparent text-base font-bold text-blue-400 text-center w-20 outline-none" value="3" oninput="updateAllConfigHighlights()">
-                                        <span class="text-xs font-bold text-zinc-400">초</span>
-                                    </div>
-                                    <button type="button" onclick="adjustValue('cfgDurationSec', 1, 1, 60)" class="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold border border-zinc-700 flex items-center justify-center text-sm active:scale-95 transition-all">
-                                        <i class="fa-solid fa-plus text-xs"></i>
-                                    </button>
-                                </div>
-
-                                <!-- 5단계 빠른 프리셋 (1초 ~ 1분) -->
-                                <div class="grid grid-cols-5 gap-1.5">
-                                    <button type="button" onclick="setDuration(1)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="1">1초</button>
-                                    <button type="button" onclick="setDuration(5)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="5">5초</button>
-                                    <button type="button" onclick="setDuration(15)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="15">15초</button>
-                                    <button type="button" onclick="setDuration(30)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="30">30초</button>
-                                    <button type="button" onclick="setDuration(60)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="60">1분 (60초)</button>
-                                </div>
-                            </div>
-
-                            <!-- 3. 진동 모터 강도 (Vibration Level 1~5) -->
-                            <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
-                                <div class="flex items-center justify-between">
-                                    <label class="text-xs font-semibold text-zinc-200 block">진동 세기</label>
-                                    <span id="badgeVibVal" class="text-xs font-bold text-blue-400">3단계 (보통)</span>
-                                </div>
-
-                                <!-- 5단계 인터랙티브 강도 셀렉터 -->
-                                <div class="grid grid-cols-5 gap-1.5">
-                                    <button type="button" onclick="setVibration(1)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 transition-all" data-val="1">
-                                        <span class="block text-xs font-bold">1단계</span>
-                                        <span class="block text-[10px] text-zinc-500 mt-0.5">미세</span>
-                                    </button>
-                                    <button type="button" onclick="setVibration(2)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 transition-all" data-val="2">
-                                        <span class="block text-xs font-bold">2단계</span>
-                                        <span class="block text-[10px] text-zinc-500 mt-0.5">약함</span>
-                                    </button>
-                                    <button type="button" onclick="setVibration(3)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-blue-500/40 bg-blue-950/20 text-blue-300 transition-all" data-val="3">
-                                        <span class="block text-xs font-bold">3단계</span>
-                                        <span class="block text-[10px] text-blue-400 mt-0.5">보통</span>
-                                    </button>
-                                    <button type="button" onclick="setVibration(4)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 transition-all" data-val="4">
-                                        <span class="block text-xs font-bold">4단계</span>
-                                        <span class="block text-[10px] text-zinc-500 mt-0.5">강함</span>
-                                    </button>
-                                    <button type="button" onclick="setVibration(5)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 transition-all" data-val="5">
-                                        <span class="block text-xs font-bold">5단계</span>
-                                        <span class="block text-[10px] text-zinc-500 mt-0.5">강력</span>
-                                    </button>
-                                </div>
-                                <input type="hidden" id="cfgVibrationLevel" value="3">
-                            </div>
-
-                            <!-- 4. 카메라 신뢰도 (Vision Confidence) -->
-                            <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
-                                <div class="flex items-center justify-between">
-                                    <label class="text-xs font-semibold text-zinc-200 block">카메라 인식 감도</label>
-                                    <span id="badgeConfVal" class="text-xs font-bold text-blue-400 font-mono">0.60</span>
-                                </div>
-
-                                <div class="grid grid-cols-3 gap-2">
-                                    <button type="button" onclick="setConfidence(0.50)" class="preset-conf py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all text-center" data-val="0.50">
-                                        <span class="font-bold block">0.50</span>
-                                        <span class="text-[10px] text-zinc-500 block">어두운 환경 / 민감</span>
-                                    </button>
-                                    <button type="button" onclick="setConfidence(0.60)" class="preset-conf py-2 text-xs rounded-lg border border-blue-500/40 bg-blue-950/20 text-blue-300 transition-all text-center" data-val="0.60">
-                                        <span class="font-bold block">0.60</span>
-                                        <span class="text-[10px] text-blue-400 block">표준 (권장)</span>
-                                    </button>
-                                    <button type="button" onclick="setConfidence(0.75)" class="preset-conf py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all text-center" data-val="0.75">
-                                        <span class="font-bold block">0.75</span>
-                                        <span class="text-[10px] text-zinc-500 block">고정밀 (오인식 차단)</span>
-                                    </button>
-                                </div>
-                                <input type="hidden" id="cfgConfidence" value="0.6">
-                            </div>
-
-                            <div class="pt-2 flex justify-end gap-2.5">
-                                <button type="button" onclick="loadUserConfig()" class="px-3.5 py-1.5 text-xs font-medium text-zinc-300 bg-zinc-800 hover:bg-zinc-700 rounded-lg border border-zinc-700 transition-colors">기본값 복원</button>
-                                <button type="submit" class="px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg shadow-sm transition-all border border-blue-500/30 active:scale-95 flex items-center gap-1.5">
-                                    <i class="fa-solid fa-check text-xs"></i>
-                                    <span>설정 저장</span>
+                                <button type="button" onclick="adjustValue('cfgDurationSec', 1, 1, 60)" class="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold border border-zinc-700 flex items-center justify-center text-sm active:scale-95 transition-all">
+                                    <i class="fa-solid fa-plus text-xs"></i>
                                 </button>
                             </div>
-                        </form>
+
+                            <div class="grid grid-cols-5 gap-1.5">
+                                <button type="button" onclick="setDuration(1)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="1">1초</button>
+                                <button type="button" onclick="setDuration(5)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="5">5초</button>
+                                <button type="button" onclick="setDuration(15)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="15">15초</button>
+                                <button type="button" onclick="setDuration(30)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="30">30초</button>
+                                <button type="button" onclick="setDuration(60)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="60">1분 (60초)</button>
+                            </div>
+                        </div>
+
+                        <!-- 3. 진동 모터 강도 (Vibration Level 1~5) -->
+                        <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <label class="text-xs font-semibold text-zinc-200 block">진동 세기</label>
+                                <span id="badgeVibVal" class="text-xs font-bold text-blue-400">3단계 (보통)</span>
+                            </div>
+
+                            <div class="grid grid-cols-5 gap-1.5">
+                                <button type="button" onclick="setVibration(1)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 transition-all" data-val="1">
+                                    <span class="block text-xs font-bold">1단계</span>
+                                    <span class="block text-[10px] text-zinc-500 mt-0.5">미세</span>
+                                </button>
+                                <button type="button" onclick="setVibration(2)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 transition-all" data-val="2">
+                                    <span class="block text-xs font-bold">2단계</span>
+                                    <span class="block text-[10px] text-zinc-500 mt-0.5">약함</span>
+                                </button>
+                                <button type="button" onclick="setVibration(3)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-blue-500/40 bg-blue-950/20 text-blue-300 transition-all" data-val="3">
+                                    <span class="block text-xs font-bold">3단계</span>
+                                    <span class="block text-[10px] text-blue-400 mt-0.5">보통</span>
+                                </button>
+                                <button type="button" onclick="setVibration(4)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 transition-all" data-val="4">
+                                    <span class="block text-xs font-bold">4단계</span>
+                                    <span class="block text-[10px] text-zinc-500 mt-0.5">강함</span>
+                                </button>
+                                <button type="button" onclick="setVibration(5)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 transition-all" data-val="5">
+                                    <span class="block text-xs font-bold">5단계</span>
+                                    <span class="block text-[10px] text-zinc-500 mt-0.5">강력</span>
+                                </button>
+                            </div>
+                            <input type="hidden" id="cfgVibrationLevel" value="3">
+                        </div>
+
+                        <!-- 4. 카메라 신뢰도 (Vision Confidence) -->
+                        <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <label class="text-xs font-semibold text-zinc-200 block">카메라 인식 감도</label>
+                                <span id="badgeConfVal" class="text-xs font-bold text-blue-400 font-mono">0.60</span>
+                            </div>
+
+                            <div class="grid grid-cols-3 gap-2">
+                                <button type="button" onclick="setConfidence(0.50)" class="preset-conf py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all text-center" data-val="0.50">
+                                    <span class="font-bold block">0.50</span>
+                                    <span class="text-[10px] text-zinc-500 block">어두운 환경 / 민감</span>
+                                </button>
+                                <button type="button" onclick="setConfidence(0.60)" class="preset-conf py-2 text-xs rounded-lg border border-blue-500/40 bg-blue-950/20 text-blue-300 transition-all text-center" data-val="0.60">
+                                    <span class="font-bold block">0.60</span>
+                                    <span class="text-[10px] text-blue-400 block">표준 (권장)</span>
+                                </button>
+                                <button type="button" onclick="setConfidence(0.75)" class="preset-conf py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all text-center" data-val="0.75">
+                                    <span class="font-bold block">0.75</span>
+                                    <span class="text-[10px] text-zinc-500 block">고정밀 (오인식 차단)</span>
+                                </button>
+                            </div>
+                            <input type="hidden" id="cfgConfidence" value="0.6">
+                        </div>
+
+                        <div class="pt-2 flex justify-end gap-2.5">
+                            <button type="button" onclick="loadUserConfig()" class="px-3.5 py-1.5 text-xs font-medium text-zinc-300 bg-zinc-800 hover:bg-zinc-700 rounded-lg border border-zinc-700 transition-colors">기본값 복원</button>
+                            <button type="submit" class="px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg shadow-sm transition-all border border-blue-500/30 active:scale-95 flex items-center gap-1.5">
+                                <i class="fa-solid fa-check text-xs"></i>
+                                <span>설정 저장</span>
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+                <!-- # 마이페이지: 내 계정(김가짜) 클릭 시 표시되는 전용 전체 화면 -->
+        <div id="tabContentMypage" class="hidden space-y-6">
+
+            <!-- 마이페이지 상단 헤더 바 -->
+            <div class="flex items-center justify-between pb-3 border-b border-zinc-800/80">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-blue-600/20 border border-blue-500/30 text-blue-400 flex items-center justify-center text-lg shadow-sm">
+                        <i class="fa-solid fa-user-circle"></i>
+                    </div>
+                    <div>
+                        <h2 class="text-base sm:text-lg font-bold text-zinc-100 flex items-center gap-2">
+                            <span>마이페이지</span>
+                            <span class="text-zinc-600 font-normal">|</span>
+                            <span id="mypageTopUserName" class="text-blue-400 font-semibold">김가짜</span>
+                        </h2>
+                        <p class="text-[11px] text-zinc-400">계정 관리 및 시스템 환경 설정을 관리합니다.</p>
                     </div>
                 </div>
             </div>
 
+            <!-- 마이페이지 탭 컨테이너 (사이드바 탭 네비게이션 + 우측 컨텐츠 패널) -->
+            <div class="flex flex-col md:flex-row gap-6 items-start">
+
+                <!-- 좌측: 마이페이지 서브 탭 메뉴 (마이페이지, 설정, 아이디변경, 비밀번호변경, 로그아웃) -->
+                <div class="w-full md:w-56 bg-[#13161f] border border-zinc-800/80 rounded-2xl p-2.5 shadow-sm flex flex-row md:flex-col gap-1 overflow-x-auto md:overflow-visible flex-shrink-0">
+                    
+                    <!-- 1. 마이페이지 탭 -->
+                    <button type="button" id="mypageNavBtnProfile" onclick="switchMypageSubTab('profile')" class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all bg-blue-600 text-white shadow-sm whitespace-nowrap text-left">
+                        <i class="fa-solid fa-id-card text-xs w-4 text-center"></i>
+                        <span>마이페이지</span>
+                    </button>
+
+                    <!-- 2. 설정 탭 -->
+                    <button type="button" id="mypageNavBtnSettings" onclick="switchMypageSubTab('settings')" class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 whitespace-nowrap text-left">
+                        <i class="fa-solid fa-gear text-xs w-4 text-center"></i>
+                        <span>설정</span>
+                    </button>
+
+                    <!-- 3. 아이디변경 탭 -->
+                    <button type="button" id="mypageNavBtnUserId" onclick="switchMypageSubTab('userId')" class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 whitespace-nowrap text-left">
+                        <i class="fa-solid fa-id-badge text-xs w-4 text-center"></i>
+                        <span>아이디변경</span>
+                    </button>
+
+                    <!-- 4. 비밀번호변경 탭 -->
+                    <button type="button" id="mypageNavBtnPassword" onclick="switchMypageSubTab('password')" class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 whitespace-nowrap text-left">
+                        <i class="fa-solid fa-key text-xs w-4 text-center"></i>
+                        <span>비밀번호변경</span>
+                    </button>
+
+                    <div class="hidden md:block my-1 border-t border-zinc-800/80"></div>
+
+                    <!-- 5. 로그아웃 탭 -->
+                    <button type="button" onclick="confirmLogout()" class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 whitespace-nowrap text-left">
+                        <i class="fa-solid fa-right-from-bracket text-xs w-4 text-center"></i>
+                        <span>로그아웃</span>
+                    </button>
+                </div>
+
+                <!-- 우측: 서브 탭 컨텐츠 영역 -->
+                <div class="flex-1 w-full bg-[#13161f] border border-zinc-800/80 rounded-2xl p-6 sm:p-7 shadow-sm min-h-[380px]">
+
+                    <!-- [서브패널 1] 마이페이지 (기본 프로필 정보 및 이름 변경) -->
+                    <div id="mypagePanelProfile" class="space-y-6">
+                        <div class="border-b border-zinc-800/80 pb-3 mb-5">
+                            <h3 class="text-sm font-bold text-zinc-100 flex items-center gap-2">
+                                <i class="fa-solid fa-id-card text-blue-400 text-xs"></i>
+                                <span>내 프로필 정보</span>
+                            </h3>
+                            <p class="text-xs text-zinc-400 mt-0.5">현재 접속 중인 계정 정보 확인 및 이름을 변경할 수 있습니다.</p>
+                        </div>
+
+                        <!-- 사용자 프로필 카드 -->
+                        <div class="bg-[#0f1117] p-5 rounded-2xl border border-zinc-800/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                            <div class="flex items-center gap-4">
+                                <div class="w-14 h-14 rounded-2xl bg-blue-600/20 border border-blue-500/30 text-blue-400 flex items-center justify-center text-2xl font-bold flex-shrink-0 shadow-inner">
+                                    <i class="fa-solid fa-user"></i>
+                                </div>
+                                <div>
+                                    <div class="flex items-center gap-2">
+                                        <h4 id="mypageProfileNameDisplay" class="text-base font-bold text-zinc-100">김가짜</h4>
+                                    </div>
+                                    <p class="text-xs text-zinc-400 mt-1 flex items-center gap-2">
+                                        <span>아이디: <strong id="mypageProfileIdDisplay" class="font-mono text-zinc-200">user1</strong></span>
+                                        <span class="text-zinc-600">•</span>
+                                        <span id="mypageProfileEmailDisplay" class="text-zinc-400 text-[11px]">user1@aligncare.com</span>
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 이름 변경 폼 -->
+                        <div class="bg-[#0f1117] p-5 rounded-2xl border border-zinc-800/80 space-y-4">
+                            <div class="flex items-center gap-2 pb-2.5 border-b border-zinc-800/60">
+                                <i class="fa-solid fa-user-pen text-emerald-400 text-xs"></i>
+                                <h4 class="text-xs font-bold text-zinc-100">이름 변경</h4>
+                            </div>
+                            <form id="mypageChangeNameForm" onsubmit="submitChangeName(event)" class="space-y-3.5 max-w-md">
+                                <div>
+                                    <label class="text-[11px] font-semibold text-zinc-300 block mb-1">새로운 이름</label>
+                                    <input type="text" id="inputNewName" required placeholder="변경할 이름 입력" autocomplete="name" class="w-full px-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-emerald-500 transition-colors">
+                                </div>
+                                <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold shadow-sm transition-all border border-emerald-500/30 active:scale-95 flex items-center gap-1.5">
+                                    <i class="fa-solid fa-check text-xs"></i>
+                                    <span>이름 변경 저장</span>
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- [서브패널 2] 설정 (화면 테마, 창 닫기 동작, 시스템 정보) -->
+                    <div id="mypagePanelSettings" class="hidden space-y-6">
+                        <div class="border-b border-zinc-800/80 pb-3 mb-5">
+                            <h3 class="text-sm font-bold text-zinc-100 flex items-center gap-2">
+                                <i class="fa-solid fa-gear text-purple-400 text-xs"></i>
+                                <span>환경 설정</span>
+                            </h3>
+                            <p class="text-xs text-zinc-400 mt-0.5">앱 화면 테마 및 시스템 동작 설정을 관리합니다.</p>
+                        </div>
+
+                        <!-- 테마 선택 -->
+                        <div class="bg-[#0f1117] p-5 rounded-2xl border border-zinc-800/80 space-y-3">
+                            <label class="text-xs font-semibold text-zinc-200 block">화면 테마 설정</label>
+                            <p class="text-[11px] text-zinc-400">눈의 피로도와 환경에 맞는 테마를 선택하세요.</p>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-lg pt-1">
+                                <button type="button" id="mypageThemeDark" onclick="setAppTheme('dark')" class="p-3.5 rounded-xl border border-zinc-800 bg-[#141722] hover:border-zinc-700 transition-all text-left flex items-center justify-between group active:scale-95">
+                                    <div class="flex items-center gap-3">
+                                        <div class="w-8 h-8 rounded-lg bg-zinc-900 border border-zinc-700 flex items-center justify-center text-blue-400 text-xs">
+                                            <i class="fa-solid fa-moon"></i>
+                                        </div>
+                                        <div>
+                                            <span class="font-bold text-xs text-zinc-100 block">다크 모드</span>
+                                            <span class="text-[10px] text-zinc-400 block">어두운 배경 (기본)</span>
+                                        </div>
+                                    </div>
+                                    <span id="mypageThemeCheckDark" class="w-4 h-4 rounded-full bg-blue-600 text-white text-[9px] flex items-center justify-center">
+                                        <i class="fa-solid fa-check"></i>
+                                    </span>
+                                </button>
+                                <button type="button" id="mypageThemeLight" onclick="setAppTheme('light')" class="p-3.5 rounded-xl border border-zinc-800 bg-[#141722] hover:border-zinc-700 transition-all text-left flex items-center justify-between group active:scale-95">
+                                    <div class="flex items-center gap-3">
+                                        <div class="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-500 text-xs">
+                                            <i class="fa-solid fa-sun"></i>
+                                        </div>
+                                        <div>
+                                            <span class="font-bold text-xs text-zinc-100 block">라이트 모드</span>
+                                            <span class="text-[10px] text-zinc-400 block">밝고 선명한 배경</span>
+                                        </div>
+                                    </div>
+                                    <span id="mypageThemeCheckLight" class="w-4 h-4 rounded-full bg-blue-600 text-white text-[9px] flex items-center justify-center hidden">
+                                        <i class="fa-solid fa-check"></i>
+                                    </span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 앱 닫기 기본 동작 -->
+                        <div class="bg-[#0f1117] p-5 rounded-2xl border border-zinc-800/80 space-y-3">
+                            <label class="text-xs font-semibold text-zinc-200 block">앱 닫기 기본 동작</label>
+                            <p class="text-[11px] text-zinc-400">창을 닫을 때 백그라운드 블루투스 센서 연결 유지 여부를 설정합니다.</p>
+                            <select id="mypageCloseActionSelect" onchange="saveCloseActionPref(this.value)" class="w-full max-w-md px-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 focus:outline-none focus:border-blue-500 transition-colors">
+                                <option value="ask">닫을 때 항상 선택 창 묻기 (기본값)</option>
+                                <option value="tray">시스템 트레이로 최소화 (백그라운드 센서 연결 유지)</option>
+                                <option value="exit">프로그램 완전 종료</option>
+                            </select>
+                        </div>
+
+                        <!-- 앱 시스템 정보 -->
+                        <div class="bg-[#0f1117] p-5 rounded-2xl border border-zinc-800/80 space-y-2 text-xs max-w-lg">
+                            <label class="text-xs font-semibold text-zinc-200 block mb-2">시스템 정보</label>
+                            <div class="flex items-center justify-between p-2.5 rounded-xl bg-[#0a0c12] border border-zinc-800">
+                                <span class="text-zinc-400 text-xs">버전</span>
+                                <span class="font-semibold text-zinc-200 text-xs">AlignCare v1.0.0</span>
+                            </div>
+                            <div class="flex items-center justify-between p-2.5 rounded-xl bg-[#0a0c12] border border-zinc-800">
+                                <span class="text-zinc-400 text-xs">데이터 저장소</span>
+                                <span id="mypageDbStorageDisplay" class="font-semibold text-emerald-400 font-mono text-[11px]">Firebase Cloud</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- [서브패널 3] 아이디변경 -->
+                    <div id="mypagePanelUserId" class="hidden space-y-6">
+                        <div class="border-b border-zinc-800/80 pb-3 mb-5">
+                            <h3 class="text-sm font-bold text-zinc-100 flex items-center gap-2">
+                                <i class="fa-solid fa-id-badge text-blue-400 text-xs"></i>
+                                <span>아이디 변경</span>
+                            </h3>
+                            <p class="text-xs text-zinc-400 mt-0.5">로그인 시 사용할 아이디를 변경합니다. 기존 통계 및 설정 데이터는 모두 새 아이디로 자동 이관됩니다.</p>
+                        </div>
+
+                        <div class="bg-[#0f1117] p-5 rounded-2xl border border-zinc-800/80 space-y-4 max-w-md">
+                            <div class="p-3 bg-[#0a0c12] rounded-xl border border-zinc-800 flex items-center justify-between text-xs">
+                                <span class="text-zinc-400">현재 아이디</span>
+                                <span id="mypageCurrentIdDisplay" class="font-mono text-blue-400 font-bold">user1</span>
+                            </div>
+
+                            <form id="mypageChangeUserIdForm" onsubmit="submitChangeUserId(event)" class="space-y-3.5">
+                                <div>
+                                    <label class="text-[11px] font-semibold text-zinc-300 block mb-1">새로운 아이디</label>
+                                    <input type="text" id="inputNewUserId" required placeholder="영문, 숫자 3자 이상" autocomplete="username" class="w-full px-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-blue-500 transition-colors">
+                                </div>
+                                <button type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-sm transition-all border border-blue-500/30 active:scale-95 flex items-center justify-center gap-1.5">
+                                    <i class="fa-solid fa-check text-xs"></i>
+                                    <span>아이디 변경 적용</span>
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- [서브패널 4] 비밀번호변경 -->
+                    <div id="mypagePanelPassword" class="hidden space-y-6">
+                        <div class="border-b border-zinc-800/80 pb-3 mb-5">
+                            <h3 class="text-sm font-bold text-zinc-100 flex items-center gap-2">
+                                <i class="fa-solid fa-key text-amber-400 text-xs"></i>
+                                <span>비밀번호 변경</span>
+                            </h3>
+                            <p class="text-xs text-zinc-400 mt-0.5">계정 보안을 위해 현재 비밀번호 확인 후 새 비밀번호로 변경합니다.</p>
+                        </div>
+
+                        <div class="bg-[#0f1117] p-5 rounded-2xl border border-zinc-800/80 max-w-md">
+                            <form id="mypageChangePwForm" onsubmit="submitChangePassword(event)" class="space-y-3.5">
+                                <div>
+                                    <label class="text-[11px] font-semibold text-zinc-300 block mb-1">현재 비밀번호</label>
+                                    <input type="password" id="inputCurrentPw" required placeholder="현재 비밀번호 입력" autocomplete="current-password" class="w-full px-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition-colors">
+                                </div>
+                                <div>
+                                    <label class="text-[11px] font-semibold text-zinc-300 block mb-1">새 비밀번호</label>
+                                    <input type="password" id="inputNewPw" required placeholder="새 비밀번호 (4자 이상)" autocomplete="new-password" class="w-full px-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition-colors">
+                                </div>
+                                <div>
+                                    <label class="text-[11px] font-semibold text-zinc-300 block mb-1">새 비밀번호 확인</label>
+                                    <input type="password" id="inputNewPwConfirm" required placeholder="새 비밀번호 다시 입력" autocomplete="new-password" class="w-full px-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition-colors">
+                                </div>
+                                <button type="submit" class="w-full py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold shadow-sm transition-all border border-amber-500/30 active:scale-95 flex items-center justify-center gap-1.5 mt-2">
+                                    <i class="fa-solid fa-shield-halved text-xs"></i>
+                                    <span>비밀번호 변경 적용</span>
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
     </main>
+
+    <!-- # 로그아웃 확인 모달 -->
+    <div id="logoutConfirmModal" class="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 hidden transition-opacity duration-200" onclick="closeLogoutModal()">
+        <div class="bg-[#13161f] border border-zinc-800 rounded-2xl w-full max-w-sm shadow-2xl p-6 space-y-4" onclick="event.stopPropagation()">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center text-lg flex-shrink-0">
+                    <i class="fa-solid fa-right-from-bracket"></i>
+                </div>
+                <div>
+                    <h3 class="text-sm font-bold text-zinc-100">로그아웃</h3>
+                    <p class="text-xs text-zinc-400 mt-0.5">로그아웃 하시겠습니까?</p>
+                </div>
+            </div>
+            <div class="flex items-center justify-end gap-2.5 pt-2">
+                <button type="button" onclick="closeLogoutModal()" class="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-all">
+                    취소
+                </button>
+                <button type="button" onclick="closeLogoutModal(); handleLogout();" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-all shadow-sm border border-rose-500/30 active:scale-95">
+                    확인
+                </button>
+            </div>
+        </div>
+    </div>
 
     <!-- # 하단 푸터 -->
     <footer class="border-t border-zinc-800/80 bg-[#141720] py-4 text-center text-xs text-zinc-500">
         <p>© 2026 AlignCare. All rights reserved. 비전-센서 융합 스마트 자세 교정 시스템</p>
     </footer>
 
-    <!-- # 사용자 계정 및 Firebase Cloud DB 연동 모달 -->
+    </div>
+
+    <!-- # 사용자 계정 / 프로필 정보 모달 -->
     <div id="authModalOverlay" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden transition-opacity duration-200" onclick="handleAuthOverlayClick(event)">
-        <div class="bg-[#13161f] border border-zinc-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+        <div class="bg-[#13161f] border border-zinc-800 rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
             <!-- 모달 헤더 -->
             <div class="px-5 py-4 border-b border-zinc-800 flex items-center justify-between">
                 <div class="flex items-center gap-2.5">
                     <div class="w-8 h-8 rounded-lg bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center">
-                        <i class="fa-solid fa-cloud-arrow-up text-sm"></i>
+                        <i class="fa-solid fa-user text-sm"></i>
                     </div>
                     <div>
-                        <h3 class="text-sm font-bold text-zinc-100">계정 및 Firebase Cloud DB</h3>
-                        <p class="text-[11px] text-zinc-400">사용자별 데이터 격리 및 클라우드 동기화</p>
+                        <h3 class="text-sm font-bold text-zinc-100">내 계정 정보</h3>
+                        <p class="text-[11px] text-zinc-400">현재 로그인된 프로필</p>
                     </div>
                 </div>
                 <button type="button" onclick="closeAuthModal()" class="w-7 h-7 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 flex items-center justify-center transition-colors">
@@ -961,116 +1442,37 @@
                 </button>
             </div>
 
-            <!-- 탭 전환 버튼 -->
-            <div class="px-5 pt-3 border-b border-zinc-800 flex gap-4">
-                <button type="button" id="authTabBtnLogin" onclick="switchAuthTab('login')" class="pb-2 text-xs font-semibold text-blue-400 border-b-2 border-blue-500 transition-colors">로그인</button>
-                <button type="button" id="authTabBtnRegister" onclick="switchAuthTab('register')" class="pb-2 text-xs font-semibold text-zinc-400 hover:text-zinc-200 border-b-2 border-transparent transition-colors">회원가입</button>
-                <button type="button" id="authTabBtnCloud" onclick="switchAuthTab('cloud')" class="pb-2 text-xs font-semibold text-zinc-400 hover:text-zinc-200 border-b-2 border-transparent transition-colors">Firebase 연동</button>
-            </div>
-
-            <!-- 모달 본문 -->
-            <div class="p-5">
-                <!-- 1. 로그인 탭 -->
-                <div id="authPanelLogin" class="space-y-4">
-                    <div id="authLoggedInInfo" class="hidden p-3.5 rounded-xl bg-zinc-900 border border-zinc-800 space-y-2">
-                        <div class="flex items-center justify-between">
-                            <span class="text-xs text-zinc-400">현재 로그인 계정</span>
-                            <span id="authProfileBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 font-medium">로컬 인증</span>
-                        </div>
-                        <div class="flex items-center gap-3">
-                            <div class="w-10 h-10 rounded-full bg-blue-600/30 text-blue-300 font-bold flex items-center justify-center text-sm">
-                                <i class="fa-solid fa-user"></i>
-                            </div>
-                            <div>
-                                <h4 id="authProfileName" class="text-sm font-bold text-zinc-100">사용자명</h4>
-                                <p id="authProfileEmail" class="text-xs text-zinc-400">user@example.com</p>
-                            </div>
-                        </div>
-                        <button type="button" onclick="handleLogout()" class="w-full mt-2 py-2 text-xs font-medium text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 rounded-lg border border-rose-500/20 transition-all">
-                            로그아웃
-                        </button>
+            <!-- 모달 본문 (깔끔한 프로필 및 계정 정보 표시) -->
+            <div class="p-5 space-y-4">
+                <!-- 프로필 카드 -->
+                <div class="p-4 rounded-xl bg-[#0f1117] border border-zinc-800 flex items-center gap-3.5">
+                    <div class="w-12 h-12 rounded-full bg-blue-600/20 border border-blue-500/30 text-blue-400 font-bold flex items-center justify-center text-lg flex-shrink-0">
+                        <i class="fa-solid fa-user"></i>
                     </div>
-
-                    <form id="authLoginForm" onsubmit="submitLogin(event)" class="space-y-3">
-                        <div>
-                            <label class="text-xs font-semibold text-zinc-300 block mb-1">이메일 또는 아이디</label>
-                            <input type="text" id="loginEmail" required placeholder="예: user1 또는 user@aligncare.com" class="w-full px-3 py-2 bg-[#0f1117] border border-zinc-800 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-blue-500 transition-colors">
-                        </div>
-                        <div>
-                            <label class="text-xs font-semibold text-zinc-300 block mb-1">비밀번호</label>
-                            <input type="password" id="loginPassword" required placeholder="비밀번호 입력" class="w-full px-3 py-2 bg-[#0f1117] border border-zinc-800 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-blue-500 transition-colors">
-                        </div>
-                        <button type="submit" class="w-full py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg shadow-sm transition-all border border-blue-500/30 active:scale-95">
-                            로그인
-                        </button>
-                        <button type="button" onclick="loginAsGuest()" class="w-full py-2 text-xs font-medium text-zinc-300 hover:text-zinc-100 bg-zinc-800/80 hover:bg-zinc-700 rounded-lg border border-zinc-700 transition-all">
-                            기본 계정(user1)으로 빠른 접속
-                        </button>
-                    </form>
+                    <div class="min-w-0 flex-1">
+                        <h4 id="authProfileName" class="text-sm font-bold text-zinc-100 truncate">사용자</h4>
+                        <p id="authProfileEmail" class="text-xs text-zinc-400 truncate mt-0.5">user1</p>
+                    </div>
                 </div>
 
-                <!-- 2. 회원가입 탭 -->
-                <div id="authPanelRegister" class="space-y-3 hidden">
-                    <form id="authRegisterForm" onsubmit="submitRegister(event)" class="space-y-3">
-                        <div>
-                            <label class="text-xs font-semibold text-zinc-300 block mb-1">이름 / 닉네임</label>
-                            <input type="text" id="regName" required placeholder="홍길동" class="w-full px-3 py-2 bg-[#0f1117] border border-zinc-800 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-blue-500 transition-colors">
-                        </div>
-                        <div>
-                            <label class="text-xs font-semibold text-zinc-300 block mb-1">이메일</label>
-                            <input type="email" id="regEmail" required placeholder="name@example.com" class="w-full px-3 py-2 bg-[#0f1117] border border-zinc-800 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-blue-500 transition-colors">
-                        </div>
-                        <div>
-                            <label class="text-xs font-semibold text-zinc-300 block mb-1">비밀번호</label>
-                            <input type="password" id="regPassword" required minlength="4" placeholder="4자 이상 입력" class="w-full px-3 py-2 bg-[#0f1117] border border-zinc-800 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-blue-500 transition-colors">
-                        </div>
-                        <button type="submit" class="w-full py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg shadow-sm transition-all border border-blue-500/30 active:scale-95">
-                            새 계정 만들기 및 시작
-                        </button>
-                    </form>
-                </div>
-
-                <!-- 3. Firebase 연동 탭 -->
-                <div id="authPanelCloud" class="space-y-4 hidden">
-                    <div class="p-3.5 rounded-xl bg-zinc-900 border border-zinc-800 space-y-2.5">
-                        <div class="flex items-center justify-between">
-                            <span class="text-xs font-semibold text-zinc-200">Firebase Cloud 상태</span>
-                            <span id="cloudStatusBadge" class="text-[10px] px-2 py-0.5 rounded-full font-medium">확인 중...</span>
-                        </div>
-                        <p id="cloudStatusDesc" class="text-xs text-zinc-400 leading-relaxed"></p>
+                <!-- 계정 세부 정보 -->
+                <div class="p-3.5 rounded-xl bg-zinc-900/60 border border-zinc-800/80 space-y-2 text-xs">
+                    <div class="flex items-center justify-between">
+                        <span class="text-zinc-400">계정 ID</span>
+                        <span id="authProfileUserId" class="font-mono text-zinc-200 font-medium">user1</span>
                     </div>
 
-                    <!-- Firebase 웹 클라이언트 공개 설정 입력 폼 -->
-                    <form id="firebaseWebConfigForm" onsubmit="saveFirebaseWebConfig(event)" class="p-3.5 rounded-xl bg-[#0f1117] border border-zinc-800 space-y-3">
-                        <div class="flex items-center justify-between">
-                            <span class="font-bold text-xs text-zinc-200">Firebase 클라이언트 공개 키 설정</span>
-                            <span class="text-[10px] text-emerald-400 font-medium"><i class="fa-solid fa-shield-halved mr-1"></i>보안 규칙 적용</span>
-                        </div>
-                        <p class="text-[11px] text-zinc-400 leading-normal">
-                            Firebase Console의 <b>프로젝트 설정 > 일반 > 내 앱(웹)</b>에서 제공하는 공개 설정값을 등록하면 클라우드 DB로 즉시 연동됩니다.
-                        </p>
-                        <div class="grid grid-cols-2 gap-2 text-xs">
-                            <div>
-                                <label class="text-[11px] text-zinc-400 block mb-0.5">apiKey</label>
-                                <input type="text" id="fbCfgApiKey" placeholder="AIzaSy..." class="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-800 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
-                            </div>
-                            <div>
-                                <label class="text-[11px] text-zinc-400 block mb-0.5">projectId</label>
-                                <input type="text" id="fbCfgProjectId" placeholder="aligncare-app" class="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-800 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
-                            </div>
-                            <div>
-                                <label class="text-[11px] text-zinc-400 block mb-0.5">authDomain</label>
-                                <input type="text" id="fbCfgAuthDomain" placeholder="aligncare-app.firebaseapp.com" class="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-800 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
-                            </div>
-                            <div>
-                                <label class="text-[11px] text-zinc-400 block mb-0.5">appId</label>
-                                <input type="text" id="fbCfgAppId" placeholder="1:123456789:web:abc..." class="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-800 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
-                            </div>
-                        </div>
-                        <button type="submit" class="w-full py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg shadow-sm transition-all border border-blue-500/30">
-                            Firebase 설정 저장 및 연결
-                        </button>
-                    </form>
+                </div>
+
+                <!-- 하단 액션 버튼 -->
+                <div class="flex items-center gap-2 pt-1">
+                    <button type="button" onclick="confirmLogout()" class="flex-1 py-2.5 px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-400 text-xs font-semibold transition-all flex items-center justify-center gap-1.5 active:scale-95">
+                        <i class="fa-solid fa-right-from-bracket text-xs"></i>
+                        <span>로그아웃</span>
+                    </button>
+                    <button type="button" onclick="closeAuthModal()" class="flex-1 py-2.5 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-medium transition-all">
+                        닫기
+                    </button>
                 </div>
             </div>
         </div>
@@ -1157,7 +1559,7 @@
                     </div>
                     <div class="flex items-center justify-between p-2.5 rounded-lg bg-[#0f1117] border border-zinc-800">
                         <span class="text-zinc-400">데이터 저장소</span>
-                        <span id="settingsDbStorageDisplay" class="font-semibold text-emerald-400 font-mono text-[11px]">로컬 DB / Firebase Cloud</span>
+                        <span id="settingsDbStorageDisplay" class="font-semibold text-emerald-400 font-mono text-[11px]">Firebase Cloud</span>
                     </div>
                     <div class="flex items-center justify-between p-2.5 rounded-lg bg-[#0f1117] border border-zinc-800">
                         <span class="text-zinc-400">통신 포트</span>
@@ -1316,18 +1718,35 @@
         // # 탭 전환 처리
         function switchTab(tab) {
             currentActiveTab = tab;
-            const tabs = ['monitor', 'dashboard', 'settings'];
+            const tabs = ['monitor', 'dashboard', 'settings', 'mypage'];
             tabs.forEach(t => {
                 const content = document.getElementById(`tabContent${capitalize(t)}`);
                 const btn = document.getElementById(`navTab${capitalize(t)}`);
-                if (t === tab) {
-                    content.classList.remove('hidden');
-                    btn.className = 'px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white shadow-sm transition-all flex items-center gap-1.5';
-                } else {
-                    content.classList.add('hidden');
-                    btn.className = 'px-3.5 py-1.5 text-xs font-semibold rounded-lg text-zinc-400 hover:text-zinc-200 transition-all flex items-center gap-1.5';
+                if (content) {
+                    if (t === tab) {
+                        content.classList.remove('hidden');
+                    } else {
+                        content.classList.add('hidden');
+                    }
+                }
+                if (btn) {
+                    if (t === tab) {
+                        btn.className = 'px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white shadow-sm transition-all flex items-center gap-1.5';
+                    } else {
+                        btn.className = 'px-3.5 py-1.5 text-xs font-semibold rounded-lg text-zinc-400 hover:text-zinc-200 transition-all flex items-center gap-1.5';
+                    }
                 }
             });
+
+            // 내 계정(김가짜) 버튼 하이라이트 동기화 (마이페이지일 때 액티브 강조)
+            const headerAuthBtn = document.getElementById('headerAuthBtn');
+            if (headerAuthBtn) {
+                if (tab === 'mypage') {
+                    headerAuthBtn.className = 'flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-blue-500 bg-blue-600/20 text-blue-300 text-xs font-semibold transition-all shadow-sm active:scale-95 whitespace-nowrap flex-shrink-0';
+                } else {
+                    headerAuthBtn.className = 'flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-[#0f1117] hover:border-blue-500/40 text-xs font-medium transition-all shadow-sm active:scale-95 whitespace-nowrap flex-shrink-0';
+                }
+            }
 
             if (tab === 'monitor') {
                 stopDashboardPolling();
@@ -1342,6 +1761,10 @@
             } else if (tab === 'settings') {
                 stopDashboardPolling();
                 loadUserConfig();
+            } else if (tab === 'mypage') {
+                stopDashboardPolling();
+                loadUserConfig();
+                syncMypageUI();
             }
         }
 
@@ -2508,6 +2931,10 @@
             const pitchVal = parseFloat(document.getElementById('cfgPitchThreshold')?.value || 15.0);
             const badgePitch = document.getElementById('badgePitchVal');
             if (badgePitch) badgePitch.innerText = `${pitchVal.toFixed(1)}°`;
+            const mypageBadgePitch = document.getElementById('mypageBadgePitchVal');
+            if (mypageBadgePitch) mypageBadgePitch.innerText = `${pitchVal.toFixed(1)}°`;
+            const mypagePitchInput = document.getElementById('mypageCfgPitchThreshold');
+            if (mypagePitchInput && document.activeElement !== mypagePitchInput) mypagePitchInput.value = pitchVal.toFixed(1);
             document.querySelectorAll('.preset-pitch').forEach(btn => {
                 const bVal = parseFloat(btn.getAttribute('data-val'));
                 if (Math.abs(bVal - pitchVal) < 0.1) {
@@ -2548,6 +2975,10 @@
             const confVal = parseFloat(document.getElementById('cfgConfidence')?.value || 0.6);
             const badgeConf = document.getElementById('badgeConfVal');
             if (badgeConf) badgeConf.innerText = confVal.toFixed(2);
+            const mypageBadgeConf = document.getElementById('mypageBadgeConfVal');
+            if (mypageBadgeConf) mypageBadgeConf.innerText = confVal.toFixed(2);
+            const mypageConfInput = document.getElementById('mypageCfgConfidence');
+            if (mypageConfInput) mypageConfInput.value = confVal.toFixed(2);
             document.querySelectorAll('.preset-conf').forEach(btn => {
                 const bVal = parseFloat(btn.getAttribute('data-val'));
                 if (Math.abs(bVal - confVal) < 0.05) {
@@ -2762,6 +3193,11 @@
             const checkDark = document.getElementById('themeCheckDark');
             const checkLight = document.getElementById('themeCheckLight');
 
+            const mypageCardDark = document.getElementById('mypageThemeDark');
+            const mypageCardLight = document.getElementById('mypageThemeLight');
+            const mypageCheckDark = document.getElementById('mypageThemeCheckDark');
+            const mypageCheckLight = document.getElementById('mypageThemeCheckLight');
+
             if (theme === 'light') {
                 html.classList.remove('dark');
                 html.classList.add('light');
@@ -2774,6 +3210,12 @@
                     if (checkLight) checkLight.classList.remove('hidden');
                     if (checkDark) checkDark.classList.add('hidden');
                 }
+                if (mypageCardLight && mypageCardDark) {
+                    mypageCardLight.className = 'p-3.5 rounded-xl border-2 border-blue-500 bg-blue-50/70 shadow-sm text-left flex items-center justify-between group active:scale-95';
+                    mypageCardDark.className = 'p-3.5 rounded-xl border border-zinc-300 bg-white hover:border-zinc-400 transition-all text-left flex items-center justify-between group active:scale-95';
+                    if (mypageCheckLight) mypageCheckLight.classList.remove('hidden');
+                    if (mypageCheckDark) mypageCheckDark.classList.add('hidden');
+                }
             } else {
                 html.classList.add('dark');
                 html.classList.remove('light');
@@ -2785,6 +3227,12 @@
                     cardLight.className = 'p-3.5 rounded-xl border border-zinc-800 bg-[#0f1117] hover:border-zinc-700 transition-all text-left flex flex-col justify-between';
                     if (checkDark) checkDark.classList.remove('hidden');
                     if (checkLight) checkLight.classList.add('hidden');
+                }
+                if (mypageCardDark && mypageCardLight) {
+                    mypageCardDark.className = 'p-3.5 rounded-xl border-2 border-blue-500 bg-blue-950/30 shadow-sm text-left flex items-center justify-between group active:scale-95';
+                    mypageCardLight.className = 'p-3.5 rounded-xl border border-zinc-800 bg-[#141722] hover:border-zinc-700 transition-all text-left flex items-center justify-between group active:scale-95';
+                    if (mypageCheckDark) mypageCheckDark.classList.remove('hidden');
+                    if (mypageCheckLight) mypageCheckLight.classList.add('hidden');
                 }
             }
 
@@ -3166,6 +3614,201 @@
         let currentUser = null;
         let firebaseStatus = { firebaseEnabled: false, mode: 'LOCAL' };
 
+        // ==========================================
+        // # 화면 전환 (로그인 전용 화면 <-> 메인 대시보드)
+        // ==========================================
+        function showLoginScreen() {
+            const authScreen = document.getElementById('authScreenView');
+            const mainApp = document.getElementById('mainAppWrapper');
+            if (authScreen) authScreen.classList.remove('hidden');
+            if (mainApp) mainApp.classList.add('hidden');
+            switchAuthScreenTab('login');
+        }
+
+        function showDashboardScreen() {
+            const authScreen = document.getElementById('authScreenView');
+            const mainApp = document.getElementById('mainAppWrapper');
+            if (authScreen) authScreen.classList.add('hidden');
+            if (mainApp) mainApp.classList.remove('hidden');
+        }
+
+        function switchAuthScreenTab(tab) {
+            const btnLogin = document.getElementById('authScreenTabBtnLogin');
+            const btnReg = document.getElementById('authScreenTabBtnRegister');
+            const formLogin = document.getElementById('screenLoginForm');
+            const formReg = document.getElementById('screenRegisterForm');
+
+            if (tab === 'login') {
+                if (btnLogin) btnLogin.className = 'py-2 text-xs font-semibold rounded-lg bg-blue-600 text-white shadow-sm transition-all';
+                if (btnReg) btnReg.className = 'py-2 text-xs font-semibold rounded-lg text-zinc-400 hover:text-zinc-200 transition-all';
+                if (formLogin) formLogin.classList.remove('hidden');
+                if (formReg) formReg.classList.add('hidden');
+                setTimeout(() => document.getElementById('screenLoginId')?.focus(), 100);
+            } else {
+                if (btnReg) btnReg.className = 'py-2 text-xs font-semibold rounded-lg bg-blue-600 text-white shadow-sm transition-all';
+                if (btnLogin) btnLogin.className = 'py-2 text-xs font-semibold rounded-lg text-zinc-400 hover:text-zinc-200 transition-all';
+                if (formReg) formReg.classList.remove('hidden');
+                if (formLogin) formLogin.classList.add('hidden');
+                setTimeout(() => document.getElementById('screenRegName')?.focus(), 100);
+            }
+        }
+
+        async function submitScreenLogin(e) {
+            e.preventDefault();
+            const idInput = document.getElementById('screenLoginId').value.trim();
+            const pwInput = document.getElementById('screenLoginPw').value;
+            const rememberMe = document.getElementById('screenLoginRemember')?.checked ?? true;
+
+            // 1. Firebase Client SDK 연동 시
+            if (window.fbManager && window.fbManager.isInitialized && window.fbManager.auth) {
+                try {
+                    const fbEmail = idInput.includes("@") ? idInput : `${idInput}@aligncare.app`;
+                    const userCred = await window.fbManager.auth.signInWithEmailAndPassword(fbEmail, pwInput);
+                    currentUser = {
+                        userId: userCred.user.uid,
+                        email: userCred.user.email || '익명 계정',
+                        name: userCred.user.displayName || (userCred.user.email ? userCred.user.email.split('@')[0] : 'Firebase 사용자'),
+                        authProvider: 'FIREBASE'
+                    };
+                    saveSessionUser(currentUser, rememberMe);
+                    showDashboardScreen();
+                    updateAuthUI();
+                    loadUserConfig();
+                    loadStats();
+                    showToast(`${currentUser.name}님 환영합니다!`);
+                    return;
+                } catch (fbErr) {
+                    showToast(`Firebase 로그인 실패: ${fbErr.message}`, 'error');
+                    return;
+                }
+            }
+
+            // 2. 일반 로컬/관계형 DB 로그인
+            try {
+                const res = await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: idInput, password: pwInput })
+                });
+
+                const data = await res.json();
+                if (!res.ok) {
+                    throw new Error(data.message || '아이디 또는 비밀번호가 올바르지 않습니다.');
+                }
+
+                currentUser = {
+                    userId: data.userId,
+                    email: data.email,
+                    name: data.name,
+                    authProvider: data.authProvider
+                };
+                saveSessionUser(currentUser, rememberMe);
+                showDashboardScreen();
+                updateAuthUI();
+                loadUserConfig();
+                loadStats();
+                showToast(`${currentUser.name}님 환영합니다!`);
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
+        }
+
+        async function submitScreenRegister(e) {
+            e.preventDefault();
+            const name = document.getElementById('screenRegName').value.trim();
+            const idInput = document.getElementById('screenRegId').value.trim();
+            const pw = document.getElementById('screenRegPw').value;
+            const pwConfirm = document.getElementById('screenRegPwConfirm').value;
+
+            if (pw !== pwConfirm) {
+                showToast('비밀번호와 비밀번호 확인이 일치하지 않습니다.', 'error');
+                return;
+            }
+
+            // 1. Firebase Client SDK 연동 시
+            if (window.fbManager && window.fbManager.isInitialized && window.fbManager.auth) {
+                try {
+                    const fbEmail = idInput.includes("@") ? idInput : `${idInput}@aligncare.app`;
+                    const cred = await window.fbManager.auth.createUserWithEmailAndPassword(fbEmail, pw);
+                    await cred.user.updateProfile({ displayName: name });
+                    if (window.fbManager.db) {
+                        await window.fbManager.db.collection('users').doc(cred.user.uid).set({
+                            userId: cred.user.uid,
+                            email: idInput,
+                            name: name,
+                            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                        }, { merge: true });
+                    }
+
+                    currentUser = {
+                        userId: cred.user.uid,
+                        email: cred.user.email || idInput,
+                        name: name,
+                        authProvider: 'FIREBASE'
+                    };
+                    saveSessionUser(currentUser, true);
+                    showDashboardScreen();
+                    updateAuthUI();
+                    loadUserConfig();
+                    loadStats();
+                    showToast(`회원가입 완료! ${name}님 환영합니다.`);
+                    return;
+                } catch (fbErr) {
+                    showToast(`Firebase 가입 실패: ${fbErr.message}`, 'error');
+                    return;
+                }
+            }
+
+            // 2. 일반 로컬/관계형 DB 회원가입 (이메일 인증 절차 없이 즉시 등록)
+            try {
+                const res = await fetch('/api/auth/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: name, email: idInput, password: pw })
+                });
+
+                const data = await res.json();
+                if (!res.ok) {
+                    throw new Error(data.message || '회원가입에 실패했습니다.');
+                }
+
+                currentUser = {
+                    userId: data.userId,
+                    email: data.email,
+                    name: data.name,
+                    authProvider: data.authProvider
+                };
+                saveSessionUser(currentUser, true);
+                showDashboardScreen();
+                updateAuthUI();
+                loadUserConfig();
+                loadStats();
+                showToast(`회원가입 완료! ${currentUser.name}님 환영합니다.`);
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
+        }
+
+        function saveSessionUser(user, remember = true) {
+            if (remember) {
+                localStorage.setItem('aligncare_session_user', JSON.stringify(user));
+                localStorage.setItem('aligncare_current_user', JSON.stringify(user));
+            } else {
+                sessionStorage.setItem('aligncare_session_user', JSON.stringify(user));
+                localStorage.removeItem('aligncare_session_user');
+            }
+        }
+
+        function getStoredSessionUser() {
+            try {
+                const local = localStorage.getItem('aligncare_session_user') || localStorage.getItem('aligncare_current_user');
+                if (local) return JSON.parse(local);
+                const session = sessionStorage.getItem('aligncare_session_user');
+                if (session) return JSON.parse(session);
+            } catch (e) {}
+            return null;
+        }
+
         async function initAuth() {
             // 1. Firebase Client SDK 초기화 시도
             if (window.fbManager) {
@@ -3174,7 +3817,6 @@
                     firebaseStatus.firebaseEnabled = true;
                     firebaseStatus.mode = 'FIREBASE_CLIENT';
 
-                    // Firebase 실시간 인증 상태 리스너 등록
                     window.fbManager.auth.onAuthStateChanged(async (user) => {
                         if (user) {
                             currentUser = {
@@ -3184,7 +3826,6 @@
                                 authProvider: user.isAnonymous ? 'ANONYMOUS' : 'FIREBASE'
                             };
 
-                            // 로컬 백엔드(Spring Boot)에 현재 활성 사용자 통지 (Python AI 비전 로그 자동 연계)
                             try {
                                 await fetch('/api/auth/firebase-login', {
                                     method: 'POST',
@@ -3197,66 +3838,57 @@
                                 });
                             } catch (e) {}
 
-                            localStorage.setItem('aligncare_current_user', JSON.stringify(currentUser));
+                            saveSessionUser(currentUser, true);
+                            showDashboardScreen();
+                            updateAuthUI();
+                            loadUserConfig();
+                            loadStats();
                         } else {
-                            currentUser = {
-                                userId: 'user1',
-                                email: 'user1@aligncare.com',
-                                name: '기본 사용자 (user1)',
-                                authProvider: 'LOCAL'
-                            };
-                            try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
+                            const stored = getStoredSessionUser();
+                            if (!stored) {
+                                currentUser = null;
+                                showLoginScreen();
+                            }
                         }
-                        updateAuthUI();
-                        loadUserConfig();
-                        loadStats();
                     });
 
-                    updateAuthUI();
-                    return;
+                    updateCloudTabStatus();
                 }
             }
 
-            // 2. Firebase Client SDK 미연결 시 로컬 Spring Boot 세션 조회
+            // 2. 브라우저 저장 세션 확인
+            const storedUser = getStoredSessionUser();
+            if (storedUser && storedUser.userId) {
+                currentUser = storedUser;
+                showDashboardScreen();
+                updateAuthUI();
+
+                // 백엔드 활성 세션 비동기 동기화
+                fetch('/api/auth/session', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ userId: currentUser.userId })
+                }).catch(() => {});
+            } else {
+                // 로그인된 계정이 없으면 로그인 화면 노출
+                currentUser = null;
+                showLoginScreen();
+            }
+
+            // Firebase 상태 조회
             try {
                 const statusRes = await fetch('/api/auth/status');
                 if (statusRes.ok) {
                     const st = await statusRes.json();
-                    if (st.firebaseEnabled) {
-                        firebaseStatus = st;
-                    }
+                    if (st.firebaseEnabled) firebaseStatus = st;
                 }
-
-                const meRes = await fetch('/api/auth/me');
-                if (meRes.ok) {
-                    const userData = await meRes.json();
-                    if (userData && userData.userId) {
-                        currentUser = userData;
-                    }
-                }
-            } catch (err) {
-                console.warn('[Auth] 로컬 인증 조회 실패:', err);
-                const localUser = localStorage.getItem('aligncare_current_user');
-                if (localUser) {
-                    try { currentUser = JSON.parse(localUser); } catch (e) {}
-                }
-            }
-
-            if (!currentUser) {
-                currentUser = {
-                    userId: 'user1',
-                    email: 'user1@aligncare.com',
-                    name: '기본 사용자 (user1)',
-                    authProvider: 'LOCAL'
-                };
-            }
+            } catch (e) {}
 
             updateAuthUI();
         }
 
         function updateAuthUI() {
             const userNameEl = document.getElementById('headerUserName');
-            const dbBadgeEl = document.getElementById('headerDbBadge');
             const settingsDbEl = document.getElementById('settingsDbStorageDisplay');
 
             if (userNameEl && currentUser) {
@@ -3264,45 +3896,32 @@
             }
 
             const isCloud = (window.fbManager && window.fbManager.isInitialized) || (firebaseStatus && firebaseStatus.firebaseEnabled);
-            if (dbBadgeEl) {
-                if (isCloud) {
-                    dbBadgeEl.className = 'text-[10px] px-1.5 py-0.5 rounded-md font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1';
-                    dbBadgeEl.innerHTML = '<i class="fa-solid fa-cloud text-[9px]"></i><span>Firebase Cloud</span>';
-                } else {
-                    dbBadgeEl.className = 'text-[10px] px-1.5 py-0.5 rounded-md font-medium bg-zinc-800 text-zinc-300 border border-zinc-700 flex items-center gap-1';
-                    dbBadgeEl.innerHTML = '<i class="fa-solid fa-database text-[9px]"></i><span>로컬 DB</span>';
-                }
-            }
 
+            const mypageDbEl = document.getElementById('mypageDbStorageDisplay');
             if (settingsDbEl) {
-                if (isCloud) {
-                    const projId = (window.fbManager && window.fbManager.config && window.fbManager.config.projectId) ? ` (${window.fbManager.config.projectId})` : '';
-                    settingsDbEl.innerText = `Firebase Cloud Firestore${projId}`;
-                    settingsDbEl.className = 'font-semibold text-emerald-400 font-mono text-[11px]';
-                } else {
-                    settingsDbEl.innerText = '로컬 DB (MariaDB / H2 저장소)';
-                    settingsDbEl.className = 'font-semibold text-zinc-300 font-mono text-[11px]';
-                }
+                const projId = (window.fbManager && window.fbManager.config && window.fbManager.config.projectId) ? ` (${window.fbManager.config.projectId})` : '';
+                settingsDbEl.innerText = `Firebase Cloud${projId}`;
+                settingsDbEl.className = 'font-semibold text-emerald-400 font-mono text-[11px]';
+            }
+            if (mypageDbEl) {
+                const projId = (window.fbManager && window.fbManager.config && window.fbManager.config.projectId) ? ` (${window.fbManager.config.projectId})` : '';
+                mypageDbEl.innerText = `Firebase Cloud${projId}`;
+                mypageDbEl.className = 'font-semibold text-emerald-400 font-mono text-[11px]';
             }
 
             // 모달 내부 상태 동기화
             const profileName = document.getElementById('authProfileName');
             const profileEmail = document.getElementById('authProfileEmail');
-            const profileBadge = document.getElementById('authProfileBadge');
-            const loggedInInfo = document.getElementById('authLoggedInInfo');
+            const profileUserId = document.getElementById('authProfileUserId');
 
-            if (profileName && currentUser) {
-                profileName.innerText = currentUser.name || currentUser.userId;
-                profileEmail.innerText = currentUser.email || '';
-                if (profileBadge) {
-                    profileBadge.innerText = isCloud ? 'Firebase Cloud 동기화' : '로컬 인증';
-                }
-                if (loggedInInfo) {
-                    loggedInInfo.classList.remove('hidden');
-                }
+            if (currentUser) {
+                if (profileName) profileName.innerText = currentUser.name || currentUser.userId;
+                if (profileEmail) profileEmail.innerText = currentUser.email || currentUser.userId;
+                if (profileUserId) profileUserId.innerText = currentUser.userId;
             }
 
             updateCloudTabStatus();
+            syncMypageUI();
         }
 
         function updateCloudTabStatus() {
@@ -3312,7 +3931,6 @@
 
             const isCloud = (window.fbManager && window.fbManager.isInitialized) || (firebaseStatus && firebaseStatus.firebaseEnabled);
 
-            // 입력 폼에 현재 설정값 자동 채우기
             if (window.fbManager && window.fbManager.config) {
                 const cfg = window.fbManager.config;
                 if (document.getElementById('fbCfgApiKey')) document.getElementById('fbCfgApiKey').value = cfg.apiKey || '';
@@ -3333,52 +3951,11 @@
             }
         }
 
-        function saveFirebaseWebConfig(e) {
-            e.preventDefault();
-            const apiKey = document.getElementById('fbCfgApiKey').value.trim();
-            const projectId = document.getElementById('fbCfgProjectId').value.trim();
-            const authDomain = document.getElementById('fbCfgAuthDomain').value.trim();
-            const appId = document.getElementById('fbCfgAppId').value.trim();
-
-            if (!apiKey || !projectId) {
-                showToast('apiKey와 projectId는 필수 입력 항목입니다.', 'error');
-                return;
-            }
-
-            const newCfg = { apiKey, projectId, authDomain, appId };
-            if (window.fbManager) {
-                const success = window.fbManager.saveConfig(newCfg);
-                if (success) {
-                    showToast(`Firebase 프로젝트('${projectId}')에 연결되었습니다!`);
-                    initAuth();
-                } else {
-                    showToast('Firebase 설정 저장 실패. 콘솔 로그를 확인해주세요.', 'error');
-                }
-            }
-        }
-
-        async function refreshFirebaseStatus() {
-            showToast('Firebase 연결 상태를 확인하는 중...');
-            if (window.fbManager) {
-                window.fbManager.init();
-            }
-            try {
-                const res = await fetch('/api/auth/status');
-                if (res.ok) {
-                    firebaseStatus = await res.json();
-                }
-            } catch (e) {}
-
-            updateAuthUI();
-            const isCloud = (window.fbManager && window.fbManager.isInitialized) || (firebaseStatus && firebaseStatus.firebaseEnabled);
-            showToast(isCloud ? 'Firebase Cloud DB가 정상 연결되었습니다!' : 'Firebase 키가 설정되지 않아 로컬 모드를 유지합니다.');
-        }
-
-        function openAuthModal(tab = 'login') {
+        function openAuthModal() {
             const overlay = document.getElementById('authModalOverlay');
             if (overlay) {
+                updateAuthUI();
                 overlay.classList.remove('hidden');
-                switchAuthTab(tab);
             }
         }
 
@@ -3395,198 +3972,22 @@
             }
         }
 
-        function switchAuthTab(tab) {
-            const panels = {
-                login: document.getElementById('authPanelLogin'),
-                register: document.getElementById('authPanelRegister'),
-                cloud: document.getElementById('authPanelCloud')
-            };
-            const buttons = {
-                login: document.getElementById('authTabBtnLogin'),
-                register: document.getElementById('authTabBtnRegister'),
-                cloud: document.getElementById('authTabBtnCloud')
-            };
-
-            Object.keys(panels).forEach(k => {
-                if (panels[k]) {
-                    if (k === tab) panels[k].classList.remove('hidden');
-                    else panels[k].classList.add('hidden');
-                }
-                if (buttons[k]) {
-                    if (k === tab) {
-                        buttons[k].className = 'pb-2 text-xs font-semibold text-blue-400 border-b-2 border-blue-500 transition-colors';
-                    } else {
-                        buttons[k].className = 'pb-2 text-xs font-semibold text-zinc-400 hover:text-zinc-200 border-b-2 border-transparent transition-colors';
-                    }
-                }
-            });
-
-            if (tab === 'cloud') {
-                updateCloudTabStatus();
+        
+        // # 로그아웃 확인 팝업 제어
+        function confirmLogout() {
+            const modal = document.getElementById('logoutConfirmModal');
+            if (modal) {
+                modal.classList.remove('hidden');
+            } else if (confirm('로그아웃 하시겠습니까?')) {
+                handleLogout();
             }
         }
 
-        async function submitLogin(e) {
-            e.preventDefault();
-            const email = document.getElementById('loginEmail').value.trim();
-            const password = document.getElementById('loginPassword').value;
-
-            // 1. Firebase Client SDK 연동 시
-            if (window.fbManager && window.fbManager.isInitialized && window.fbManager.auth) {
-                try {
-                    const userCred = await window.fbManager.auth.signInWithEmailAndPassword(email, password);
-                    showToast(`Firebase 로그인 성공! (${userCred.user.email})`);
-                    closeAuthModal();
-                    return;
-                } catch (fbErr) {
-                    showToast(`Firebase 로그인 실패: ${fbErr.message}`, 'error');
-                    return;
-                }
+        function closeLogoutModal() {
+            const modal = document.getElementById('logoutConfirmModal');
+            if (modal) {
+                modal.classList.add('hidden');
             }
-
-            // 2. 로컬 모드
-            try {
-                const res = await fetch('/api/auth/login', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ email, password })
-                });
-
-                const data = await res.json();
-                if (!res.ok) {
-                    throw new Error(data.message || '로그인에 실패했습니다.');
-                }
-
-                currentUser = {
-                    userId: data.userId,
-                    email: data.email,
-                    name: data.name,
-                    authProvider: data.authProvider
-                };
-                localStorage.setItem('aligncare_current_user', JSON.stringify(currentUser));
-                updateAuthUI();
-                closeAuthModal();
-                showToast(`${currentUser.name}님 환영합니다!`);
-
-                loadUserConfig();
-                loadStats();
-            } catch (err) {
-                showToast(err.message, 'error');
-            }
-        }
-
-        async function submitRegister(e) {
-            e.preventDefault();
-            const name = document.getElementById('regName').value.trim();
-            const email = document.getElementById('regEmail').value.trim();
-            const password = document.getElementById('regPassword').value;
-
-            // 1. Firebase Client SDK 연동 시
-            if (window.fbManager && window.fbManager.isInitialized && window.fbManager.auth) {
-                try {
-                    const cred = await window.fbManager.auth.createUserWithEmailAndPassword(email, password);
-                    await cred.user.updateProfile({ displayName: name });
-
-                    // Firestore에 사용자 프로필 등록
-                    if (window.fbManager.db) {
-                        await window.fbManager.db.collection('users').doc(cred.user.uid).set({
-                            userId: cred.user.uid,
-                            email: email,
-                            name: name,
-                            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                        }, { merge: true });
-                    }
-
-                    showToast(`Firebase 회원가입 완료! ${name}님 환영합니다.`);
-                    closeAuthModal();
-                    return;
-                } catch (fbErr) {
-                    showToast(`Firebase 가입 실패: ${fbErr.message}`, 'error');
-                    return;
-                }
-            }
-
-            // 2. 로컬 모드
-            try {
-                const res = await fetch('/api/auth/register', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name, email, password })
-                });
-
-                const data = await res.json();
-                if (!res.ok) {
-                    throw new Error(data.message || '회원가입에 실패했습니다.');
-                }
-
-                currentUser = {
-                    userId: data.userId,
-                    email: data.email,
-                    name: data.name,
-                    authProvider: data.authProvider
-                };
-                localStorage.setItem('aligncare_current_user', JSON.stringify(currentUser));
-                updateAuthUI();
-                closeAuthModal();
-                showToast(`회원가입 완료! ${currentUser.name}님 환영합니다.`);
-
-                loadUserConfig();
-                loadStats();
-            } catch (err) {
-                showToast(err.message, 'error');
-            }
-        }
-
-        async function loginAsGuest() {
-            // Firebase Client 익명 로그인 지원
-            if (window.fbManager && window.fbManager.isInitialized && window.fbManager.auth) {
-                try {
-                    await window.fbManager.auth.signInAnonymously();
-                    showToast('Firebase 익명 게스트 계정으로 접속했습니다.');
-                    closeAuthModal();
-                    return;
-                } catch (e) {
-                    console.warn('Anonymous auth note:', e);
-                }
-            }
-
-            try {
-                const res = await fetch('/api/auth/login', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ email: 'user1@aligncare.com', password: '1234' })
-                });
-
-                if (res.ok) {
-                    const data = await res.json();
-                    currentUser = {
-                        userId: data.userId,
-                        email: data.email,
-                        name: data.name,
-                        authProvider: data.authProvider
-                    };
-                } else {
-                    currentUser = {
-                        userId: 'user1',
-                        email: 'user1@aligncare.com',
-                        name: '기본 사용자 (user1)',
-                        authProvider: 'LOCAL'
-                    };
-                }
-            } catch (e) {
-                currentUser = {
-                    userId: 'user1',
-                    email: 'user1@aligncare.com',
-                    name: '기본 사용자 (user1)',
-                    authProvider: 'LOCAL'
-                };
-            }
-            localStorage.setItem('aligncare_current_user', JSON.stringify(currentUser));
-            updateAuthUI();
-            closeAuthModal();
-            showToast('기본 사용자(user1) 계정으로 접속했습니다.');
-            loadUserConfig();
-            loadStats();
         }
 
         async function handleLogout() {
@@ -3600,17 +4001,189 @@
                 await fetch('/api/auth/logout', { method: 'POST' });
             } catch (ignored) {}
 
+            localStorage.removeItem('aligncare_session_user');
             localStorage.removeItem('aligncare_current_user');
-            currentUser = {
-                userId: 'user1',
-                email: 'user1@aligncare.com',
-                name: '기본 사용자 (user1)',
-                authProvider: 'LOCAL'
-            };
-            updateAuthUI();
+            sessionStorage.removeItem('aligncare_session_user');
+            currentUser = null;
+
+            closeAuthModal();
+            stopDashboardPolling();
+            showLoginScreen();
             showToast('로그아웃되었습니다.');
-            loadUserConfig();
-            loadStats();
+        }
+
+        
+        
+        
+        // # 마이페이지 내부 서브 탭 전환
+        let currentMypageSubTab = 'profile';
+
+        function switchMypageSubTab(subTab) {
+            currentMypageSubTab = subTab;
+            const subTabs = ['profile', 'settings', 'userId', 'password'];
+
+            subTabs.forEach(t => {
+                const panel = document.getElementById(`mypagePanel${capitalize(t)}`);
+                const btn = document.getElementById(`mypageNavBtn${capitalize(t)}`);
+
+                if (panel) {
+                    if (t === subTab) {
+                        panel.classList.remove('hidden');
+                    } else {
+                        panel.classList.add('hidden');
+                    }
+                }
+
+                if (btn) {
+                    if (t === subTab) {
+                        btn.className = 'w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all bg-blue-600 text-white shadow-sm whitespace-nowrap text-left';
+                    } else {
+                        btn.className = 'w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 whitespace-nowrap text-left';
+                    }
+                }
+            });
+        }
+
+        // # 마이페이지 UI 동기화
+        function syncMypageUI() {
+            if (!currentUser) return;
+            const uid = currentUser.userId || 'user1';
+            const name = currentUser.name || uid;
+            const email = currentUser.email || `${uid}@aligncare.com`;
+
+            const topName = document.getElementById('mypageTopUserName');
+            const profileName = document.getElementById('mypageProfileNameDisplay');
+            const profileId = document.getElementById('mypageProfileIdDisplay');
+            const profileEmail = document.getElementById('mypageProfileEmailDisplay');
+            const currentIdDisplay = document.getElementById('mypageCurrentIdDisplay');
+
+            if (topName) topName.innerText = name;
+            if (profileName) profileName.innerText = name;
+            if (profileId) profileId.innerText = uid;
+            if (profileEmail) profileEmail.innerText = email;
+            if (currentIdDisplay) currentIdDisplay.innerText = uid;
+        }
+
+
+        // # 1. 아이디 변경 처리
+        async function submitChangeUserId(e) {
+            e.preventDefault();
+            const input = document.getElementById('inputNewUserId');
+            if (!input) return;
+            const newUserId = input.value.trim().toLowerCase();
+
+            if (!newUserId || newUserId.length < 3) {
+                showToast('아이디는 3자 이상이어야 합니다.', 'error');
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/auth/profile/user-id', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ newUserId })
+                });
+
+                const data = await res.json();
+                if (!res.ok) {
+                    throw new Error(data.message || '아이디 변경에 실패했습니다.');
+                }
+
+                if (currentUser) {
+                    currentUser.userId = data.userId || newUserId;
+                    currentUser.email = data.email || currentUser.email;
+                }
+                saveSessionUser(currentUser, true);
+                updateAuthUI();
+                syncMypageUI();
+                input.value = '';
+                showToast(`아이디가 '${newUserId}'(으)로 성공적으로 변경되었습니다.`);
+                loadUserConfig();
+                loadStats();
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
+        }
+
+        // # 2. 이름 변경 처리
+        async function submitChangeName(e) {
+            e.preventDefault();
+            const input = document.getElementById('inputNewName');
+            if (!input) return;
+            const newName = input.value.trim();
+
+            if (!newName) {
+                showToast('변경할 이름을 입력해주세요.', 'error');
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/auth/profile/name', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: newName })
+                });
+
+                const data = await res.json();
+                if (!res.ok) {
+                    throw new Error(data.message || '이름 변경에 실패했습니다.');
+                }
+
+                if (currentUser) {
+                    currentUser.name = data.name || newName;
+                }
+                saveSessionUser(currentUser, true);
+                updateAuthUI();
+                syncMypageUI();
+                input.value = '';
+                showToast(`이름이 '${newName}'(으)로 성공적으로 변경되었습니다.`);
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
+        }
+
+        // # 3. 비밀번호 변경 처리
+        async function submitChangePassword(e) {
+            e.preventDefault();
+            const curInput = document.getElementById('inputCurrentPw');
+            const newInput = document.getElementById('inputNewPw');
+            const confirmInput = document.getElementById('inputNewPwConfirm');
+
+            if (!curInput || !newInput || !confirmInput) return;
+
+            const currentPassword = curInput.value;
+            const newPassword = newInput.value;
+            const confirmPassword = confirmInput.value;
+
+            if (newPassword !== confirmPassword) {
+                showToast('새 비밀번호와 비밀번호 확인이 일치하지 않습니다.', 'error');
+                return;
+            }
+
+            if (newPassword.length < 4) {
+                showToast('비밀번호는 최소 4자 이상이어야 합니다.', 'error');
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/auth/profile/password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ currentPassword, newPassword })
+                });
+
+                const data = await res.json();
+                if (!res.ok) {
+                    throw new Error(data.message || '비밀번호 변경에 실패했습니다.');
+                }
+
+                curInput.value = '';
+                newInput.value = '';
+                confirmInput.value = '';
+                showToast('비밀번호가 성공적으로 변경되었습니다.');
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
         }
 
         window.addEventListener('DOMContentLoaded', async () => {
