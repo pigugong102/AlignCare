@@ -15,6 +15,9 @@ import java.time.LocalDateTime;
 @Builder
 public class PostureLogRequestDto {
 
+    // # 사용자 식별자 (미지정 시 현재 로그인된 활성 사용자로 자동 바인딩)
+    private String userId;
+
     // # 측정 시각
     private LocalDateTime timestamp;
 

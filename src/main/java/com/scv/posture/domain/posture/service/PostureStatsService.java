@@ -1,8 +1,8 @@
 package com.scv.posture.domain.posture.service;
 
+import com.scv.posture.domain.auth.service.AuthService;
 import com.scv.posture.domain.posture.dto.response.PostureDeleteResponseDto;
 import com.scv.posture.domain.posture.dto.response.PostureStatsResponseDto;
-import com.scv.posture.domain.posture.entity.PostureLog;
 import com.scv.posture.domain.posture.repository.PostureLogRepository;
 import com.scv.posture.domain.posture.repository.PostureStatsProjection;
 import com.scv.posture.global.exception.CustomException;
@@ -15,8 +15,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.util.List;
-import java.util.Objects;
 
 @Slf4j
 @Service
@@ -24,11 +22,19 @@ import java.util.Objects;
 public class PostureStatsService {
 
     private final PostureLogRepository postureLogRepository;
+    private final AuthService authService;
 
-    // # 기간별 자세 통계 산출
+    // # [호환용] 기간별 자세 통계 산출 (현재 활성 사용자 기준)
     @Transactional(readOnly = true)
     public PostureStatsResponseDto getPostureStats(String period) {
+        return getPostureStats(period, null);
+    }
+
+    // # [사용자별] 기간별 자세 통계 산출
+    @Transactional(readOnly = true)
+    public PostureStatsResponseDto getPostureStats(String period, String userId) {
         String normalizedPeriod = (period == null || period.isBlank()) ? "day" : period.trim().toLowerCase();
+        String targetUserId = (userId != null && !userId.isBlank()) ? userId.trim() : authService.getActiveUserId();
 
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime startTime;
@@ -52,7 +58,7 @@ public class PostureStatsService {
                         "통계 조회 기간은 'day', 'week', 'month' 중 하나여야 합니다. (입력값: " + period + ")");
         }
 
-        PostureStatsProjection projection = postureLogRepository.getStatsByPeriod(startTime, endTime);
+        PostureStatsProjection projection = postureLogRepository.getStatsByUserIdAndPeriod(targetUserId, startTime, endTime);
         long totalCount = (projection != null && projection.getTotalCount() != null) ? projection.getTotalCount() : 0L;
 
         // # 0건 예외 방어
@@ -109,28 +115,41 @@ public class PostureStatsService {
                 .build();
     }
 
-    // # 최근 N분 데이터 일괄 삭제
+    // # [호환용] 최근 N분 데이터 일괄 삭제
     @Transactional
     public PostureDeleteResponseDto deleteRecentLogs(int minutes) {
+        return deleteRecentLogs(minutes, null);
+    }
+
+    // # [사용자별] 최근 N분 데이터 일괄 삭제
+    @Transactional
+    public PostureDeleteResponseDto deleteRecentLogs(int minutes, String userId) {
         if (minutes <= 0) {
             throw new CustomException(ErrorCode.INVALID_MINUTES_VALUE, "삭제 요청 분(minutes)은 1 이상이어야 합니다.");
         }
 
+        String targetUserId = (userId != null && !userId.isBlank()) ? userId.trim() : authService.getActiveUserId();
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime thresholdTime = now.minusMinutes(minutes);
 
         // # 벌크 삭제 쿼리 실행
-        int deletedCount = postureLogRepository.deleteByTimestampBetweenBulk(thresholdTime, now);
+        int deletedCount = postureLogRepository.deleteByUserIdAndTimestampBetweenBulk(targetUserId, thresholdTime, now);
 
-        log.info("Deleted recent {} minutes posture logs. Count: {}, Range: [{} ~ {}]",
-                minutes, deletedCount, thresholdTime, now);
+        log.info("Deleted recent {} minutes posture logs for user {}. Count: {}, Range: [{} ~ {}]",
+                minutes, targetUserId, deletedCount, thresholdTime, now);
 
         return PostureDeleteResponseDto.success(deletedCount, minutes);
     }
 
-    // # 특정 날짜 범위 데이터 일괄 삭제 (달력 범위 삭제)
+    // # [호환용] 특정 날짜 범위 데이터 일괄 삭제
     @Transactional
     public PostureDeleteResponseDto deleteLogsByDateRange(LocalDate startDate, LocalDate endDate) {
+        return deleteLogsByDateRange(startDate, endDate, null);
+    }
+
+    // # [사용자별] 특정 날짜 범위 데이터 일괄 삭제 (달력 범위 삭제)
+    @Transactional
+    public PostureDeleteResponseDto deleteLogsByDateRange(LocalDate startDate, LocalDate endDate, String userId) {
         if (startDate == null || endDate == null) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "시작 날짜와 종료 날짜는 필수입니다.");
         }
@@ -138,12 +157,13 @@ public class PostureStatsService {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "시작 날짜는 종료 날짜보다 이전이어야 합니다.");
         }
 
+        String targetUserId = (userId != null && !userId.isBlank()) ? userId.trim() : authService.getActiveUserId();
         LocalDateTime start = startDate.atStartOfDay();
         LocalDateTime end = endDate.atTime(LocalTime.MAX);
 
-        int deletedCount = postureLogRepository.deleteByTimestampBetweenBulk(start, end);
+        int deletedCount = postureLogRepository.deleteByUserIdAndTimestampBetweenBulk(targetUserId, start, end);
 
-        log.info("Deleted posture logs by date range [{} ~ {}]. Count: {}", start, end, deletedCount);
+        log.info("Deleted posture logs for user {} by date range [{} ~ {}]. Count: {}", targetUserId, start, end, deletedCount);
 
         return PostureDeleteResponseDto.successRange(deletedCount, startDate.toString(), endDate.toString());
     }

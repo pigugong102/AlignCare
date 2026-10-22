@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: io.grpc:grpc-opentelemetry:1.68.0" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="io.grpc" artifactId="grpc-opentelemetry" version="1.68.0" baseVersion="1.68.0" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/io.grpc/grpc-opentelemetry/1.68.0/fab36e847be7d60624900b03f61a03d155332b5/grpc-opentelemetry-1.68.0.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/io.grpc/grpc-opentelemetry/1.68.0/c8fa12131931d31b8ac58a50711ca472c371c046/grpc-opentelemetry-1.68.0-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

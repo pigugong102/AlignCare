@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: io.grpc:grpc-googleapis:1.68.0" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="io.grpc" artifactId="grpc-googleapis" version="1.68.0" baseVersion="1.68.0" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/io.grpc/grpc-googleapis/1.68.0/bf3bdaba8ecf9a140cfaa3b88512d73da4c3e761/grpc-googleapis-1.68.0.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/io.grpc/grpc-googleapis/1.68.0/e43086758a186aae883c881b24a9c578cc2939de/grpc-googleapis-1.68.0-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

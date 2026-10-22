@@ -30,6 +30,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="SCV-CORE 실시간 자세 모니터링 엔진")
     parser.add_argument("--port", type=int, default=18080, help="Spring Boot 백엔드 서버 포트 (기본값: 18080)")
     parser.add_argument("--stream-port", type=int, default=28080, help="Flask MJPEG 스트리밍 서버 포트 (기본값: 28080)")
+    parser.add_argument("--user-id", type=str, default=None, help="측정 대상 사용자 식별자 (미지정 시 활성 세션 자동 연동)")
     parser.add_argument("--no-sender", action="store_true", help="백엔드 API 로그 전송 비활성화")
     parser.add_argument("--no-stream", action="store_true", help="Flask MJPEG 스트리밍 비활성화")
     parser.add_argument("--headless", action="store_true", help="OpenCV 자체 창(imshow) 비활성화 (HTML 웹 스트리밍 전용)")
@@ -44,7 +45,7 @@ def main():
     # 1. Spring Boot 백엔드(/api/posture/log) 1초 주기 로그 전송 워커
     sender = None
     if not args.no_sender:
-        sender = PostureLogSender(base_url=f"http://127.0.0.1:{args.port}", interval=1.0)
+        sender = PostureLogSender(base_url=f"http://127.0.0.1:{args.port}", interval=1.0, user_id=args.user_id)
     
     # 2. 웹 앱(index.html) 실시간 화면 표출을 위한 Flask MJPEG 스트리밍 서버 (포트 28080)
     streamer = None

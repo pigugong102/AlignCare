@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.api.grpc:proto-google-cloud-firestore-v1:3.26.5" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.api.grpc" artifactId="proto-google-cloud-firestore-v1" version="3.26.5" baseVersion="3.26.5" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api.grpc/proto-google-cloud-firestore-v1/3.26.5/757f40dbb95a134c18473409c0ca034209fd9a9a/proto-google-cloud-firestore-v1-3.26.5.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api.grpc/proto-google-cloud-firestore-v1/3.26.5/14e3b7a9db35b83f31b4fbd5dda1a26a6b3557d7/proto-google-cloud-firestore-v1-3.26.5-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

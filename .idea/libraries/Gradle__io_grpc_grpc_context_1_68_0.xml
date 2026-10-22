@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: io.grpc:grpc-context:1.68.0" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="io.grpc" artifactId="grpc-context" version="1.68.0" baseVersion="1.68.0" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/io.grpc/grpc-context/1.68.0/cea3830084a2aee37496fff74979c2cf106762db/grpc-context-1.68.0.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/io.grpc/grpc-context/1.68.0/b41ba55a258cf0d9a872ca9241b967f3704414bf/grpc-context-1.68.0-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

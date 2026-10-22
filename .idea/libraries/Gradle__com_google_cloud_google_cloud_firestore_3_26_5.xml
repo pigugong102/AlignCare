@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.cloud:google-cloud-firestore:3.26.5" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.cloud" artifactId="google-cloud-firestore" version="3.26.5" baseVersion="3.26.5" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.cloud/google-cloud-firestore/3.26.5/ffe1cbca661b2913de47bceb8ac6163707d3061e/google-cloud-firestore-3.26.5.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.cloud/google-cloud-firestore/3.26.5/95a2ee200e04ef0334614c7f9ca071d71faa3d63/google-cloud-firestore-3.26.5-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

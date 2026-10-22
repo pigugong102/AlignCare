@@ -1,5 +1,6 @@
 package com.scv.posture.domain.posture.service;
 
+import com.scv.posture.domain.auth.service.AuthService;
 import com.scv.posture.domain.posture.dto.request.PostureLogRequestDto;
 import com.scv.posture.domain.posture.dto.response.PostureLogResponseDto;
 import com.scv.posture.domain.posture.entity.PostureLog;
@@ -7,6 +8,7 @@ import com.scv.posture.domain.posture.entity.PostureStatus;
 import com.scv.posture.domain.posture.repository.PostureLogRepository;
 import com.scv.posture.global.exception.CustomException;
 import com.scv.posture.global.exception.ErrorCode;
+import com.scv.posture.global.firebase.FirebaseFirestoreService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -20,20 +22,27 @@ import java.time.LocalDateTime;
 public class PostureLogService {
 
     private final PostureLogRepository postureLogRepository;
+    private final AuthService authService;
+    private final FirebaseFirestoreService firebaseFirestoreService;
 
     private static final double MIN_ANGLE = -180.0;
     private static final double MAX_ANGLE = 180.0;
 
-    // # 1초 주기 자세 측정 로그 적재
+    // # 1초 주기 자세 측정 로그 적재 (사용자 분리 및 Firebase Cloud 동기화 지원)
     @Transactional
     public PostureLogResponseDto savePostureLog(PostureLogRequestDto requestDto) {
         validatePostureLog(requestDto);
+
+        String targetUserId = (requestDto.getUserId() != null && !requestDto.getUserId().isBlank())
+                ? requestDto.getUserId().trim()
+                : authService.getActiveUserId();
 
         LocalDateTime recordTime = requestDto.getTimestamp() != null 
                 ? requestDto.getTimestamp() 
                 : LocalDateTime.now();
 
         PostureLog postureLog = PostureLog.builder()
+                .userId(targetUserId)
                 .timestamp(recordTime)
                 .visionAngle(requestDto.getVisionAngle())
                 .sensorAngle(requestDto.getSensorAngle())
@@ -43,8 +52,11 @@ public class PostureLogService {
                 .build();
 
         PostureLog saved = postureLogRepository.save(postureLog);
-        log.debug("Posture log saved: id={}, status={}, vision={}, sensor={}, vib={}",
-                saved.getId(), saved.getPostureStatus(), saved.getVisionAngle(), saved.getSensorAngle(), saved.getVibrationTriggered());
+        log.debug("Posture log saved: id={}, userId={}, status={}, vision={}, sensor={}, vib={}",
+                saved.getId(), saved.getUserId(), saved.getPostureStatus(), saved.getVisionAngle(), saved.getSensorAngle(), saved.getVibrationTriggered());
+
+        // Firebase Cloud DB Firestore 비동기 저장
+        firebaseFirestoreService.syncPostureLog(saved);
 
         return PostureLogResponseDto.success(saved.getId());
     }

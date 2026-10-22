@@ -16,11 +16,12 @@ public class PostureStatsController {
 
     private final PostureStatsService postureStatsService;
 
-    // # 바른 자세 유지율 및 통계 집계 조회
+    // # 바른 자세 유지율 및 통계 집계 조회 (사용자별 분리 지원)
     @GetMapping
     public ResponseEntity<PostureStatsResponseDto> getStats(
-            @RequestParam(name = "period", defaultValue = "day") String period) {
-        PostureStatsResponseDto responseDto = postureStatsService.getPostureStats(period);
+            @RequestParam(name = "period", defaultValue = "day") String period,
+            @RequestParam(name = "userId", required = false) String userId) {
+        PostureStatsResponseDto responseDto = postureStatsService.getPostureStats(period, userId);
         return ResponseEntity.ok(responseDto);
     }
 }

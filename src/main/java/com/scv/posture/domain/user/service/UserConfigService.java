@@ -4,6 +4,7 @@ import com.scv.posture.domain.user.dto.request.UserConfigRequestDto;
 import com.scv.posture.domain.user.dto.response.UserConfigResponseDto;
 import com.scv.posture.domain.user.entity.UserConfig;
 import com.scv.posture.domain.user.repository.UserConfigRepository;
+import com.scv.posture.global.firebase.FirebaseFirestoreService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -15,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserConfigService {
 
     private final UserConfigRepository userConfigRepository;
+    private final FirebaseFirestoreService firebaseFirestoreService;
     private static final String DEFAULT_USER_ID = "user1";
 
     // # 사용자 설정 조회 (없으면 기본값 생성)
@@ -25,7 +27,9 @@ public class UserConfigService {
         UserConfig config = userConfigRepository.findByUserId(targetUserId)
                 .orElseGet(() -> {
                     log.info("UserConfig not found for userId={}, creating default config.", targetUserId);
-                    return userConfigRepository.save(UserConfig.createDefault(targetUserId));
+                    UserConfig newConfig = userConfigRepository.save(UserConfig.createDefault(targetUserId));
+                    firebaseFirestoreService.syncUserConfig(newConfig);
+                    return newConfig;
                 });
 
         return UserConfigResponseDto.from(config);
@@ -50,6 +54,7 @@ public class UserConfigService {
         );
 
         UserConfig updated = userConfigRepository.save(config);
+        firebaseFirestoreService.syncUserConfig(updated);
         log.info("UserConfig updated for userId={}: pitchThreshold={}, durationSec={}, vibrationLevel={}",
                 targetUserId, updated.getPitchThreshold(), updated.getBadPostureDurationSec(), updated.getDefaultVibrationLevel());
 

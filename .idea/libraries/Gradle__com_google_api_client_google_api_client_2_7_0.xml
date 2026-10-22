@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.api-client:google-api-client:2.7.0" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.api-client" artifactId="google-api-client" version="2.7.0" baseVersion="2.7.0" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api-client/google-api-client/2.7.0/59c8e5e3c03f146561a83051af3ca945d40e02c6/google-api-client-2.7.0.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api-client/google-api-client/2.7.0/12012e8ddb6e10c4f847c4f5742e7dd260850323/google-api-client-2.7.0-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

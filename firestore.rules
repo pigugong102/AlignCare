@@ -1,0 +1,22 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // # 1. 사용자 프로필 컬렉션: 본인(UID)만 읽기/쓰기 허용
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // # 2. 사용자 기기/자세 교정 설정: 본인(UID)만 읽기/쓰기 허용
+    match /user_configs/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // # 3. 자세 측정 로그 컬렉션: 본인(UID)의 로그만 생성/조회/삭제 허용
+    match /posture_logs/{logId} {
+      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      allow read, update, delete: if request.auth != null && resource.data.userId == request.auth.uid;
+    }
+  }
+}

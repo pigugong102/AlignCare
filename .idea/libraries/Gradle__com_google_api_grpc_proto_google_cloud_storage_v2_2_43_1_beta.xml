@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.api.grpc:proto-google-cloud-storage-v2:2.43.1-beta" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.api.grpc" artifactId="proto-google-cloud-storage-v2" version="2.43.1-beta" baseVersion="2.43.1-beta" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api.grpc/proto-google-cloud-storage-v2/2.43.1-beta/56fe426d20e63da073c70057d3517a0eefbb556c/proto-google-cloud-storage-v2-2.43.1-beta.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api.grpc/proto-google-cloud-storage-v2/2.43.1-beta/9b112315b693d70506ab30ae384b4cbb6c6c3c16/proto-google-cloud-storage-v2-2.43.1-beta-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

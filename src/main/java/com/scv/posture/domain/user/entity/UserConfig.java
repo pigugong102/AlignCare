@@ -3,6 +3,9 @@ package com.scv.posture.domain.user.entity;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.util.HashMap;
+import java.util.Map;
+
 @Entity
 @Table(name = "TB_USER_CONFIG", uniqueConstraints = {
         @UniqueConstraint(name = "uk_user_config_user_id", columnNames = {"user_id"})
@@ -61,5 +64,15 @@ public class UserConfig {
                 .defaultVibrationLevel(3)
                 .visionConfidenceThreshold(0.6)
                 .build();
+    }
+
+    public Map<String, Object> toFirestoreMap() {
+        Map<String, Object> map = new HashMap<>();
+        map.put("userId", this.userId);
+        map.put("pitchThreshold", this.pitchThreshold);
+        map.put("badPostureDurationSec", this.badPostureDurationSec);
+        map.put("defaultVibrationLevel", this.defaultVibrationLevel);
+        map.put("visionConfidenceThreshold", this.visionConfidenceThreshold);
+        return map;
     }
 }

@@ -49,7 +49,7 @@ if not defined JDK_BIN (
 )
 
 if exist "build\custom-runtime" rmdir /s /q "build\custom-runtime" > nul 2>&1
-"%JDK_BIN%\jlink.exe" --add-modules java.base,java.desktop,java.instrument,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.unsupported,jdk.crypto.mscapi,jdk.crypto.cryptoki,jdk.management,jdk.management.agent,jdk.charsets,jdk.localedata,jdk.zipfs --strip-debug --no-header-files --no-man-pages --compress zip-6 --output "build\custom-runtime"
+"%JDK_BIN%\jlink.exe" --add-modules java.base,java.logging,java.desktop,java.instrument,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.unsupported,jdk.crypto.mscapi,jdk.crypto.cryptoki,jdk.management,jdk.management.agent,jdk.charsets,jdk.localedata,jdk.zipfs --strip-debug --no-header-files --no-man-pages --compress zip-6 --output "build\custom-runtime"
 if errorlevel 1 (
     echo [ERROR] jlink lightweight JRE creation failed.
     pause
@@ -88,6 +88,11 @@ if exist "core\dist\scv-core" (
         echo [AlignCare] Linking Python .venv environment into release\AlignCare\.venv...
         mklink /j "release\AlignCare\.venv" ".venv" > nul 2>&1
     )
+)
+
+if exist "firebase-service-account.json" (
+    echo [AlignCare] Bundling Firebase Service Account Key into release\AlignCare...
+    copy /y "firebase-service-account.json" "release\AlignCare\" > nul
 )
 
 echo Refreshing Windows Explorer icon cache...

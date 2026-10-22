@@ -7,9 +7,12 @@ import com.scv.posture.domain.posture.service.PostureLogService;
 import com.scv.posture.domain.posture.service.PostureStatsService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDate;
 
 @RestController
 @RequestMapping("/api/posture/log")
@@ -29,17 +32,19 @@ public class PostureLogController {
     // # 최근 N분간의 데이터 일괄 삭제
     @DeleteMapping("/recent")
     public ResponseEntity<PostureDeleteResponseDto> deleteRecentLogs(
-            @RequestParam(name = "minutes", defaultValue = "10") int minutes) {
-        PostureDeleteResponseDto responseDto = postureStatsService.deleteRecentLogs(minutes);
+            @RequestParam(name = "minutes", defaultValue = "10") int minutes,
+            @RequestParam(name = "userId", required = false) String userId) {
+        PostureDeleteResponseDto responseDto = postureStatsService.deleteRecentLogs(minutes, userId);
         return ResponseEntity.ok(responseDto);
     }
 
     // # 특정 날짜 범위 데이터 일괄 삭제 (달력 범위 삭제)
     @DeleteMapping("/range")
     public ResponseEntity<PostureDeleteResponseDto> deleteLogsByDateRange(
-            @RequestParam(name = "startDate") @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate startDate,
-            @RequestParam(name = "endDate") @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate endDate) {
-        PostureDeleteResponseDto responseDto = postureStatsService.deleteLogsByDateRange(startDate, endDate);
+            @RequestParam(name = "startDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(name = "endDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
+            @RequestParam(name = "userId", required = false) String userId) {
+        PostureDeleteResponseDto responseDto = postureStatsService.deleteLogsByDateRange(startDate, endDate, userId);
         return ResponseEntity.ok(responseDto);
     }
 }

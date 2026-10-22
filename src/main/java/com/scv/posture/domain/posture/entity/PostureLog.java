@@ -4,11 +4,14 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.Map;
 
 @Entity
 @Table(name = "TB_POSTURE_LOG", indexes = {
         @Index(name = "idx_posture_log_timestamp", columnList = "timestamp"),
-        @Index(name = "idx_posture_log_time_status", columnList = "timestamp, posture_status")
+        @Index(name = "idx_posture_log_time_status", columnList = "timestamp, posture_status"),
+        @Index(name = "idx_posture_log_user_time", columnList = "user_id, timestamp")
 })
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -19,6 +22,10 @@ public class PostureLog {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @Column(name = "user_id", nullable = false, length = 50, columnDefinition = "varchar(50) default 'user1'")
+    @Builder.Default
+    private String userId = "user1";
 
     @Column(name = "timestamp", nullable = false)
     private LocalDateTime timestamp;
@@ -42,6 +49,9 @@ public class PostureLog {
 
     @PrePersist
     public void prePersist() {
+        if (this.userId == null || this.userId.isBlank()) {
+            this.userId = "user1";
+        }
         if (this.timestamp == null) {
             this.timestamp = LocalDateTime.now();
         }
@@ -51,5 +61,17 @@ public class PostureLog {
         if (this.vibrationLevel == null) {
             this.vibrationLevel = 0;
         }
+    }
+
+    public Map<String, Object> toFirestoreMap() {
+        Map<String, Object> map = new HashMap<>();
+        map.put("userId", this.userId);
+        map.put("timestamp", this.timestamp != null ? this.timestamp.toString() : LocalDateTime.now().toString());
+        map.put("visionAngle", this.visionAngle);
+        map.put("sensorAngle", this.sensorAngle);
+        map.put("postureStatus", this.postureStatus);
+        map.put("vibrationTriggered", this.vibrationTriggered);
+        map.put("vibrationLevel", this.vibrationLevel);
+        return map;
     }
 }
