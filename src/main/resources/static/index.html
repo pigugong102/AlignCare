@@ -1534,6 +1534,28 @@
             }
         }
 
+        // 페이지 진입 시 이미 구동 중인 비전 스트리밍(포트 28080)이 있는지 자동 감지하여 연결
+        async function checkInitialVisionStatus() {
+            try {
+                const res = await fetch('/api/vision/status');
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.streamReady) {
+                        const img = document.getElementById('webcamStreamImg');
+                        const placeholder = document.getElementById('cameraPlaceholder');
+                        const btnText = document.getElementById('webcamBtnText');
+                        isWebcamStreaming = true;
+                        if (btnText) btnText.innerText = '카메라 끄기';
+                        if (img) {
+                            img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
+                            img.classList.remove('hidden');
+                        }
+                        if (placeholder) placeholder.classList.add('hidden');
+                    }
+                }
+            } catch (e) {}
+        }
+
         // 창 닫힘/새로고침 시 파이썬 카메라 엔진 자동 종료
         window.addEventListener('beforeunload', () => {
             if (isWebcamStreaming) {
@@ -3600,6 +3622,7 @@
             loadUserConfig();
             syncAnglesToOverlay();
             syncStatusToOverlay();
+            checkInitialVisionStatus();
         });
 
         // # 창 정상 종료 시에만 백엔드에 안전 종료 비콘 전송

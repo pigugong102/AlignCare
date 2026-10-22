@@ -55,7 +55,7 @@ class DualViewRenderer:
         return canvas
 
     def _draw_skeleton(self, canvas, points):
-        """관절 포인트(코, 귀, 어깨) 및 스켈레톤 연결선 렌더링"""
+        """실제 감지된 관절 포인트(코, 귀, 어깨) 및 스켈레톤 연결선 렌더링"""
         pt1, pt234, pt454 = points['pt1'], points['pt234'], points['pt454']
         pt11, pt12 = points['pt11'], points['pt12']
         

@@ -105,6 +105,7 @@ public class VisionProcessManager {
     }
 
     public static synchronized void stopVisionProcess() {
+        boolean hadManagedProcess = (visionProcess != null);
         if (visionProcess != null) {
             try {
                 log.info("[VisionProcessManager] Stopping vision AI process (PID: {})...", visionProcess.pid());
@@ -120,17 +121,20 @@ public class VisionProcessManager {
             }
         }
 
-        // 윈도우 환경: 잔류 scv-core.exe 및 28080 포트 점유 프로세스 완전 정리 (웹캠 장치 즉시 반환)
-        try {
-            String os = System.getProperty("os.name", "").toLowerCase();
-            if (os.contains("win")) {
-                new ProcessBuilder("taskkill", "/f", "/im", "scv-core.exe")
-                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                        .redirectError(ProcessBuilder.Redirect.DISCARD)
-                        .start();
-                cleanupPort(28080);
-            }
-        } catch (Exception ignored) {}
+        // 백엔드가 직접 구동했던 관리 프로세스가 존재했던 경우에만 잔류 프로세스 및 포트 정리
+        // (사용자가 IDE/터미널에서 직접 실행한 외부 main.py는 함부로 kill하지 않음)
+        if (hadManagedProcess) {
+            try {
+                String os = System.getProperty("os.name", "").toLowerCase();
+                if (os.contains("win")) {
+                    new ProcessBuilder("taskkill", "/f", "/im", "scv-core.exe")
+                            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                            .redirectError(ProcessBuilder.Redirect.DISCARD)
+                            .start();
+                    cleanupPort(28080);
+                }
+            } catch (Exception ignored) {}
+        }
     }
 
     public static void cleanupPort(int port) {
@@ -260,21 +264,37 @@ public class VisionProcessManager {
 
         for (String candidate : pythonCandidates) {
             try {
-                // 1. Python 버전 확인
+                File pyFile = new File(candidate);
+                // 가상환경(.venv)인 경우 site-packages 디렉토리 존재 여부로 즉시 검증 (무거운 import 대기 시간 없이 0초 판정)
+                if (pyFile.isFile()) {
+                    File scriptsDir = pyFile.getParentFile();
+                    if (scriptsDir != null && "Scripts".equalsIgnoreCase(scriptsDir.getName())) {
+                        File venvDir = scriptsDir.getParentFile();
+                        if (venvDir != null) {
+                            File mpDir = new File(venvDir, "Lib/site-packages/mediapipe");
+                            File cv2Dir = new File(venvDir, "Lib/site-packages/cv2");
+                            if (mpDir.isDirectory() && cv2Dir.isDirectory()) {
+                                log.info("[VisionProcessManager] Verified valid project .venv Python: {}", candidate);
+                                return candidate;
+                            }
+                        }
+                    }
+                }
+
+                // 일반 시스템 Python 또는 콘다 환경 검증: 버전 확인 후 가벼운 import 검증 (타임아웃 10초)
                 Process checkVer = new ProcessBuilder(candidate, "--version")
                         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                         .redirectError(ProcessBuilder.Redirect.DISCARD)
                         .start();
-                if (!checkVer.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS) || checkVer.exitValue() != 0) {
+                if (!checkVer.waitFor(2000, java.util.concurrent.TimeUnit.MILLISECONDS) || checkVer.exitValue() != 0) {
                     continue;
                 }
 
-                // 2. 필수 라이브러리(mediapipe.solutions, cv2, flask) 설치 여부 검증
-                Process checkLibs = new ProcessBuilder(candidate, "-c", "import mediapipe as mp, cv2, flask; _ = mp.solutions.pose")
+                Process checkLibs = new ProcessBuilder(candidate, "-c", "import mediapipe, cv2, flask; sys.exit(0)")
                         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                         .redirectError(ProcessBuilder.Redirect.DISCARD)
                         .start();
-                if (checkLibs.waitFor(3000, java.util.concurrent.TimeUnit.MILLISECONDS) && checkLibs.exitValue() == 0) {
+                if (checkLibs.waitFor(10000, java.util.concurrent.TimeUnit.MILLISECONDS) && checkLibs.exitValue() == 0) {
                     log.info("[VisionProcessManager] Verified working Python environment: {}", candidate);
                     return candidate;
                 }

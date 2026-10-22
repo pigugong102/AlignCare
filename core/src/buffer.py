@@ -9,39 +9,56 @@ class PostureConfig:
     # 3단계 민감도 프리셋 (임계값 딕셔너리)
     PRESETS: Dict[str, Dict[str, float]] = {
         'high': {
-            'turtle_neck': -8.0,      # 거북목 (%) - 민감 (미세한 고개 숙임도 감지)
-            'screen_close': 10.0,     # 화면 밀착 (%) - 민감 (약간의 전진도 감지)
-            'shoulder_tilt': 6.0,     # 어깨 비대칭 (%) - 민감 (미세한 비대칭 감지)
-            'round_shoulder': -3.5,   # 라운드숄더 (%) - 민감 (미세한 어깨 말림 감지)
+            'turtle_neck': -8.0,          # 거북목 (%) - 민감 (미세한 고개 숙임도 감지)
+            'trunk_flexion': 10.0,        # 허리 굽힘 / 상체 숙임 (%) - 민감 (약간의 전진/숙임도 감지)
+            'shoulder_asymmetry': 6.0,    # 어깨 비대칭 (%) - 민감 (미세한 비대칭 감지)
+            'round_shoulder': -3.5,       # 라운드숄더 (%) - 민감 (미세한 어깨 말림 감지)
         },
         'medium': {
-            'turtle_neck': -12.0,     # 거북목 (%) - 기본 권장치
-            'screen_close': 15.0,     # 화면 밀착 (%) - 기본 권장치
-            'shoulder_tilt': 8.5,     # 어깨 비대칭 (%) - 기본 권장치
-            'round_shoulder': -5.0,   # 라운드숄더 (%) - 기본 권장치
+            'turtle_neck': -12.0,         # 거북목 (%) - 기본 권장치
+            'trunk_flexion': 15.0,        # 허리 굽힘 / 상체 숙임 (%) - 기본 권장치
+            'shoulder_asymmetry': 8.5,    # 어깨 비대칭 (%) - 기본 권장치
+            'round_shoulder': -5.0,       # 라운드숄더 (%) - 기본 권장치
         },
         'low': {
-            'turtle_neck': -18.0,     # 거북목 (%) - 둔감 (확실한 불량 자세만 감지)
-            'screen_close': 22.0,     # 화면 밀착 (%) - 둔감 (크게 화면에 다가갈 때만 감지)
-            'shoulder_tilt': 12.0,    # 어깨 비대칭 (%) - 둔감 (명확한 어깨 기울기만 감지)
-            'round_shoulder': -8.0,   # 라운드숄더 (%) - 둔감 (명확히 어깨가 굽었을 때만 감지)
+            'turtle_neck': -18.0,         # 거북목 (%) - 둔감 (확실한 불량 자세만 감지)
+            'trunk_flexion': 22.0,        # 허리 굽힘 / 상체 숙임 (%) - 둔감 (크게 상체를 숙일 때만 감지)
+            'shoulder_asymmetry': 12.0,   # 어깨 비대칭 (%) - 둔감 (명확한 어깨 기울기만 감지)
+            'round_shoulder': -8.0,       # 라운드숄더 (%) - 둔감 (명확히 어깨가 굽었을 때만 감지)
         }
     }
 
-    # 지표 명칭 매핑 (대소문자 및 띄어쓰기 호환)
+    # 지표 명칭 매핑 (대소문자, 띄어쓰기 및 구 명칭 호환)
     KEY_ALIAS_MAP = {
+        # 거북목
         'turtleneck': 'turtle_neck',
         'turtle_neck': 'turtle_neck',
         'turtle neck': 'turtle_neck',
-        'screenclose': 'screen_close',
-        'screen_close': 'screen_close',
-        'screen close': 'screen_close',
-        'shouldertilt': 'shoulder_tilt',
-        'shoulder_tilt': 'shoulder_tilt',
-        'shoulder tilt': 'shoulder_tilt',
+        'neck_diff': 'turtle_neck',
+        # 허리 굽힘 / 상체 숙임 (구 화면 밀착 호환)
+        'trunk_flexion': 'trunk_flexion',
+        'trunkflexion': 'trunk_flexion',
+        'trunk flexion': 'trunk_flexion',
+        'flexion': 'trunk_flexion',
+        'screenclose': 'trunk_flexion',
+        'screen_close': 'trunk_flexion',
+        'screen close': 'trunk_flexion',
+        'scale_diff': 'trunk_flexion',
+        # 어깨 비대칭 (구 어깨 기울기 호환)
+        'shoulderasymmetry': 'shoulder_asymmetry',
+        'shoulder_asymmetry': 'shoulder_asymmetry',
+        'shoulder asymmetry': 'shoulder_asymmetry',
+        'asymmetry': 'shoulder_asymmetry',
+        'shouldertilt': 'shoulder_asymmetry',
+        'shoulder_tilt': 'shoulder_asymmetry',
+        'shoulder tilt': 'shoulder_asymmetry',
+        'tilt_ratio': 'shoulder_asymmetry',
+        'tilt': 'shoulder_asymmetry',
+        # 라운드숄더
         'roundshoulder': 'round_shoulder',
         'round_shoulder': 'round_shoulder',
         'round shoulder': 'round_shoulder',
+        'sh_diff': 'round_shoulder',
     }
 
     def __init__(self, sensitivity: str = 'medium', buffer_duration: float = 3.0):
@@ -68,6 +85,9 @@ class PostureConfig:
             raise ValueError(f"지원하지 않는 민감도입니다: '{level}'. ('high', 'medium', 'low' 중 선택)")
         self.sensitivity = lvl
         self.thresholds = self.PRESETS[lvl].copy()
+        # 구 키 하위 호환 동기화
+        self.thresholds['screen_close'] = self.thresholds['trunk_flexion']
+        self.thresholds['shoulder_tilt'] = self.thresholds['shoulder_asymmetry']
 
     def set_custom_threshold(self, metric: str, value: float) -> None:
         """개별 지표 임계값 오버라이드"""
@@ -75,6 +95,10 @@ class PostureConfig:
         if norm_key not in self.thresholds:
             raise KeyError(f"존재하지 않는 지표명입니다: '{metric}'. 허용 지표: {list(self.thresholds.keys())}")
         self.thresholds[norm_key] = float(value)
+        if norm_key == 'trunk_flexion':
+            self.thresholds['screen_close'] = float(value)
+        elif norm_key == 'shoulder_asymmetry':
+            self.thresholds['shoulder_tilt'] = float(value)
 
     def set_buffer_duration(self, seconds: float) -> None:
         """
@@ -100,28 +124,40 @@ class PostureStateBuffer:
     """
     4대 자세 지표별 독립 타이머를 유지하여 시간 누적 상태를 관리하는 상태 머신 클래스.
     - time.time() 기반으로 FPS와 무관하게 정확한 초(second) 단위 측정.
-    - 각 지표 상태: 'GOOD'(정상), 'WARNING'(버퍼링 대기), 'BAD'(경고 확정)
+    - 3단계 상태 머신: 'NORMAL'(정상), 'WARNING'(버퍼링 대기), 'BAD'(경고 확정)
     - 지정된 버퍼 시간(기본 3.0초) 동안 지속되면 'BAD' 확정 반환.
-    - 정상 자세로 복귀 시 즉시 타이머 리셋.
+    - 정상 자세로 복귀 시 즉시 타이머 리셋 및 'NORMAL' 복귀.
     """
-    METRICS = ('turtle_neck', 'screen_close', 'shoulder_tilt', 'round_shoulder')
+    METRICS = ('turtle_neck', 'trunk_flexion', 'shoulder_asymmetry', 'round_shoulder')
 
     # UI 및 로깅용 표시 명칭
     DISPLAY_NAMES = {
         'turtle_neck': 'Turtle Neck',
-        'screen_close': 'Screen Close',
-        'shoulder_tilt': 'Shoulder Tilt',
+        'trunk_flexion': 'Trunk Flexion',
+        'shoulder_asymmetry': 'Shoulder Asymmetry',
         'round_shoulder': 'Round Shoulder'
     }
+
+    # 대문자 코드명 매핑 (로그, 백엔드 DTO 및 시스템 식별자)
+    CODE_NAMES = {
+        'turtle_neck': 'TURTLE_NECK',
+        'trunk_flexion': 'TRUNK_FLEXION',
+        'shoulder_asymmetry': 'SHOULDER_ASYMMETRY',
+        'round_shoulder': 'ROUND_SHOULDER'
+    }
+
+    STATE_NORMAL = 'NORMAL'
+    STATE_WARNING = 'WARNING'
+    STATE_BAD = 'BAD'
 
     def __init__(self, config: Optional[PostureConfig] = None, buffer_duration: float = 3.0):
         self.config: PostureConfig = config if config is not None else PostureConfig(buffer_duration=buffer_duration)
         self.buffer_duration: float = self.config.buffer_duration
         
-        # 각 지표별 시작 시각, 누적 시간, 상태 버퍼
+        # 각 지표별 시작 시각, 누적 시간, 상태 버퍼 ('NORMAL' 초기화)
         self.timers: Dict[str, Optional[float]] = {m: None for m in self.METRICS}
         self.elapsed: Dict[str, float] = {m: 0.0 for m in self.METRICS}
-        self.states: Dict[str, str] = {m: 'GOOD' for m in self.METRICS}
+        self.states: Dict[str, str] = {m: 'NORMAL' for m in self.METRICS}
 
     def set_buffer_duration(self, seconds: float) -> None:
         """버퍼 지속 시간 설정 (1.0 ~ 60.0초)"""
@@ -129,11 +165,18 @@ class PostureStateBuffer:
         self.buffer_duration = self.config.buffer_duration
 
     def reset(self) -> None:
-        """모든 지표의 타이머 및 상태를 초기 정상 상태('GOOD')로 완전 리셋"""
+        """모든 지표의 타이머 및 상태를 초기 정상 상태('NORMAL')로 완전 리셋"""
         for m in self.METRICS:
             self.timers[m] = None
             self.elapsed[m] = 0.0
-            self.states[m] = 'GOOD'
+            self.states[m] = 'NORMAL'
+
+    def reset_on_undetected(self) -> None:
+        """
+        화면 미인식(UNDETECTED) 또는 이탈 시 호출:
+        진행 중이던 WARNING 버퍼 타이머를 즉시 초기화하여 부재 중 BAD로 잘못 전이되지 않도록 방지
+        """
+        self.reset()
 
     def update(
         self,
@@ -143,9 +186,9 @@ class PostureStateBuffer:
         """
         현재 프레임에서 감지된 불량 지표 목록을 받아 각 지표별 상태 머신을 갱신.
         
-        :param detected_issues: 감지된 불량 지표 목록 (예: ['Turtle Neck', 'round_shoulder'] 또는 {'turtle_neck': True})
+        :param detected_issues: 감지된 불량 지표 목록 (예: ['Turtle Neck', 'trunk_flexion'] 또는 {'turtle_neck': True})
         :param curr_time: 현재 시각 타임스탬프 (미입력 시 time.time() 자동 사용)
-        :return: 각 지표별 상태 딕셔너리 {'state': 'GOOD'|'WARNING'|'BAD', 'elapsed': 초, 'display_name': 이름}
+        :return: 각 지표별 상태 딕셔너리 {'state': 'NORMAL'|'WARNING'|'BAD', 'elapsed': 초, 'display_name': 이름, 'code': 코드}
         """
         if curr_time is None:
             curr_time = time.time()
@@ -175,22 +218,27 @@ class PostureStateBuffer:
                 else:
                     self.elapsed[metric] = max(0.0, curr_time - self.timers[metric])
 
-                # 버퍼 시간 초과 여부에 따라 상태 전이
+                # 버퍼 시간 초과 여부에 따라 3단계 상태 전이 (NORMAL -> WARNING -> BAD)
                 if self.elapsed[metric] >= duration_threshold:
                     self.states[metric] = 'BAD'
                 else:
                     self.states[metric] = 'WARNING'
             else:
-                # 정자세로 복귀 -> 즉시 타이머 리셋
+                # 정자세로 복귀 -> 즉시 타이머 리셋 및 'NORMAL' 복귀
                 self.timers[metric] = None
                 self.elapsed[metric] = 0.0
-                self.states[metric] = 'GOOD'
+                self.states[metric] = 'NORMAL'
 
             results[metric] = {
                 'state': self.states[metric],
                 'elapsed': round(self.elapsed[metric], 2),
-                'display_name': self.DISPLAY_NAMES.get(metric, metric)
+                'display_name': self.DISPLAY_NAMES.get(metric, metric),
+                'code': self.CODE_NAMES.get(metric, metric)
             }
+
+        # 구 키 하위 호환 매핑
+        results['screen_close'] = results['trunk_flexion']
+        results['shoulder_tilt'] = results['shoulder_asymmetry']
 
         return results
 
@@ -198,14 +246,22 @@ class PostureStateBuffer:
         """버퍼 시간을 초과하여 'BAD'로 확정된 불량 자세 지표 표시명 목록 반환"""
         return [self.DISPLAY_NAMES[m] for m in self.METRICS if self.states[m] == 'BAD']
 
+    def get_confirmed_bad_codes(self) -> List[str]:
+        """버퍼 시간을 초과하여 'BAD'로 확정된 불량 자세 지표 코드(예: TRUNK_FLEXION) 목록 반환"""
+        return [self.CODE_NAMES[m] for m in self.METRICS if self.states[m] == 'BAD']
+
     def get_warning_issues(self) -> List[str]:
         """버퍼 시간 동안 지속 중인 'WARNING' 상태의 지표 표시명 목록 반환"""
         return [self.DISPLAY_NAMES[m] for m in self.METRICS if self.states[m] == 'WARNING']
 
+    def get_warning_codes(self) -> List[str]:
+        """버퍼 시간 동안 지속 중인 'WARNING' 상태의 지표 코드 목록 반환"""
+        return [self.CODE_NAMES[m] for m in self.METRICS if self.states[m] == 'WARNING']
+
     def get_metric_state(self, metric: str) -> Tuple[str, float]:
         """특정 지표의 현재 (상태, 누적시간) 반환"""
         norm_key = PostureConfig.normalize_metric_name(metric)
-        return self.states.get(norm_key, 'GOOD'), self.elapsed.get(norm_key, 0.0)
+        return self.states.get(norm_key, 'NORMAL'), self.elapsed.get(norm_key, 0.0)
 
     def is_any_bad(self) -> bool:
         """하나라도 'BAD' 확정 상태가 있는지 여부"""

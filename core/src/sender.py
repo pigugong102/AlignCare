@@ -6,7 +6,7 @@ from datetime import datetime
 class PostureLogSender:
     """
     Spring Boot 백엔드(/api/posture/log)로 실시간 자세 측정 로그를
-    비동기(백그라운드 스레드)로 전송하는 모듈 (사용자 분리 지원)
+    비동기(백그라운드 스레드)로 전송하는 모듈 (사용자 분리 및 캘리브레이션 지원)
     """
     def __init__(self, base_url="http://127.0.0.1:18080", interval=1.0, user_id=None):
         self.endpoint = f"{base_url.rstrip('/')}/api/posture/log"
@@ -16,7 +16,8 @@ class PostureLogSender:
         self.lock = threading.Lock()
         self._pending_payload = None
         self._running = True
-        
+        self._session = requests.Session()
+
         # 전송 전용 워커 스레드 (카메라 영상 렌더링에 딜레이가 발생하지 않도록 비동기 처리)
         self.worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
         self.worker_thread.start()
@@ -28,10 +29,14 @@ class PostureLogSender:
     def set_user_id(self, user_id):
         self.user_id = user_id
 
-    def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side):
+    def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side, is_calibrated=True):
         """
         Analyzer의 판정 결과를 받아 1초 주기마다 백엔드로 전송 대기열에 등록
+        (영점 캘리브레이션이 완료된 상태일 때만 DB 적재 수행)
         """
+        if not is_calibrated:
+            return
+
         curr_time = time.time()
         if curr_time - self.last_sent_time < self.interval:
             return  # 1초 주기 스로틀링
@@ -40,9 +45,9 @@ class PostureLogSender:
 
         # 1. 상태 판정
         if (
-            landmarks_data is None 
-            or not landmarks_data.get('is_tracking_ok', True) 
-            or landmarks_data.get('is_out_of_bounds', False)
+                landmarks_data is None
+                or not landmarks_data.get('is_tracking_ok', True)
+                or landmarks_data.get('is_out_of_bounds', False)
         ):
             posture_status = "UNDETECTED"
             vision_angle = 0.0
@@ -57,12 +62,21 @@ class PostureLogSender:
             posture_status = "BAD"
             vibration_triggered = True
             vibration_level = min(5, max(1, len(issues) * 2))
-            # 목 굽힘/거북목 각도 또는 어깨 기울기를 비전 각도로 매핑 (-180 ~ 180도 제한)
+
+            # 4대 지표(거북목, 허리 굽힘, 어깨 비대칭, 라운드숄더) 발생 편차를 대표 비전 각도/편차(-180 ~ 180도)로 매핑
             vision_angle = 0.0
-            if metrics and 'neck_diff' in metrics:
+            issue_str = " ".join(str(x).upper() for x in issues)
+            if 'TURTLE' in issue_str and metrics and 'neck_diff' in metrics:
                 vision_angle = max(-180.0, min(180.0, float(metrics['neck_diff'])))
-            elif metrics and 'tilt_ratio' in metrics:
+            elif ('TRUNK' in issue_str or 'FLEXION' in issue_str) and metrics:
+                val = metrics.get('trunk_flexion', metrics.get('scale_diff', 0.0))
+                vision_angle = max(-180.0, min(180.0, float(val)))
+            elif ('ASYMMETRY' in issue_str or 'TILT' in issue_str) and metrics and 'tilt_ratio' in metrics:
                 vision_angle = max(-180.0, min(180.0, float(metrics['tilt_ratio'])))
+            elif 'ROUND' in issue_str and metrics and 'sh_diff' in metrics:
+                vision_angle = max(-180.0, min(180.0, float(metrics['sh_diff'])))
+            elif metrics and 'neck_diff' in metrics:
+                vision_angle = max(-180.0, min(180.0, float(metrics['neck_diff'])))
         else:
             posture_status = "GOOD"
             vibration_triggered = False
@@ -96,7 +110,7 @@ class PostureLogSender:
 
             if payload:
                 try:
-                    response = requests.post(self.endpoint, json=payload, timeout=0.8)
+                    response = self._session.post(self.endpoint, json=payload, timeout=0.8)
                     if response.status_code not in (200, 201):
                         pass
                 except requests.exceptions.RequestException:
@@ -107,3 +121,7 @@ class PostureLogSender:
 
     def close(self):
         self._running = False
+        try:
+            self._session.close()
+        except Exception:
+            pass

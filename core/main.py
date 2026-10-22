@@ -5,9 +5,9 @@ import sys
 if sys.platform.startswith('win'):
     import io
     if hasattr(sys.stdout, 'buffer'):
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace', line_buffering=True)
     if hasattr(sys.stderr, 'buffer'):
-        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace', line_buffering=True)
 
 # TensorFlow Lite 및 MediaPipe / absl C++ 불필요 콘솔 경고 음소거
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
@@ -18,6 +18,7 @@ import warnings
 warnings.filterwarnings('ignore')
 
 import argparse
+import time
 import cv2
 from src.config import *
 from src.tracker import HybridTracker
@@ -70,7 +71,7 @@ def main():
     print(f" - 데이터 백엔드: http://127.0.0.1:{args.port}/api/posture/log")
     print(f" - 웹캠 스트리밍: http://localhost:{args.stream_port}/video_feed")
     print(" - 's' 키       : 관절 포인트(스켈레톤) 표시 On / Off")
-    print(" - 'c' 키       : 영점 캘리브레이션 (준비 3초 후 5초 수집)")
+    print(" - 'c' 키       : 영점 캘리브레이션 (준비 1.5초 후 5초 수집)")
     print(" - '1' / '2' / '3' 키 : 민감도 [강 / 중 / 약] 실시간 변경")
     print(" - 'q' 키       : 프로그램 종료")
     print("=" * 68)
@@ -133,9 +134,15 @@ def main():
                 if streamer is not None:
                     streamer.update_frame(output_frame)
 
-                # 5. Spring Boot 백엔드로 1초 주기 판정 로그 전송 (포트 18080)
+                # 5. Spring Boot 백엔드로 1초 주기 판정 로그 전송 (포트 18080, 캘리브레이션 완료 시에만 적재)
                 if sender is not None:
-                    sender.send_posture_evaluation(landmarks_data, issues, metrics, is_facing_side)
+                    sender.send_posture_evaluation(
+                        landmarks_data,
+                        issues,
+                        metrics,
+                        is_facing_side,
+                        is_calibrated=(analyzer.calib_state == 'DONE')
+                    )
 
             except Exception as proc_err:
                 print(f"[SCV-CORE] 프레임 처리 중 일시적 오류 발생 (계속 진행): {proc_err}")
@@ -161,7 +168,6 @@ def main():
                     analyzer.set_sensitivity('low')
             else:
                 # headless 모드일 때 CPU 과열 방지 미세 딜레이
-                import time
                 time.sleep(0.01)
 
     except KeyboardInterrupt:
