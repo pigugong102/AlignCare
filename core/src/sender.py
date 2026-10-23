@@ -6,24 +6,28 @@ from datetime import datetime
 class PostureLogSender:
     """
     Spring Boot 백엔드(/api/posture/log)로 실시간 자세 측정 로그를
-    비동기(백그라운드 스레드)로 전송하는 모듈
+    비동기(백그라운드 스레드)로 전송하는 모듈 (사용자 분리 및 캘리브레이션 지원)
     """
-    def __init__(self, base_url="http://127.0.0.1:18080", interval=1.0):
+    def __init__(self, base_url="http://127.0.0.1:18080", interval=1.0, user_id=None):
         self.endpoint = f"{base_url.rstrip('/')}/api/posture/log"
         self.interval = interval
+        self.user_id = user_id
         self.last_sent_time = 0.0
         self.lock = threading.Lock()
         self._pending_payload = None
         self._running = True
         self._session = requests.Session()
-        
+
         # 전송 전용 워커 스레드 (카메라 영상 렌더링에 딜레이가 발생하지 않도록 비동기 처리)
         self.worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
         self.worker_thread.start()
-        print(f"[SCV-CORE] PostureLogSender 초기화 완료 (엔드포인트: {self.endpoint}, 전송 주기: {self.interval}초)")
+        print(f"[SCV-CORE] PostureLogSender 초기화 완료 (엔드포인트: {self.endpoint}, 전송 주기: {self.interval}초, 사용자: {self.user_id or '활성 세션 자동'})")
 
     def update_base_url(self, base_url):
         self.endpoint = f"{base_url.rstrip('/')}/api/posture/log"
+
+    def set_user_id(self, user_id):
+        self.user_id = user_id
 
     def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side, is_calibrated=True):
         """
@@ -41,9 +45,9 @@ class PostureLogSender:
 
         # 1. 상태 판정
         if (
-            landmarks_data is None 
-            or not landmarks_data.get('is_tracking_ok', True) 
-            or landmarks_data.get('is_out_of_bounds', False)
+                landmarks_data is None
+                or not landmarks_data.get('is_tracking_ok', True)
+                or landmarks_data.get('is_out_of_bounds', False)
         ):
             posture_status = "UNDETECTED"
             vision_angle = 0.0
@@ -58,6 +62,7 @@ class PostureLogSender:
             posture_status = "BAD"
             vibration_triggered = True
             vibration_level = min(5, max(1, len(issues) * 2))
+
             # 4대 지표(거북목, 허리 굽힘, 어깨 비대칭, 라운드숄더) 발생 편차를 대표 비전 각도/편차(-180 ~ 180도)로 매핑
             vision_angle = 0.0
             issue_str = " ".join(str(x).upper() for x in issues)
@@ -88,6 +93,9 @@ class PostureLogSender:
             "vibrationTriggered": vibration_triggered,
             "vibrationLevel": vibration_level
         }
+
+        if self.user_id:
+            payload["userId"] = self.user_id
 
         with self.lock:
             self._pending_payload = payload
