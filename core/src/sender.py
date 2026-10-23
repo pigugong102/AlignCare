@@ -6,12 +6,13 @@ from datetime import datetime
 class PostureLogSender:
     """
     Spring Boot 백엔드(/api/posture/log)로 실시간 자세 측정 로그를
-    비동기(백그라운드 스레드)로 전송하는 모듈 (사용자 분리 및 캘리브레이션 지원)
+    비동기(백그라운드 스레드)로 전송하는 모듈 (사용자 분리 및 캘리브레이션/진동 세기 지원)
     """
-    def __init__(self, base_url="http://127.0.0.1:18080", interval=1.0, user_id=None):
+    def __init__(self, base_url="http://127.0.0.1:18080", interval=1.0, user_id=None, default_vibration_level=3):
         self.endpoint = f"{base_url.rstrip('/')}/api/posture/log"
         self.interval = interval
         self.user_id = user_id
+        self.default_vibration_level = default_vibration_level
         self.last_sent_time = 0.0
         self.lock = threading.Lock()
         self._pending_payload = None
@@ -28,6 +29,13 @@ class PostureLogSender:
 
     def set_user_id(self, user_id):
         self.user_id = user_id
+
+    def set_vibration_level(self, level: int):
+        try:
+            self.default_vibration_level = max(1, min(5, int(level)))
+            print(f"[설정 변경] 기본 진동 세기: {self.default_vibration_level}단계")
+        except (ValueError, TypeError):
+            pass
 
     def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side, is_calibrated=True):
         """
@@ -61,7 +69,10 @@ class PostureLogSender:
         elif issues and len(issues) > 0:
             posture_status = "BAD"
             vibration_triggered = True
-            vibration_level = min(5, max(1, len(issues) * 2))
+            if self.default_vibration_level is not None:
+                vibration_level = max(1, min(5, int(self.default_vibration_level)))
+            else:
+                vibration_level = min(5, max(1, len(issues) * 2))
 
             # 4대 지표(거북목, 허리 굽힘, 어깨 비대칭, 라운드숄더) 발생 편차를 대표 비전 각도/편차(-180 ~ 180도)로 매핑
             vision_angle = 0.0

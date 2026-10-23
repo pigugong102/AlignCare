@@ -114,6 +114,22 @@ class PostureAnalyzer:
         self.scorer.reset()
         print(f"[캘리브레이션] 영점 설정 시작: {READY_DURATION}초 준비 후 {CALIB_DURATION}초간 안정성 검증 데이터를 수집합니다.")
 
+    def reset_calibration(self):
+        """영점 기준값 초기화 (IDLE 상태로 복원)"""
+        self.calib_state = 'IDLE'
+        self.calib_samples.clear()
+        self.base_face_width = None
+        self.base_sh_dist = None
+        self.base_neck_drop = None
+        self.base_sh_tilt = None
+        self.base_sh_tilt_signed = None
+        self.calib_banner_msg = "Zero Point Reset. Press 'c' to Calibrate"
+        self.calib_banner_expire = time.time() + 3.0
+        self.calib_banner_color = (0, 255, 255)
+        self.buffer.reset()
+        self.scorer.reset()
+        print("[캘리브레이션] 영점 기준값이 초기화되었습니다.")
+
     def _abort_calibration_on_undetected(self, curr_time):
         """캘리브레이션(READY / CALIBRATING) 도중 화면 이탈/미인식 발생 시 즉시 중단 및 기존 영점 롤백"""
         if self.calib_state in ('READY', 'CALIBRATING'):

@@ -43,15 +43,61 @@ def main():
     analyzer = PostureAnalyzer()
     renderer = DualViewRenderer()
     
+    # 유저 화면 모드: 단일 웹캠 뷰(CAM 뷰) 및 관절 포인트 On/Off 상태
+    view_mode = "CAM"
+    state = {
+        "show_landmarks": True
+    }
+    
     # 1. Spring Boot 백엔드(/api/posture/log) 1초 주기 로그 전송 워커
     sender = None
     if not args.no_sender:
         sender = PostureLogSender(base_url=f"http://127.0.0.1:{args.port}", interval=1.0, user_id=args.user_id)
     
-    # 2. 웹 앱(index.html) 실시간 화면 표출을 위한 Flask MJPEG 스트리밍 서버 (포트 28080)
+    def get_engine_state():
+        return {
+            "showLandmarks": state["show_landmarks"],
+            "calibState": analyzer.calib_state,
+            "isCalibrated": (analyzer.calib_state == 'DONE'),
+            "sensitivity": analyzer.config.sensitivity,
+            "bufferDuration": analyzer.config.buffer_duration,
+            "vibrationLevel": sender.default_vibration_level if sender else 3
+        }
+
+    def handle_web_control(data: dict):
+        action = data.get("action", "")
+        if action == "calibrate":
+            analyzer.request_calibration()
+        elif action == "reset_calibration":
+            analyzer.reset_calibration()
+        elif action == "toggle_landmarks":
+            if "showLandmarks" in data and data["showLandmarks"] is not None:
+                state["show_landmarks"] = bool(data["showLandmarks"])
+            else:
+                state["show_landmarks"] = not state["show_landmarks"]
+            print(f"[관절 포인트] {'ON (표시)' if state['show_landmarks'] else 'OFF (숨김)'} (웹 제어)")
+        elif action == "set_config":
+            if "sensitivity" in data and data["sensitivity"]:
+                analyzer.set_sensitivity(str(data["sensitivity"]).lower())
+            if "bufferDuration" in data and data["bufferDuration"] is not None:
+                try:
+                    analyzer.set_buffer_duration(float(data["bufferDuration"]))
+                except (ValueError, TypeError):
+                    pass
+            if "vibrationLevel" in data and data["vibrationLevel"] is not None and sender is not None:
+                sender.set_vibration_level(data["vibrationLevel"])
+            if "userId" in data and data["userId"] and sender is not None:
+                sender.set_user_id(str(data["userId"]))
+        return get_engine_state()
+
+    # 2. 웹 앱(index.html) 실시간 화면 표출 및 원격 제어를 위한 Flask MJPEG 스트리밍 서버 (포트 28080)
     streamer = None
     if not args.no_stream:
-        streamer = VideoStreamServer(port=args.stream_port)
+        streamer = VideoStreamServer(
+            port=args.stream_port,
+            control_handler=handle_web_control,
+            state_provider=get_engine_state
+        )
         streamer.start()
 
     cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
@@ -61,10 +107,6 @@ def main():
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAM_WIDTH)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAM_HEIGHT)
     cap.set(cv2.CAP_PROP_FPS, CAM_FPS)
-    
-    # 유저 화면 모드: 단일 웹캠 뷰(CAM 뷰) 및 관절 포인트 On/Off
-    view_mode = "CAM"
-    show_landmarks = True
     
     print("=" * 68)
     print(" [SCV-CORE] 유저 실시간 자세 교정 모니터링 시작 (단일 CAM 뷰)")
@@ -127,7 +169,7 @@ def main():
                     landmarks_data=landmarks_data,
                     status_texts=status_texts,
                     status_color=status_color,
-                    show_landmarks=show_landmarks
+                    show_landmarks=state["show_landmarks"]
                 )
                 
                 # 4. 앱(HTML <img>) 스트리밍 프레임 갱신 (포트 28080)
@@ -158,8 +200,8 @@ def main():
                 elif key == ord('c'):
                     analyzer.request_calibration()
                 elif key == ord('s'):
-                    show_landmarks = not show_landmarks
-                    print(f"[관절 포인트] {'ON (표시)' if show_landmarks else 'OFF (숨김)'}")
+                    state["show_landmarks"] = not state["show_landmarks"]
+                    print(f"[관절 포인트] {'ON (표시)' if state['show_landmarks'] else 'OFF (숨김)'}")
                 elif key == ord('1'):
                     analyzer.set_sensitivity('high')
                 elif key == ord('2'):

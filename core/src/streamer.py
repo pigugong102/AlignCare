@@ -2,16 +2,18 @@ import threading
 import time
 import cv2
 import logging
-from flask import Flask, Response
+from flask import Flask, Response, request, jsonify
 
 class VideoStreamServer:
     """
     OpenCV에서 분석/렌더링된 프레임을 앱(HTML index.html)으로
-    실시간 MJPEG 스트리밍(포트 28080)해주는 초경량 Flask 서버
+    실시간 MJPEG 스트리밍(포트 28080)해주고 웹 UI 제어 명령을 수신하는 초경량 Flask 서버
     """
-    def __init__(self, host='0.0.0.0', port=28080):
+    def __init__(self, host='0.0.0.0', port=28080, control_handler=None, state_provider=None):
         self.host = host
         self.port = port
+        self.control_handler = control_handler
+        self.state_provider = state_provider
         self.app = Flask("SCV-CORE-Streamer")
         self.latest_frame_bytes = None
         self.frame_id = 0
@@ -23,6 +25,13 @@ class VideoStreamServer:
         log = logging.getLogger('werkzeug')
         log.setLevel(logging.ERROR)
 
+        @self.app.after_request
+        def add_cors_headers(response):
+            response.headers['Access-Control-Allow-Origin'] = '*'
+            response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
+            response.headers['Access-Control-Allow-Headers'] = 'Content-Type'
+            return response
+
         @self.app.route('/video_feed')
         def video_feed():
             return Response(
@@ -32,7 +41,31 @@ class VideoStreamServer:
 
         @self.app.route('/health')
         def health():
-            return {"status": "ok", "service": "scv-core-streaming", "port": self.port}
+            state = self.state_provider() if callable(self.state_provider) else {}
+            return jsonify({
+                "status": "ok",
+                "service": "scv-core-streaming",
+                "port": self.port,
+                **state
+            })
+
+        @self.app.route('/api/state', methods=['GET'])
+        def get_state():
+            state = self.state_provider() if callable(self.state_provider) else {}
+            return jsonify({"success": True, **state})
+
+        @self.app.route('/api/control', methods=['POST', 'OPTIONS'])
+        def control():
+            if request.method == 'OPTIONS':
+                return jsonify({"success": True})
+
+            data = request.get_json(silent=True) or {}
+            if callable(self.control_handler):
+                result = self.control_handler(data)
+                if isinstance(result, dict):
+                    return jsonify({"success": True, **result})
+            state = self.state_provider() if callable(self.state_provider) else {}
+            return jsonify({"success": True, **state})
 
     def update_frame(self, frame):
         """
