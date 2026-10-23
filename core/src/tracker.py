@@ -1,6 +1,14 @@
+import sys
+import types
 import time
 import math
 import cv2
+
+# MediaPipe(drawing_utils.py)가 사용하지 않는 3D 차트 함수(plot_landmarks) 때문에
+# 최상단에서 matplotlib.pyplot을 강제 import하는 현상 우회 (메모리 절약 및 PyInstaller 경량화 호환)
+sys.modules.setdefault("matplotlib", types.ModuleType("matplotlib"))
+sys.modules.setdefault("matplotlib.pyplot", types.ModuleType("matplotlib.pyplot"))
+
 import mediapipe as mp
 from src.filter import LandmarkFilter
 from src.config import (
