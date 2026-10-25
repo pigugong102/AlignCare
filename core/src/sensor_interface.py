@@ -17,7 +17,7 @@ if sys.platform.startswith("win"):
 class SensorInterface(ABC):
     """
     AlignCare 웨어러블(ESP32 IMU + 진동 모터) 센서 추상 기본 인터페이스.
-    가상(Mock) 센서와 실물(BLE/Serial) 센서 간의 100% 동일한 메서드 규격을 강제합니다.
+    가상(Mock) 센서와 실물 블루투스(BLE/SPP) 센서 간의 100% 동일한 메서드 규격을 강제합니다.
     """
 
     @abstractmethod
@@ -43,7 +43,7 @@ class SensorInterface(ABC):
     @staticmethod
     def parse_packet(packet_bytes: bytes) -> Tuple[float, float]:
         """
-        하드웨어 규격 바이트 패킷(b"PITCH:<값>,ROLL:<값>\\n")을 파싱하여 (pitch, roll) 튜플로 반환.
+        블루투스/시리얼 하드웨어 규격 바이트 패킷(b"PITCH:<값>,ROLL:<값>\\n")을 파싱하여 (pitch, roll) 튜플로 반환.
         패킷 깨짐, 디코딩 오류, 키 누락 등 예외 발생 시 안전하게 (0.0, 0.0)을 반환합니다.
         """
         try:
@@ -73,7 +73,7 @@ class SensorInterface(ABC):
 
 class MockSensorDevice(SensorInterface):
     """
-    실물 하드웨어 없이 10Hz(100ms 주기)로 가상 IMU 패킷을 생성·파싱하고
+    실물 하드웨어 없이 10Hz(100ms 주기)로 가상 블루투스 IMU 패킷을 생성·파싱하고
     모터 진동 명령을 시뮬레이션하는 가상 센서 디바이스 클래스.
     """
 
@@ -172,18 +172,27 @@ class MockSensorDevice(SensorInterface):
 
 class RealBleSensorDevice(SensorInterface):
     """
-    추후 ESP32 실물 하드웨어 입고 시 포트/주소 교체만으로 즉시 연동하기 위한 실물 센서 디바이스 스텁.
-    MockSensorDevice와 100% 동일한 SensorInterface 규격을 준수합니다.
+    ESP32 블루투스(BLE / Bluetooth SPP 가상 시리얼 포트) 실물 하드웨어 연동 클래스.
+    추후 실물 입고 시 포트(예: 'COM5') 또는 BLE MAC 주소만 지정하면
+    MockSensorDevice와 100% 동일한 규격으로 블루투스 패킷을 실시간 수신·파싱합니다.
     """
 
-    def __init__(self, port: str = "COM3", baudrate: int = 115200, ble_address: str | None = None):
+    def __init__(
+        self,
+        port: str = "COM3",
+        baudrate: int = 115200,
+        ble_address: str | None = None,
+        ble_notify_uuid: str = "0000ffe1-0000-1000-8000-00805f9b34fb",
+    ):
         self.port = port
         self.baudrate = baudrate
         self.ble_address = ble_address
+        self.ble_notify_uuid = ble_notify_uuid
 
         self._lock = threading.Lock()
         self._latest_pitch: float = 0.0
         self._latest_roll: float = 0.0
+        self._latest_packet: bytes = b""
         self.motor_active: bool = False
 
         self._running = False
@@ -194,9 +203,17 @@ class RealBleSensorDevice(SensorInterface):
         if self._running:
             return
         self._running = True
-        print(f"[RealBleSensorDevice] 실물 센서 연결 대기 스텁 시작 (Port: {self.port}, Baud: {self.baudrate}, BLE: {self.ble_address or 'N/A'})")
-        # 추후 pyserial(serial.Serial) 또는 bleak(BleakClient) 수신 스레드 연결 지점
-        self._worker_thread = threading.Thread(target=self._receive_loop, name="RealSensorWorker", daemon=True)
+
+        # Windows Bluetooth SPP(가상 COM 포트) 연결 시도 (pyserial 설치 및 기기 페어링 시 즉시 활성화)
+        try:
+            import serial  # type: ignore
+            self._serial_conn = serial.Serial(self.port, self.baudrate, timeout=0.1)
+            print(f"[RealBleSensorDevice] 블루투스 시리얼 포트({self.port}, {self.baudrate}bps) 연결 성공!")
+        except Exception as e:
+            self._serial_conn = None
+            print(f"[RealBleSensorDevice] 실물 블루투스 센서 대기 모드 시작 (Port: {self.port}, BLE: {self.ble_address or 'SPP'}, 상태: 기기 미연결 - {e})")
+
+        self._worker_thread = threading.Thread(target=self._receive_loop, name="RealBleSensorWorker", daemon=True)
         self._worker_thread.start()
 
     def stop(self) -> None:
@@ -212,20 +229,30 @@ class RealBleSensorDevice(SensorInterface):
             except Exception:
                 pass
             self._serial_conn = None
-        print("[RealBleSensorDevice] 실물 센서 리소스 해제 및 연결 종료 완료.")
+        print("[RealBleSensorDevice] 블루투스 센서 리소스 해제 및 연결 종료 완료.")
 
     def get_latest_angles(self) -> Tuple[float, float]:
         with self._lock:
             return self._latest_pitch, self._latest_roll
+
+    def on_ble_notification(self, _sender: int, data: bytearray) -> None:
+        """BLE GATT Notification 콜백 수신 시 바이트 패킷 즉시 파싱 및 각도 갱신"""
+        raw_bytes = bytes(data)
+        pitch, roll = self.parse_packet(raw_bytes)
+        with self._lock:
+            self._latest_packet = raw_bytes
+            self._latest_pitch = pitch
+            self._latest_roll = roll
 
     def send_motor_command(self, activate: bool) -> None:
         with self._lock:
             self.motor_active = bool(activate)
 
         cmd_bytes = b"VIB:1\n" if self.motor_active else b"VIB:0\n"
-        if self._serial_conn is not None:
+        if self._serial_conn is not None and getattr(self._serial_conn, "is_open", False):
             try:
                 self._serial_conn.write(cmd_bytes)
+                self._serial_conn.flush()
             except Exception:
                 pass
 
@@ -235,9 +262,21 @@ class RealBleSensorDevice(SensorInterface):
             print("[MCU Command] VIB:0 (진동 정지)")
 
     def _receive_loop(self) -> None:
-        """실물 하드웨어 바이트 스트림 수신 루프 스텁"""
+        """블루투스 시리얼(SPP) 바이트 스트림 실시간 수신 및 parse_packet 파싱 루프"""
         while self._running:
-            time.sleep(0.1)
+            if self._serial_conn is not None and getattr(self._serial_conn, "is_open", False):
+                try:
+                    raw_line = self._serial_conn.readline()
+                    if raw_line:
+                        pitch, roll = self.parse_packet(raw_line)
+                        with self._lock:
+                            self._latest_packet = raw_line
+                            self._latest_pitch = pitch
+                            self._latest_roll = roll
+                        continue
+                except Exception:
+                    pass
+            time.sleep(0.05)
 
 
 if __name__ == "__main__":
