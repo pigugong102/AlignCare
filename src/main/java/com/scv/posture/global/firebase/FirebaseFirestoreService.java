@@ -2,6 +2,7 @@ package com.scv.posture.global.firebase;
 
 import com.google.cloud.firestore.DocumentSnapshot;
 import com.google.cloud.firestore.Firestore;
+import com.google.cloud.firestore.QueryDocumentSnapshot;
 import com.google.cloud.firestore.QuerySnapshot;
 import com.google.cloud.firestore.SetOptions;
 import com.scv.posture.domain.posture.dto.response.PostureStatsResponseDto;
@@ -14,7 +15,10 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -129,27 +133,114 @@ public class FirebaseFirestoreService {
         });
     }
 
-    // # 자세 측정 로그 Firestore 비동기 적재 (실시간 스트리밍 성능 영향 없도록 비동기 풀 실행)
+    // # Firestore에서 사용자 설정 조회 (다른 기기 로그인 시 설정 동기화 지원)
+    public Optional<Map<String, Object>> findUserConfig(String userId) {
+        if (!isFirebaseEnabled() || userId == null || userId.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            DocumentSnapshot doc = firestore.collection("user_configs").document(userId.trim()).get().get();
+            if (doc.exists() && doc.getData() != null) {
+                return Optional.of(doc.getData());
+            }
+        } catch (Exception e) {
+            log.warn("[FirebaseFirestoreService] Failed to query userConfig '{}' from Firestore: {}", userId, e.getMessage());
+        }
+        return Optional.empty();
+    }
+
+    // # 자세 측정 로그 Firestore 비동기 적재 (기기 간 ID 충돌 방지를 위해 userId_timestamp 복합 문서 ID 사용)
     public void syncPostureLog(PostureLog logEntity) {
         if (!isFirebaseEnabled() || logEntity == null) return;
 
         asyncExecutor.submit(() -> {
             try {
-                String docId = logEntity.getId() != null ? String.valueOf(logEntity.getId()) : null;
-                if (docId != null) {
-                    firestore.collection("posture_logs")
-                            .document(docId)
-                            .set(logEntity.toFirestoreMap(), SetOptions.merge())
-                            .get();
-                } else {
-                    firestore.collection("posture_logs")
-                            .add(logEntity.toFirestoreMap())
-                            .get();
-                }
+                LocalDateTime ts = logEntity.getTimestamp() != null ? logEntity.getTimestamp() : LocalDateTime.now();
+                String normalizedTs = ts.withNano(0).toString().replace(":", "-");
+                String uid = (logEntity.getUserId() != null && !logEntity.getUserId().isBlank()) ? logEntity.getUserId() : "user1";
+                String docId = uid + "_" + normalizedTs;
+
+                firestore.collection("posture_logs")
+                        .document(docId)
+                        .set(logEntity.toFirestoreMap(), SetOptions.merge())
+                        .get();
             } catch (Exception e) {
                 log.debug("[FirebaseFirestoreService] Failed to sync posture log to Firestore: {}", e.getMessage());
             }
         });
+    }
+
+    // # Firestore에서 특정 사용자의 자세 측정 로그 전체 조회 (다른 기기/환경 데이터 동기화 지원)
+    public List<Map<String, Object>> fetchPostureLogsByUserId(String userId) {
+        if (!isFirebaseEnabled() || userId == null || userId.isBlank()) {
+            return Collections.emptyList();
+        }
+        try {
+            QuerySnapshot snapshot = firestore.collection("posture_logs")
+                    .whereEqualTo("userId", userId.trim())
+                    .get()
+                    .get();
+            if (snapshot.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<Map<String, Object>> result = new ArrayList<>(snapshot.size());
+            for (QueryDocumentSnapshot doc : snapshot.getDocuments()) {
+                result.add(doc.getData());
+            }
+            return result;
+        } catch (Exception e) {
+            log.warn("[FirebaseFirestoreService] Failed to fetch posture_logs for '{}' from Firestore: {}", userId, e.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    // # Firestore에서 특정 기간의 자세 측정 로그 비동기 삭제 (로컬 삭제 시 클라우드도 함께 정리)
+    public void deletePostureLogsByRange(String userId, LocalDateTime start, LocalDateTime end) {
+        if (!isFirebaseEnabled() || userId == null || userId.isBlank() || start == null || end == null) {
+            return;
+        }
+        asyncExecutor.submit(() -> {
+            try {
+                QuerySnapshot snapshot = firestore.collection("posture_logs")
+                        .whereEqualTo("userId", userId.trim())
+                        .get()
+                        .get();
+                int deleted = 0;
+                for (QueryDocumentSnapshot doc : snapshot.getDocuments()) {
+                    Object tsObj = doc.get("timestamp");
+                    if (tsObj != null) {
+                        try {
+                            LocalDateTime ts = LocalDateTime.parse(tsObj.toString());
+                            if (!ts.isBefore(start) && !ts.isAfter(end)) {
+                                doc.getReference().delete();
+                                deleted++;
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+                log.debug("[FirebaseFirestoreService] Deleted {} posture_logs in range for user '{}'", deleted, userId);
+            } catch (Exception e) {
+                log.warn("[FirebaseFirestoreService] Failed to delete posture_logs in range for '{}': {}", userId, e.getMessage());
+            }
+        });
+    }
+
+    // # Firestore에서 특정 사용자의 일별 요약 통계 조회
+    public Optional<Map<String, Object>> findDashboardStats(String userId, String dateStr) {
+        if (!isFirebaseEnabled() || userId == null || userId.isBlank() || dateStr == null || dateStr.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            String docId = userId.trim() + "_" + dateStr.trim();
+            DocumentSnapshot doc = firestore.collection("dashboard_stats").document(docId).get().get();
+            if (doc.exists() && doc.getData() != null) {
+                return Optional.of(doc.getData());
+            }
+        } catch (Exception e) {
+            log.warn("[FirebaseFirestoreService] Failed to query dashboard_stats '{}' from Firestore: {}", userId, e.getMessage());
+        }
+        return Optional.empty();
     }
 
     // # 대시보드 일별 통계 요약 Firestore 비동기 적재 (관리자 한눈에 모니터링 최적화)

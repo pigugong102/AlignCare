@@ -2,9 +2,9 @@ package com.scv.posture.init;
 
 import com.scv.posture.domain.posture.dto.response.PostureStatsResponseDto;
 import com.scv.posture.domain.user.entity.User;
-import com.scv.posture.domain.user.entity.UserConfig;
 import com.scv.posture.domain.user.repository.UserConfigRepository;
 import com.scv.posture.domain.user.repository.UserRepository;
+import com.scv.posture.domain.user.service.UserConfigService;
 import com.scv.posture.global.firebase.FirebaseFirestoreService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,6 +13,8 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.util.Map;
 import java.util.Optional;
 
 @Slf4j
@@ -22,6 +24,7 @@ public class DataInitializer implements ApplicationRunner {
 
     private final UserRepository userRepository;
     private final UserConfigRepository userConfigRepository;
+    private final UserConfigService userConfigService;
     private final FirebaseFirestoreService firebaseFirestoreService;
 
     // 세상에 존재하지 않는 100% 가짜 더미 이름 (user1 ~ user10)
@@ -39,7 +42,7 @@ public class DataInitializer implements ApplicationRunner {
         initDefaultUsers();
     }
 
-    // # 10개 테스트 계정 및 설정/대시보드 통계 초기화 (user1 ~ user10, 비밀번호: 1234)
+    // # 10개 테스트 계정 및 설정/대시보드 통계 초기화 (클라우드 기존 데이터 보존 우선)
     private void initDefaultUsers() {
         for (int i = 1; i <= 10; i++) {
             String userId = "user" + i;
@@ -48,45 +51,55 @@ public class DataInitializer implements ApplicationRunner {
 
             initUser(userId, name, email);
             initUserConfig(userId);
-            initDashboardStats(userId);
+            initDashboardStatsIfAbsent(userId);
         }
     }
 
-    private void initUser(String userId, String name, String email) {
+    private void initUser(String userId, String defaultName, String defaultEmail) {
         Optional<User> existingUser = userRepository.findByUserId(userId);
         if (existingUser.isEmpty()) {
-            User newUser = User.builder()
-                    .userId(userId)
-                    .email(email)
-                    .password(DEFAULT_PW_HASH) // 1234
-                    .name(name)
-                    .authProvider("LOCAL")
-                    .build();
-            User saved = userRepository.save(newUser);
-            firebaseFirestoreService.syncUser(saved);
-            log.info("[DataInitializer] Test user created: {} ({})", userId, name);
-        } else {
-            User user = existingUser.get();
-            // 가짜 이름으로 항상 최신 동기화
-            if (!name.equals(user.getName())) {
-                user.updateProfile(name, null);
-                User saved = userRepository.save(user);
+            Optional<Map<String, Object>> cloudUserOpt = firebaseFirestoreService.findUser(userId);
+            if (cloudUserOpt.isPresent()) {
+                Map<String, Object> data = cloudUserOpt.get();
+                User synced = User.builder()
+                        .userId(userId)
+                        .email((String) data.getOrDefault("email", defaultEmail))
+                        .password((String) data.getOrDefault("password", DEFAULT_PW_HASH))
+                        .name((String) data.getOrDefault("name", defaultName))
+                        .authProvider((String) data.getOrDefault("authProvider", "LOCAL"))
+                        .firebaseUid((String) data.get("firebaseUid"))
+                        .build();
+                userRepository.save(synced);
+                log.info("[DataInitializer] Restored user from Firestore: {} ({})", userId, synced.getName());
+            } else {
+                User newUser = User.builder()
+                        .userId(userId)
+                        .email(defaultEmail)
+                        .password(DEFAULT_PW_HASH) // 1234
+                        .name(defaultName)
+                        .authProvider("LOCAL")
+                        .build();
+                User saved = userRepository.save(newUser);
                 firebaseFirestoreService.syncUser(saved);
-                log.info("[DataInitializer] Updated dummy user name for: {} -> {}", userId, name);
+                log.info("[DataInitializer] Test user created: {} ({})", userId, defaultName);
             }
         }
     }
 
     private void initUserConfig(String userId) {
         if (!userConfigRepository.existsByUserId(userId)) {
-            UserConfig defaultConfig = UserConfig.createDefault(userId);
-            UserConfig saved = userConfigRepository.save(defaultConfig);
-            firebaseFirestoreService.syncUserConfig(saved);
-            log.info("[DataInitializer] UserConfig created for: {}", userId);
+            userConfigService.getUserConfig(userId);
         }
     }
 
-    private void initDashboardStats(String userId) {
+    private void initDashboardStatsIfAbsent(String userId) {
+        if (!firebaseFirestoreService.isFirebaseEnabled()) return;
+        String todayStr = LocalDate.now().toString();
+        if (firebaseFirestoreService.findDashboardStats(userId, todayStr).isPresent()) {
+            // 이미 오늘자 클라우드 대시보드 통계가 존재하면 0으로 덮어쓰지 않고 보존
+            return;
+        }
+
         PostureStatsResponseDto initialStats = PostureStatsResponseDto.builder()
                 .period("day")
                 .totalCount(0L)

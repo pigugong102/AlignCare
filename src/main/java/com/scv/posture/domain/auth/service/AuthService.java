@@ -9,32 +9,51 @@ import com.scv.posture.domain.auth.dto.request.UpdateUserIdRequestDto;
 import com.scv.posture.domain.auth.dto.response.AuthResponseDto;
 import com.scv.posture.domain.auth.dto.response.UserProfileResponseDto;
 import com.scv.posture.domain.posture.repository.PostureLogRepository;
+import com.scv.posture.domain.posture.service.PostureStatsService;
 import com.scv.posture.domain.user.entity.User;
 import com.scv.posture.domain.user.entity.UserConfig;
 import com.scv.posture.domain.user.repository.UserConfigRepository;
 import com.scv.posture.domain.user.repository.UserRepository;
+import com.scv.posture.domain.user.service.UserConfigService;
 import com.scv.posture.global.exception.CustomException;
 import com.scv.posture.global.exception.ErrorCode;
 import com.scv.posture.global.firebase.FirebaseFirestoreService;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AuthService {
 
     private final UserRepository userRepository;
     private final UserConfigRepository userConfigRepository;
     private final PostureLogRepository postureLogRepository;
     private final FirebaseFirestoreService firebaseFirestoreService;
+    private final UserConfigService userConfigService;
+    private final PostureStatsService postureStatsService;
+
+    public AuthService(UserRepository userRepository,
+                       UserConfigRepository userConfigRepository,
+                       PostureLogRepository postureLogRepository,
+                       FirebaseFirestoreService firebaseFirestoreService,
+                       UserConfigService userConfigService,
+                       @Lazy PostureStatsService postureStatsService) {
+        this.userRepository = userRepository;
+        this.userConfigRepository = userConfigRepository;
+        this.postureLogRepository = postureLogRepository;
+        this.firebaseFirestoreService = firebaseFirestoreService;
+        this.userConfigService = userConfigService;
+        this.postureStatsService = postureStatsService;
+    }
 
     // # 현재 데스크톱 프로세스에서 활성화된 사용자 ID (초기값: user1)
     private volatile String activeUserId = "user1";
@@ -45,8 +64,23 @@ public class AuthService {
 
     public synchronized void setActiveUserId(String userId) {
         if (userId != null && !userId.isBlank()) {
-            this.activeUserId = userId;
-            log.info("[AuthService] Active user switched to: {}", userId);
+            this.activeUserId = userId.trim();
+            log.info("[AuthService] Active user switched to: {}", this.activeUserId);
+        }
+    }
+
+    // # 세션 복원 시 클라우드 계정/설정/자세 측정 데이터 즉시 동기화
+    @Transactional
+    public void restoreSession(String userId) {
+        if (userId == null || userId.isBlank()) return;
+        String target = userId.trim();
+        setActiveUserId(target);
+        try {
+            syncUserFromFirebaseIfPresent(target);
+            userConfigService.syncConfigFromCloud(target);
+            postureStatsService.syncLogsFromCloud(target, true);
+        } catch (Exception e) {
+            log.warn("[AuthService] Session cloud sync partially skipped for '{}': {}", target, e.getMessage());
         }
     }
 
@@ -100,18 +134,28 @@ public class AuthService {
         );
     }
 
-    // # 로그인 (로컬 및 클라우드 Firestore 통합 조회)
+    // # 로그인 (클라우드 최신 프로필/설정/자세 측정 로그 통합 동기화)
     @Transactional
     public AuthResponseDto login(LoginRequestDto dto) {
         String input = dto.getEmail().trim().toLowerCase();
-        User user = userRepository.findByEmail(input)
+
+        // 1. 클라우드 Firestore에 계정 정보가 있으면 로컬 DB와 최신 상태 동기화 후 조회
+        User user = syncUserFromFirebaseIfPresent(input)
+                .or(() -> userRepository.findByEmail(input))
                 .or(() -> userRepository.findByUserId(input))
-                .orElseGet(() -> fetchAndSaveUserFromFirebase(input));
+                .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "등록되지 않은 아이디 또는 이메일입니다."));
 
         String inputHashed = hashPassword(dto.getPassword());
         if (user.getPassword() != null && !user.getPassword().equals(inputHashed)) {
             throw new CustomException(ErrorCode.INVALID_PASSWORD, "비밀번호가 올바르지 않습니다.");
         }
+
+        // 2. 다른 기기/환경에서 저장한 설정 및 자세 측정 로그를 로컬 DB로 즉시 동기화
+        userConfigService.syncConfigFromCloud(user.getUserId());
+        if (!userConfigRepository.existsByUserId(user.getUserId())) {
+            userConfigRepository.save(UserConfig.createDefault(user.getUserId()));
+        }
+        postureStatsService.syncLogsFromCloud(user.getUserId(), true);
 
         setActiveUserId(user.getUserId());
         String token = generateSimpleToken(user);
@@ -126,8 +170,8 @@ public class AuthService {
         );
     }
 
-    // # 클라우드 Firestore에서 사용자 계정 조회 후 로컬 DB에 자동 동기화 (다른 기기 로그인 지원)
-    private User fetchAndSaveUserFromFirebase(String input) {
+    // # 클라우드 Firestore에서 사용자 계정 조회 후 로컬 DB에 생성 또는 최신화
+    private Optional<User> syncUserFromFirebaseIfPresent(String input) {
         return firebaseFirestoreService.findUser(input)
                 .map(data -> {
                     String userId = (String) data.get("userId");
@@ -137,25 +181,34 @@ public class AuthService {
                     String authProvider = (String) data.getOrDefault("authProvider", "LOCAL");
                     String firebaseUid = (String) data.get("firebaseUid");
 
-                    User newUser = User.builder()
-                            .userId(userId)
-                            .email(email)
-                            .name(name)
-                            .password(password)
-                            .authProvider(authProvider)
-                            .firebaseUid(firebaseUid)
-                            .build();
+                    Optional<User> existingOpt = userRepository.findByUserId(userId)
+                            .or(() -> email != null ? userRepository.findByEmail(email) : Optional.empty());
 
-                    User saved = userRepository.save(newUser);
-
-                    if (!userConfigRepository.existsByUserId(userId)) {
-                        userConfigRepository.save(UserConfig.createDefault(userId));
+                    User saved;
+                    if (existingOpt.isPresent()) {
+                        User existing = existingOpt.get();
+                        existing.updateProfile(name, firebaseUid);
+                        if (password != null && !password.isBlank()) {
+                            existing.updatePassword(password);
+                        }
+                        if (email != null && !email.isBlank()) {
+                            existing.updateEmail(email);
+                        }
+                        saved = userRepository.save(existing);
+                    } else {
+                        User newUser = User.builder()
+                                .userId(userId)
+                                .email(email != null ? email : userId + "@aligncare.local")
+                                .name(name)
+                                .password(password)
+                                .authProvider(authProvider)
+                                .firebaseUid(firebaseUid)
+                                .build();
+                        saved = userRepository.save(newUser);
+                        log.info("[AuthService] Cloud user '{}' successfully synced into local DB.", userId);
                     }
-
-                    log.info("[AuthService] Cloud user '{}' successfully synced into local DB.", userId);
                     return saved;
-                })
-                .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "등록되지 않은 아이디 또는 이메일입니다."));
+                });
     }
 
     // # Firebase 소셜 / 토큰 연동 로그인
@@ -169,7 +222,8 @@ public class AuthService {
                 ? dto.getName().trim()
                 : "Firebase 사용자";
 
-        User user = userRepository.findByFirebaseUid(dto.getFirebaseUid())
+        User user = syncUserFromFirebaseIfPresent(email)
+                .or(() -> userRepository.findByFirebaseUid(dto.getFirebaseUid()))
                 .or(() -> userRepository.findByEmail(email))
                 .orElseGet(() -> {
                     String newUserId = "fb_" + dto.getFirebaseUid().substring(0, Math.min(dto.getFirebaseUid().length(), 16));
@@ -185,12 +239,14 @@ public class AuthService {
 
         user.updateProfile(name, dto.getFirebaseUid());
 
-        // 사용자 기본 설정 보장
+        // 클라우드 설정 및 자세 측정 로그 동기화
+        userConfigService.syncConfigFromCloud(user.getUserId());
         if (!userConfigRepository.existsByUserId(user.getUserId())) {
             UserConfig config = UserConfig.createDefault(user.getUserId());
             userConfigRepository.save(config);
             firebaseFirestoreService.syncUserConfig(config);
         }
+        postureStatsService.syncLogsFromCloud(user.getUserId(), true);
 
         firebaseFirestoreService.syncUser(user);
         setActiveUserId(user.getUserId());

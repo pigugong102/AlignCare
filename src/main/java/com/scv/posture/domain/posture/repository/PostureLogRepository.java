@@ -8,9 +8,16 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Repository
 public interface PostureLogRepository extends JpaRepository<PostureLog, Long> {
+
+    // # [사용자별] 특정 기간 내 기존 로그 타임스탬프 목록 조회 (클라우드 동기화 중복 방지용)
+    @Query("SELECT p.timestamp FROM PostureLog p WHERE p.userId = :userId AND p.timestamp >= :start AND p.timestamp <= :end")
+    List<LocalDateTime> findTimestampsByUserIdAndPeriod(@Param("userId") String userId,
+                                                        @Param("start") LocalDateTime start,
+                                                        @Param("end") LocalDateTime end);
 
     // # [사용자별] 특정 기간 자세 측정 로그 벌크 삭제
     @Modifying(clearAutomatically = true, flushAutomatically = true)

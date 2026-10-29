@@ -63,7 +63,7 @@ public class AuthController {
     public ResponseEntity<Map<String, Object>> restoreSession(@RequestBody Map<String, String> request) {
         String userId = request.get("userId");
         if (userId != null && !userId.isBlank()) {
-            authService.setActiveUserId(userId);
+            authService.restoreSession(userId);
             return ResponseEntity.ok(Map.of(
                     "success", true,
                     "activeUserId", authService.getActiveUserId()

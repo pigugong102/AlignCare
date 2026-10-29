@@ -10,6 +10,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Map;
+import java.util.Optional;
+
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -19,20 +22,78 @@ public class UserConfigService {
     private final FirebaseFirestoreService firebaseFirestoreService;
     private static final String DEFAULT_USER_ID = "user1";
 
-    // # 사용자 설정 조회 (없으면 기본값 생성)
+    // # 사용자 설정 조회 (클라우드 우선 확인 후 없으면 기본값 생성)
     @Transactional
     public UserConfigResponseDto getUserConfig(String userId) {
         String targetUserId = (userId != null && !userId.isBlank()) ? userId : DEFAULT_USER_ID;
 
         UserConfig config = userConfigRepository.findByUserId(targetUserId)
-                .orElseGet(() -> {
-                    log.info("UserConfig not found for userId={}, creating default config.", targetUserId);
-                    UserConfig newConfig = userConfigRepository.save(UserConfig.createDefault(targetUserId));
-                    firebaseFirestoreService.syncUserConfig(newConfig);
-                    return newConfig;
-                });
+                .orElseGet(() -> fetchAndSaveConfigFromCloudOrDefault(targetUserId));
 
         return UserConfigResponseDto.from(config);
+    }
+
+    // # 클라우드 Firestore에서 사용자 설정을 조회하여 로컬 DB와 동기화 (로그인/세션 복원 시 호출)
+    @Transactional
+    public void syncConfigFromCloud(String userId) {
+        if (!firebaseFirestoreService.isFirebaseEnabled() || userId == null || userId.isBlank()) {
+            return;
+        }
+        String targetUserId = userId.trim();
+        Optional<Map<String, Object>> cloudOpt = firebaseFirestoreService.findUserConfig(targetUserId);
+        if (cloudOpt.isEmpty()) {
+            return;
+        }
+        Map<String, Object> data = cloudOpt.get();
+        Double pitch = toDouble(data.get("pitchThreshold"));
+        Integer duration = toInt(data.get("badPostureDurationSec"));
+        Integer vibLevel = toInt(data.get("defaultVibrationLevel"));
+        Double conf = toDouble(data.get("visionConfidenceThreshold"));
+
+        UserConfig config = userConfigRepository.findByUserId(targetUserId)
+                .orElseGet(() -> UserConfig.createDefault(targetUserId));
+        config.update(pitch, duration, vibLevel, conf);
+        userConfigRepository.save(config);
+        log.debug("[UserConfigService] Synced UserConfig from Firestore for user '{}'.", targetUserId);
+    }
+
+    private UserConfig fetchAndSaveConfigFromCloudOrDefault(String targetUserId) {
+        Optional<Map<String, Object>> cloudOpt = firebaseFirestoreService.findUserConfig(targetUserId);
+        UserConfig config = UserConfig.createDefault(targetUserId);
+        if (cloudOpt.isPresent()) {
+            Map<String, Object> data = cloudOpt.get();
+            config.update(
+                    toDouble(data.get("pitchThreshold")),
+                    toInt(data.get("badPostureDurationSec")),
+                    toInt(data.get("defaultVibrationLevel")),
+                    toDouble(data.get("visionConfidenceThreshold"))
+            );
+            return userConfigRepository.save(config);
+        }
+        log.info("UserConfig not found for userId={}, creating default config.", targetUserId);
+        UserConfig saved = userConfigRepository.save(config);
+        firebaseFirestoreService.syncUserConfig(saved);
+        return saved;
+    }
+
+    private Double toDouble(Object val) {
+        if (val == null) return null;
+        if (val instanceof Number) return ((Number) val).doubleValue();
+        try {
+            return Double.parseDouble(val.toString());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Integer toInt(Object val) {
+        if (val == null) return null;
+        if (val instanceof Number) return ((Number) val).intValue();
+        try {
+            return Integer.parseInt(val.toString());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     // # 사용자 설정 수정
