@@ -1,27 +1,27 @@
 /*
  * ===================================================================================
- * [AlignCare] XIAO ESP32-C3 / ESP32 펌웨어 소스 코드
+ * [AlignCare] 목 각도 측정, 정밀 영점 보정, 안전 햅틱 진동 및 배터리 계측 펌웨어
  * 
- * [SRS 요구사항 반영 항목]
- * - SRS 1.0.1: BNO055 센서 고속 I2C(400kHz) 연결 및 칩 ID(0xA0) 초기화 검증
- * - SRS 1.0.2: 센서 퓨전 오일러 각(Pitch, Roll) 추출 (루프 판독 2ms 이하 최적화)
- * - SRS 1.0.3: 100ms(10Hz) 고정 샘플링 주기 유지 (millis 타이머 기반)
- * - SRS 1.0.4: 배터리 전압 및 잔량(%) 모니터링
- * - SRS 1.0.5: 불량 자세 햅틱 진동 모터 제어 (0.2초 이내 즉각 반응, 1~5단계 강도)
- * - SRS 1.0.6: 정지 상태 각도 드리프트 억제 (BNO055 내장 센서 퓨전 알고리즘 활용)
- * - SRS 3.0.7: IMU 각도 데이터 이동평균 필터링(Moving Average Filter) 적용
- * - SRS 4.0.1: XIAO ESP32C3 BLE Notify 무선 송수신 (20 Bytes 이하 패킷 지원)
+ * - 대상 하드웨어: XIAO ESP32-C3 또는 일반 ESP32
+ * - 센서: Adafruit BNO055 9축 내장 센서 퓨전 (I2C 주소 0x28)
  * 
- * [필요 아두이노 라이브러리 설치 (Arduino IDE -> 라이브러리 관리자)]
- * 1. "Adafruit BNO055" by Adafruit
- * 2. "Adafruit Unified Sensor" by Adafruit
+ * [업데이트된 기능]
+ * 1. [영상 동기화 영점 보정] 
+ *    - "CALIB" 또는 "TARE" 명령 수신 시
+ *    - 1단계: 1.5초간 대기 (사용자가 바른 자세를 잡을 수 있는 준비 시간)
+ *    - 2단계: 이후 5초간 100ms마다 각도를 누적 측정하여 평균값 계산 (노이즈 방지 정밀 캘리브레이션)
+ *    - 3단계: 완료 시 기준 영점 오프셋(0°) 확정 및 모터 0.15초 살짝 울림 피드백
+ * 2. [자세 센싱] BNO055 내장 퓨전 오일러 각(Pitch) 판독 + 5구간 이동평균 필터
+ * 3. [안전 햅틱 진동] 1~5단계 PWM 진동 + 최대 구동 시간 자동 차단 타이머 (2.5초 강제 OFF)
+ * 4. [배터리 보호] Li-Po 분압 계측 + 10% 이하 과방전 보호
+ * 5. [양방향 통신] BLE(Notify/Write) 및 USB 시리얼 동시 지원
  * 
- * [하드웨어 핀 배선 가이드 (Seeed Studio XIAO ESP32-C3 기준)]
- * - BNO055 SDA : GPIO 6 (D4)
- * - BNO055 SCL : GPIO 7 (D5)
+ * [배선 가이드 (XIAO ESP32-C3 기준)]
+ * - BNO055 SDA : GPIO 6 (일반 ESP32: GPIO 21)
+ * - BNO055 SCL : GPIO 7 (일반 ESP32: GPIO 22)
  * - BNO055 VIN : 3.3V / GND : GND
- * - 진동 모터  : GPIO 2 (D0) (NPN 트랜지스터 또는 모터 드라이버 제어)
- * - 배터리 ADC : GPIO 0 (D2) (분압 저항 연결 핀)
+ * - 진동 모터  : GPIO 2 (일반 ESP32: GPIO 2)
+ * - 배터리 ADC : GPIO 0 (1:1 분압 저항 측정)
  * ===================================================================================
  */
 
@@ -34,32 +34,34 @@
 #include <BLEUtils.h>
 #include <BLE2902.h>
 
-// -----------------------------------------------------------------------------------
-// 1. 하드웨어 핀 및 설정 상수
-// -----------------------------------------------------------------------------------
-#define PIN_MOTOR_PWM     2      // 진동 모터 제어 핀 (XIAO ESP32C3 D0)
-#define PIN_BATTERY_ADC   0      // 배터리 전압 측정 ADC 핀 (XIAO ESP32C3 D2)
+// ===================================================================================
+// 1. 하드웨어 핀 및 상수 정의
+// ===================================================================================
+#define SEND_INTERVAL_MS        100   // 데이터 송신 주기: 100ms (10Hz)
+#define MAX_VIB_DURATION_MS     2500  // 진동 최대 연속 구동 시간 (2.5초 후 강제 OFF)
 
-#define I2C_SDA_PIN       6      // I2C SDA (XIAO ESP32C3 D4)
-#define I2C_SCL_PIN       7      // I2C SCL (XIAO ESP32C3 D5)
-#define I2C_FREQ_HZ       400000 // 고속 I2C (400kHz - SRS 1.0.1)
+#define CALIB_PREPARE_MS        1500  // 영점 보정 준비 대기 시간 (1.5초)
+#define CALIB_DURATION_MS       5000  // 영점 보정 실제 측정 시간 (5초)
 
-#define SAMPLING_PERIOD_MS 100   // 100ms 샘플링 주기 (10Hz - SRS 1.0.3)
-#define FILTER_WINDOW_SIZE 5     // 이동평균 필터 윈도우 크기 (SRS 3.0.7)
+#define PIN_MOTOR_PWM           2     // 진동 모터 제어 핀 (XIAO: D0)
+#define PIN_BATTERY_ADC         0     // 배터리 ADC 측정 핀 (XIAO: D2)
 
-// PWM 설정 (ESP32 LEDC)
-#define PWM_CHANNEL       0
-#define PWM_FREQ          5000
-#define PWM_RESOLUTION    8      // 8비트 해상도 (0 ~ 255)
+#define I2C_SDA_PIN             6     // I2C SDA
+#define I2C_SCL_PIN             7     // I2C SCL
+#define I2C_FREQ_HZ             400000// 400kHz 고속 I2C
 
-// BLE UUID 정의 (AlignCare 전용 서비스 및 특성)
-#define SERVICE_UUID        "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
-#define CHAR_NOTIFY_UUID    "beb5483e-36e1-4688-b7f5-ea07361b26a8" // 센서 데이터 송신 (Notify)
-#define CHAR_COMMAND_UUID   "beb5483e-36e1-4688-b7f5-ea07361b26a9" // 진동/설정 수신 (Write)
+#define FILTER_WINDOW_SIZE      5     // 이동평균 필터 크기
+#define PWM_FREQ                5000  // 모터 PWM 주파수 (5kHz)
+#define PWM_RESOLUTION          8     // 8비트 해상도 (0~255)
 
-// -----------------------------------------------------------------------------------
-// 2. 전역 객체 및 변수
-// -----------------------------------------------------------------------------------
+// BLE UUID 정의 (기존 PC 웹앱과 일치)
+#define SERVICE_UUID            "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
+#define CHAR_NOTIFY_UUID        "beb5483e-36e1-4688-b7f5-ea07361b26a8" // 송신 (Notify)
+#define CHAR_COMMAND_UUID       "beb5483e-36e1-4688-b7f5-ea07361b26a9" // 수신 (Write)
+
+// ===================================================================================
+// 2. 전역 변수 및 객체
+// ===================================================================================
 Adafruit_BNO055 bno = Adafruit_BNO055(55, 0x28, &Wire);
 
 BLEServer* pServer = nullptr;
@@ -68,156 +70,194 @@ BLECharacteristic* pCommandCharacteristic = nullptr;
 bool deviceConnected = false;
 bool oldDeviceConnected = false;
 
-// 이동평균 필터 버퍼
+// 각도 필터 및 영점 보정 변수
 float pitchBuffer[FILTER_WINDOW_SIZE] = {0};
 int filterIndex = 0;
 bool bufferFilled = false;
+float zeroOffsetAngle = 0.0f; // 확정된 영점 오프셋 각도
 
-// 기기 상태 변수
-int currentVibrationLevel = 3;   // 진동 세기 (1~5단계, SRS 5.0.6)
+// 2단계 영점 보정 상태 머신 (1.5초 대기 -> 5초간 평균 측정)
+enum CalibPhase {
+    CALIB_IDLE,       // 대기 상태 (일반 모니터링)
+    CALIB_PREPARING,  // 1.5초 준비 대기 중
+    CALIB_MEASURING   // 5초간 측정 평균 계산 중
+};
+
+CalibPhase calibPhase = CALIB_IDLE;
+unsigned long calibPhaseStartTime = 0;
+float calibAccumulatedAngle = 0.0f;
+int calibSampleCount = 0;
+
+// 기기 제어 상태 변수
+int currentVibrationLevel = 3;   // 진동 세기 (1~5단계)
 bool isVibrating = false;
-unsigned long lastSampleTime = 0;
+unsigned long vibrationStartTime = 0;
+unsigned long lastSendTime = 0;
 
-// -----------------------------------------------------------------------------------
-// 3. BLE 콜백 함수 정의
-// -----------------------------------------------------------------------------------
-class MyServerCallbacks: public BLEServerCallbacks {
-    void onConnect(BLEServer* pServer) {
-        deviceConnected = true;
-        Serial.println("[BLE] 클라이언트 앱 연결됨 (Connected)");
-    }
+// 함수 선언
+void startVibration(int level);
+void stopVibration();
+void triggerZeroCalibration();
 
-    void onDisconnect(BLEServer* pServer) {
-        deviceConnected = false;
-        Serial.println("[BLE] 클라이언트 연결 끊김 (Disconnected)");
-        // 연결 끊김 시 안전 제어: 진동 즉시 차단 (SRS 4.0.2)
-        stopVibration();
-    }
-};
-
-// PC 앱으로부터 진동 구동/차단/세기 제어 명령 수신 (SRS 1.0.5, 5.0.6)
-class CommandCallbacks: public BLECharacteristicCallbacks {
-    void onWrite(BLECharacteristic *pCharacteristic) {
-        String rxValue = pCharacteristic->getValue().c_str();
-        if (rxValue.length() > 0) {
-            Serial.printf("[BLE RX Command] %s\n", rxValue.c_str());
-            
-            // 명령 형식 예시: "VIB:ON:3" (3단계 진동 켬), "VIB:OFF" (진동 끔), "SET:LVL:4" (세기 변경)
-            if (rxValue.startsWith("VIB:ON")) {
-                int level = currentVibrationLevel;
-                if (rxValue.length() >= 8) {
-                    level = rxValue.substring(7).toInt();
-                }
-                startVibration(level);
-            } else if (rxValue.startsWith("VIB:OFF")) {
-                stopVibration();
-            } else if (rxValue.startsWith("SET:LVL:")) {
-                currentVibrationLevel = constrain(rxValue.substring(8).toInt(), 1, 5);
-                Serial.printf("[CONFIG] 진동 세기 설정 변경: %d단계\n", currentVibrationLevel);
-            }
-        }
-    }
-};
-
-// -----------------------------------------------------------------------------------
-// 4. 진동 모터 제어 함수 (SRS 1.0.5, SRS 5.0.6)
-// -----------------------------------------------------------------------------------
+// ===================================================================================
+// 3. 진동 모터 제어 및 안전 타이머
+// ===================================================================================
 void initVibrationMotor() {
-    ledcAttach(PIN_MOTOR_PWM, PWM_FREQ, PWM_RESOLUTION);
-    ledcWrite(PIN_MOTOR_PWM, 0); // 초기 상태 끔
+    #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+        ledcAttach(PIN_MOTOR_PWM, PWM_FREQ, PWM_RESOLUTION);
+        ledcWrite(PIN_MOTOR_PWM, 0);
+    #else
+        ledcSetup(0, PWM_FREQ, PWM_RESOLUTION);
+        ledcAttachPin(PIN_MOTOR_PWM, 0);
+        ledcWrite(0, 0);
+    #endif
+}
+
+void applyMotorPwm(int duty) {
+    #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+        ledcWrite(PIN_MOTOR_PWM, duty);
+    #else
+        ledcWrite(0, duty);
+    #endif
 }
 
 void startVibration(int level) {
     currentVibrationLevel = constrain(level, 1, 5);
-    // 1단계(약 20%) ~ 5단계(100%) PWM Duty 매핑 (0 ~ 255)
-    int dutyTable[6] = {0, 60, 105, 155, 205, 255};
+    const int dutyTable[6] = {0, 65, 110, 160, 210, 255};
     int duty = dutyTable[currentVibrationLevel];
     
-    ledcWrite(PIN_MOTOR_PWM, duty);
+    applyMotorPwm(duty);
     isVibrating = true;
-    Serial.printf("[MOTOR] 진동 시작 (Level: %d, PWM: %d)\n", currentVibrationLevel, duty);
+    vibrationStartTime = millis(); // 안전 타이머 시작
+    Serial.printf("[MOTOR] 진동 구동: %d단계 (PWM %d)\n", currentVibrationLevel, duty);
 }
 
 void stopVibration() {
-    ledcWrite(PIN_MOTOR_PWM, 0);
+    applyMotorPwm(0);
     isVibrating = false;
-    Serial.println("[MOTOR] 진동 즉시 중단");
+    vibrationStartTime = 0;
+    Serial.println("[MOTOR] 진동 정지");
 }
 
-// -----------------------------------------------------------------------------------
-// 5. 배터리 잔량(%) 계산 함수 (SRS 1.0.4, SRS 5.0.1)
-// -----------------------------------------------------------------------------------
+void checkVibrationSafety() {
+    if (isVibrating && (millis() - vibrationStartTime >= MAX_VIB_DURATION_MS)) {
+        Serial.println("[SAFETY] 진동 안전 타이머(2.5초) 만료로 자동 차단되었습니다.");
+        stopVibration();
+    }
+}
+
+// ===================================================================================
+// 4. 배터리 계측 및 이동평균 필터
+// ===================================================================================
 int readBatteryPercentage() {
-    // 3.7V Li-Po 배터리 기준 분압 저항 측정 (가정: 1:1 분압 저항 연결)
     int raw = analogRead(PIN_BATTERY_ADC);
-    float measuredVoltage = (raw / 4095.0) * 3.3 * 2.0; // 분압비 2배 계산
-    
-    // 3.3V(0%) ~ 4.2V(100%) 범위 매핑
-    int percentage = (int)(((measuredVoltage - 3.3) / (4.2 - 3.3)) * 100.0);
+    float voltage = (raw / 4095.0f) * 3.3f * 2.0f;
+    int percentage = (int)(((voltage - 3.3f) / (4.2f - 3.3f)) * 100.0f);
     return constrain(percentage, 0, 100);
 }
 
-// -----------------------------------------------------------------------------------
-// 6. 센서 노이즈 필터링 (SRS 3.0.7: 이동평균 필터)
-// -----------------------------------------------------------------------------------
 float applyMovingAverageFilter(float newPitch) {
     pitchBuffer[filterIndex] = newPitch;
     filterIndex = (filterIndex + 1) % FILTER_WINDOW_SIZE;
     if (filterIndex == 0) bufferFilled = true;
 
     int count = bufferFilled ? FILTER_WINDOW_SIZE : filterIndex;
-    float sum = 0.0;
+    float sum = 0.0f;
     for (int i = 0; i < count; i++) {
         sum += pitchBuffer[i];
     }
     return (sum / count);
 }
 
-// -----------------------------------------------------------------------------------
-// 7. setup() 초기화 루틴
-// -----------------------------------------------------------------------------------
+// 1.5초 대기 후 5초간 영점 보정 시작 트리거
+void triggerZeroCalibration() {
+    calibPhase = CALIB_PREPARING;
+    calibPhaseStartTime = millis();
+    calibAccumulatedAngle = 0.0f;
+    calibSampleCount = 0;
+    Serial.println("\n[CALIB] 영점 보정 요청 수신: 1.5초간 바른 자세를 준비하세요...");
+}
+
+// ===================================================================================
+// 5. BLE 통신 콜백 및 명령 처리
+// ===================================================================================
+class ServerCallbacks: public BLEServerCallbacks {
+    void onConnect(BLEServer* pServer) {
+        deviceConnected = true;
+        Serial.println("[BLE] PC 앱과 연결됨");
+    }
+    void onDisconnect(BLEServer* pServer) {
+        deviceConnected = false;
+        Serial.println("[BLE] 연결 해제됨 -> 진동 즉시 차단");
+        stopVibration();
+    }
+};
+
+void parseCommand(String cmd) {
+    cmd.trim();
+    if (cmd.length() == 0) return;
+
+    Serial.printf("[COMMAND] 수신된 명령: %s\n", cmd.c_str());
+
+    if (cmd.startsWith("VIB:ON")) {
+        int level = currentVibrationLevel;
+        if (cmd.length() >= 8) level = cmd.substring(7).toInt();
+        startVibration(level);
+    } else if (cmd.startsWith("VIB:OFF")) {
+        stopVibration();
+    } else if (cmd.startsWith("SET:LVL:")) {
+        currentVibrationLevel = constrain(cmd.substring(8).toInt(), 1, 5);
+        Serial.printf("[CONFIG] 진동 세기 설정: %d단계\n", currentVibrationLevel);
+    } else if (cmd == "TARE" || cmd == "CALIB" || cmd.startsWith("CALIB")) {
+        triggerZeroCalibration(); // 1.5초 대기 후 5초간 영점 잡기
+    }
+}
+
+class CommandCallbacks: public BLECharacteristicCallbacks {
+    void onWrite(BLECharacteristic *pCharacteristic) {
+        String rx = pCharacteristic->getValue().c_str();
+        parseCommand(rx);
+    }
+};
+
+// ===================================================================================
+// 6. Setup 초기화
+// ===================================================================================
 void setup() {
     Serial.begin(115200);
     delay(500);
     Serial.println("\n==============================================");
-    Serial.println("[AlignCare] XIAO ESP32-C3 Firmware Starting...");
+    Serial.println("[AlignCare] 스마트 목 자세 교정기 펌웨어 가동");
     Serial.println("==============================================");
 
-    // [1] I2C 고속 모드(400kHz) 초기화 (SRS 1.0.1)
+    // 1. I2C 및 BNO055 초기화
     Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
     Wire.setClock(I2C_FREQ_HZ);
 
-    // [2] BNO055 센서 인식 및 칩 ID(0xA0) 확인 (SRS 1.0.1)
-    Serial.print("[BNO055] 센서 초기화 및 고유 칩 ID 확인 중... ");
+    Serial.print("[BNO055] 센서 연결 확인 중... ");
     if (!bno.begin()) {
-        Serial.println("\n[ERROR] BNO055 센서 인식 실패! I2C 배선 및 0x28 주소를 확인하세요.");
-        while (1) {
-            delay(1000); // 멈춤
-        }
+        Serial.println("실패! 배선과 I2C 주소를 확인하세요.");
+        while (1) { delay(1000); }
     }
-    Serial.println("성공! (Chip ID: 0xA0 확인 완료)");
-
-    // 외부 크리스탈 설정 (더 정밀한 클럭 및 드리프트 최소화 - SRS 1.0.6)
+    Serial.println("성공! (Chip ID: 0xA0)");
     bno.setExtCrystalUse(true);
 
-    // [3] 진동 모터 초기화
+    // 2. 모터 초기화
     initVibrationMotor();
 
-    // [4] BLE 통신 서버 초기화 (SRS 4.0.1)
-    BLEDevice::init("ESP32_Posture");
+    // 3. BLE 초기화
+    BLEDevice::init("AlignCare_Neck");
     pServer = BLEDevice::createServer();
-    pServer->setCallbacks(new MyServerCallbacks());
+    pServer->setCallbacks(new ServerCallbacks());
 
     BLEService *pService = pServer->createService(SERVICE_UUID);
 
-    // 센서 데이터 송신용 특성 (Notify)
     pNotifyCharacteristic = pService->createCharacteristic(
         CHAR_NOTIFY_UUID,
         BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY
     );
     pNotifyCharacteristic->addDescriptor(new BLE2902());
 
-    // PC 제어 명령 수신용 특성 (Write)
     pCommandCharacteristic = pService->createCharacteristic(
         CHAR_COMMAND_UUID,
         BLECharacteristic::PROPERTY_WRITE
@@ -226,88 +266,118 @@ void setup() {
 
     pService->start();
 
-    // BLE 어드버타이징 시작
-    BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
-    pAdvertising->addServiceUUID(SERVICE_UUID);
-    pAdvertising->setScanResponse(true);
-    pAdvertising->setMinPreferred(0x06); // 아이폰/PC 연결 호환성
+    BLEAdvertising *pAdv = BLEDevice::getAdvertising();
+    pAdv->addServiceUUID(SERVICE_UUID);
+    pAdv->setScanResponse(true);
+    pAdv->setMinPreferred(0x06);
     BLEDevice::startAdvertising();
 
-    Serial.println("[BLE] 'ESP32_Posture' BLE Advertising 시작됨. PC 페어링 준비 완료.");
-    lastSampleTime = millis();
+    Serial.println("[BLE] 'AlignCare_Neck' 무선 검색 대기 중...");
+    lastSendTime = millis();
 }
 
-// -----------------------------------------------------------------------------------
-// 8. loop() 주기적 실행 루틴 (100ms 정밀 주기 - SRS 1.0.3)
-// -----------------------------------------------------------------------------------
+// ==========================================
+// 7. Loop 실행 루틴
+// ==========================================
 void loop() {
     unsigned long currentMillis = millis();
 
-    // 100ms 샘플링 주기 검사
-    if (currentMillis - lastSampleTime >= SAMPLING_PERIOD_MS) {
-        lastSampleTime = currentMillis;
+    // 1. 진동 모터 안전 타이머 검사
+    checkVibrationSafety();
 
-        // [SRS 1.0.2] 센서 퓨전 데이터 읽기 속도 측정 (목표: 2ms 이하)
-        unsigned long tStart = micros();
-        sensors_event_t orientationData;
-        bno.getEvent(&orientationData, Adafruit_BNO055::VECTOR_EULER);
-        unsigned long readDurationUs = micros() - tStart;
+    // 2. 100ms 정주기 센싱 및 송신
+    if (currentMillis - lastSendTime >= SEND_INTERVAL_MS) {
+        lastSendTime = currentMillis;
 
-        // 오일러 각 추출 (Pitch: 앞뒤 기울기, Roll: 좌우 기울기)
-        // BNO055 설치 방향에 따라 Y축(Pitch) 각도 활용
-        float rawPitch = orientationData.orientation.y;
+        sensors_event_t event;
+        bno.getEvent(&event, Adafruit_BNO055::VECTOR_EULER);
+        float rawPitch = event.orientation.y;
 
-        // [SRS 3.0.7] 노이즈 필터링 (이동평균 필터)
+        // 노이즈 필터링
         float filteredPitch = applyMovingAverageFilter(rawPitch);
 
-        // 배터리 잔량 측정 (SRS 1.0.4)
-        int batteryPercent = readBatteryPercentage();
-
         // ---------------------------------------------------------------------------
-        // [SRS 4.0.1] BLE Notify 패킷 송신 (20 Bytes 이하 경량 포맷)
-        // 포맷: {"p":14.2,"v":0,"b":95} (Pitch, Vibration, Battery)
+        // [영점 보정 상태 머신: 1.5초 대기 ➔ 5초간 평균 측정]
         // ---------------------------------------------------------------------------
-        char blePacket[32];
-        snprintf(blePacket, sizeof(blePacket), "{\"p\":%.1f,\"v\":%d,\"b\":%d}",
-                 filteredPitch, isVibrating ? 1 : 0, batteryPercent);
+        String calibStatusStr = "IDLE";
 
+        if (calibPhase == CALIB_PREPARING) {
+            calibStatusStr = "WAITING";
+            unsigned long elapsed = currentMillis - calibPhaseStartTime;
+            if (elapsed >= CALIB_PREPARE_MS) {
+                // 1.5초 대기 완료 -> 5초간 측정 시작
+                calibPhase = CALIB_MEASURING;
+                calibPhaseStartTime = currentMillis;
+                calibAccumulatedAngle = 0.0f;
+                calibSampleCount = 0;
+                Serial.println("[CALIB] >>> 1.5초 준비 완료! 5초간 영점 각도 측정 시작 (바른 자세 유지)");
+            }
+        } else if (calibPhase == CALIB_MEASURING) {
+            calibStatusStr = "MEASURING";
+            calibAccumulatedAngle += filteredPitch;
+            calibSampleCount++;
+
+            unsigned long elapsed = currentMillis - calibPhaseStartTime;
+            if (elapsed >= CALIB_DURATION_MS) {
+                // 5초 측정 완료 -> 평균값으로 영점 오프셋 확정
+                if (calibSampleCount > 0) {
+                    zeroOffsetAngle = calibAccumulatedAngle / calibSampleCount;
+                } else {
+                    zeroOffsetAngle = filteredPitch;
+                }
+                calibPhase = CALIB_IDLE;
+                calibStatusStr = "DONE";
+                Serial.printf("[CALIB] ★ 영점 보정 완료! 기준 각도: %.1f° (총 %d회 샘플 평균)\n", 
+                              zeroOffsetAngle, calibSampleCount);
+
+                // 보정 완료 햅틱 피드백: 0.15초 진동 알림
+                startVibration(2);
+                delay(150);
+                stopVibration();
+            }
+        }
+
+        // 상대 각도 계산 (영점 기준)
+        float calibratedPitch = filteredPitch - zeroOffsetAngle;
+
+        int battery = readBatteryPercentage();
+
+        // 저전압 보호 (10% 이하 시 진동 차단)
+        if (battery <= 10 && isVibrating) {
+            stopVibration();
+            Serial.println("[BATTERY] 배터리 부족(<=10%)으로 진동이 제한됩니다.");
+        }
+
+        // 패킷 구성 (JSON)
+        char packet[100];
+        snprintf(packet, sizeof(packet),
+                 "{\"sensorAngle\":%.1f,\"rawAngle\":%.1f,\"battery\":%d,\"vibrating\":%s,\"calib\":\"%s\"}",
+                 calibratedPitch, filteredPitch, battery, isVibrating ? "true" : "false", calibStatusStr.c_str());
+
+        // 무선 BLE Notify 송신
         if (deviceConnected && pNotifyCharacteristic != nullptr) {
-            pNotifyCharacteristic->setValue((uint8_t*)blePacket, strlen(blePacket));
+            pNotifyCharacteristic->setValue((uint8_t*)packet, strlen(packet));
             pNotifyCharacteristic->notify();
         }
 
-        // ---------------------------------------------------------------------------
-        // USB 시리얼 출력 (PC AlignCare 웹앱 호환용 JSON 및 디버그 로그)
-        // 줄바꿈(\n) 포함
-        // ---------------------------------------------------------------------------
-        Serial.printf("{\"sensorAngle\": %.1f, \"vibrationTriggered\": %s, \"battery\": %d}\n",
-                      filteredPitch, isVibrating ? "true" : "false", batteryPercent);
-
-        // 2ms 초과 시 시리얼 경고 (SRS 1.0.2 검증용)
-        if (readDurationUs > 2000) {
-            // Serial.printf("[WARN] Sensor read took %lu us (>2ms)\n", readDurationUs);
-        }
+        // USB 시리얼 출력
+        Serial.println(packet);
     }
 
-    // BLE 연결 끊김 시 재광고(Advertising) 자동 처리 (SRS 4.0.2)
+    // BLE 재연결 관리
     if (!deviceConnected && oldDeviceConnected) {
-        delay(500);
+        delay(300);
         pServer->startAdvertising();
-        Serial.println("[BLE] 연결 해제됨 -> 재연결 광고 재시작");
+        Serial.println("[BLE] 연결 해제 -> 재광고 시작");
         oldDeviceConnected = deviceConnected;
     }
     if (deviceConnected && !oldDeviceConnected) {
         oldDeviceConnected = deviceConnected;
     }
 
-    // USB 시리얼을 통한 수동 테스트 명령 수신 (시리얼 모니터 테스트 지원)
+    // USB 시리얼 수동 테스트 (VIB_ON, VIB_OFF, TARE, CALIB)
     if (Serial.available()) {
         String cmd = Serial.readStringUntil('\n');
-        cmd.trim();
-        if (cmd == "VIB_ON") {
-            startVibration(currentVibrationLevel);
-        } else if (cmd == "VIB_OFF") {
-            stopVibration();
-        }
+        parseCommand(cmd);
     }
 }

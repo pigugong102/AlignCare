@@ -64,9 +64,9 @@ public class PostureStatsService {
                 endTime = LocalDate.now().atTime(LocalTime.MAX);
                 break;
             case "week":
-                // # 최근 7일
-                startTime = now.minusDays(7);
-                endTime = now.plusMinutes(1);
+                // # 최근 7일 (오늘 포함 최근 7일 전체)
+                startTime = LocalDate.now().minusDays(6).atStartOfDay();
+                endTime = LocalDate.now().atTime(LocalTime.MAX);
                 break;
             case "month":
                 // # 최근 30일
@@ -80,6 +80,8 @@ public class PostureStatsService {
 
         PostureStatsProjection projection = postureLogRepository.getStatsByUserIdAndPeriod(targetUserId, startTime, endTime);
         long totalCount = (projection != null && projection.getTotalCount() != null) ? projection.getTotalCount() : 0L;
+
+        List<PostureStatsResponseDto.TrendPointDto> trendPoints = buildTrendPoints(normalizedPeriod, targetUserId);
 
         // # 0건 예외 방어 (로컬이 0건일 때 클라우드 dashboard_stats를 0으로 덮어쓰지 않도록 보호)
         if (totalCount == 0L) {
@@ -97,6 +99,7 @@ public class PostureStatsService {
                     .goodCount(0L)
                     .badCount(0L)
                     .undetectedCount(0L)
+                    .trendPoints(trendPoints)
                     .build();
         }
 
@@ -132,6 +135,7 @@ public class PostureStatsService {
                 .goodCount(goodCount)
                 .badCount(badCount)
                 .undetectedCount(undetectedCount)
+                .trendPoints(trendPoints)
                 .build();
 
         // Firebase Cloud Firestore에 일별/실시간 요약 통계 동기화 (실제 측정 데이터가 있을 때만 반영)
@@ -432,5 +436,119 @@ public class PostureStatsService {
         }
         sb.append(remainingSeconds).append("초");
         return sb.toString();
+    }
+
+
+    // # 기간별(일간, 주간, 월간) 시계열 추이 데이터 생성 (DB 실제 데이터 기반 정밀 집계)
+    private List<PostureStatsResponseDto.TrendPointDto> buildTrendPoints(String normalizedPeriod, String targetUserId) {
+        List<PostureStatsResponseDto.TrendPointDto> points = new ArrayList<>();
+
+        if ("day".equalsIgnoreCase(normalizedPeriod)) {
+            LocalDate today = LocalDate.now();
+
+            // 09시부터 18시까지 각 시간대별 집계 (실제 측정 데이터가 존재하는 시간은 표시하고 없는 시간은 null 처리)
+            for (int h = 9; h <= 18; h++) {
+                String label = String.format("%02d시", h);
+                LocalDateTime hStart = today.atTime(h, 0, 0);
+                LocalDateTime hEnd = today.atTime(h, 59, 59);
+                PostureStatsProjection proj = postureLogRepository.getStatsByUserIdAndPeriod(targetUserId, hStart, hEnd);
+
+                long tot = (proj != null && proj.getTotalCount() != null) ? proj.getTotalCount() : 0L;
+                if (tot > 0) {
+                    long good = proj.getGoodCount() != null ? proj.getGoodCount() : 0L;
+                    long bad = proj.getBadCount() != null ? proj.getBadCount() : 0L;
+                    long valid = good + bad;
+                    double goodRate = valid > 0 ? Math.round((good * 100.0 / valid) * 10.0) / 10.0 : 0.0;
+                    double badRate = valid > 0 ? Math.round((bad * 100.0 / valid) * 10.0) / 10.0 : 0.0;
+                    points.add(PostureStatsResponseDto.TrendPointDto.builder()
+                            .label(label)
+                            .goodRate(goodRate)
+                            .badRate(badRate)
+                            .badCount(bad)
+                            .build());
+                } else {
+                    points.add(PostureStatsResponseDto.TrendPointDto.builder()
+                            .label(label)
+                            .goodRate(null)
+                            .badRate(null)
+                            .badCount(null)
+                            .build());
+                }
+            }
+
+        } else if ("week".equalsIgnoreCase(normalizedPeriod)) {
+            // 최근 7일 (오늘 포함 7일 전부터 오늘까지 순서대로)
+            LocalDate today = LocalDate.now();
+            for (int i = 6; i >= 0; i--) {
+                LocalDate targetDate = today.minusDays(i);
+                String label = targetDate.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.KOREAN);
+                LocalDateTime dStart = targetDate.atStartOfDay();
+                LocalDateTime dEnd = targetDate.atTime(LocalTime.MAX);
+                PostureStatsProjection proj = postureLogRepository.getStatsByUserIdAndPeriod(targetUserId, dStart, dEnd);
+
+                long tot = (proj != null && proj.getTotalCount() != null) ? proj.getTotalCount() : 0L;
+                if (tot > 0) {
+                    long good = proj.getGoodCount() != null ? proj.getGoodCount() : 0L;
+                    long bad = proj.getBadCount() != null ? proj.getBadCount() : 0L;
+                    long valid = good + bad;
+                    double goodRate = valid > 0 ? Math.round((good * 100.0 / valid) * 10.0) / 10.0 : 0.0;
+                    double badRate = valid > 0 ? Math.round((bad * 100.0 / valid) * 10.0) / 10.0 : 0.0;
+                    points.add(PostureStatsResponseDto.TrendPointDto.builder()
+                            .label(label)
+                            .goodRate(goodRate)
+                            .badRate(badRate)
+                            .badCount(bad)
+                            .build());
+                } else {
+                    points.add(PostureStatsResponseDto.TrendPointDto.builder()
+                            .label(label)
+                            .goodRate(null)
+                            .badRate(null)
+                            .badCount(null)
+                            .build());
+                }
+            }
+
+        } else if ("month".equalsIgnoreCase(normalizedPeriod)) {
+            // 최근 30일을 4개 주차로 분할 (1주차, 2주차, 3주차, 4주차)
+            LocalDate today = LocalDate.now();
+            int[][] weekRanges = {
+                    {28, 22},
+                    {21, 15},
+                    {14, 8},
+                    {7, 0}
+            };
+
+            for (int w = 0; w < 4; w++) {
+                String label = (w + 1) + "주차";
+                LocalDateTime wStart = today.minusDays(weekRanges[w][0]).atStartOfDay();
+                LocalDateTime wEnd = today.minusDays(weekRanges[w][1]).atTime(LocalTime.MAX);
+                PostureStatsProjection proj = postureLogRepository.getStatsByUserIdAndPeriod(targetUserId, wStart, wEnd);
+
+                long tot = (proj != null && proj.getTotalCount() != null) ? proj.getTotalCount() : 0L;
+                if (tot > 0) {
+                    long good = proj.getGoodCount() != null ? proj.getGoodCount() : 0L;
+                    long bad = proj.getBadCount() != null ? proj.getBadCount() : 0L;
+                    long valid = good + bad;
+                    double goodRate = valid > 0 ? Math.round((good * 100.0 / valid) * 10.0) / 10.0 : 0.0;
+                    double badRate = valid > 0 ? Math.round((bad * 100.0 / valid) * 10.0) / 10.0 : 0.0;
+                    points.add(PostureStatsResponseDto.TrendPointDto.builder()
+                            .label(label)
+                            .goodRate(goodRate)
+                            .badRate(badRate)
+                            .badCount(bad)
+                            .build());
+                } else {
+                    points.add(PostureStatsResponseDto.TrendPointDto.builder()
+                            .label(label)
+                            .goodRate(null)
+                            .badRate(null)
+                            .badCount(null)
+                            .build());
+                }
+            }
+        }
+
+        return points;
     }
 }

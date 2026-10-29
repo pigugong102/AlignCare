@@ -51,4 +51,18 @@ public class PostureStatsResponseDto {
 
     // # 미인식 건수
     private Long undetectedCount;
+
+    // # 시계열 추이 데이터 (일간 시간대별, 주간 요일별, 월간 주차별)
+    private java.util.List<TrendPointDto> trendPoints;
+
+    @Getter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class TrendPointDto {
+        private String label;
+        private Double goodRate;
+        private Double badRate;
+        private Long badCount;
+    }
 }
