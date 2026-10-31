@@ -245,8 +245,9 @@ void setup() {
     // 2. 모터 초기화
     initVibrationMotor();
 
-    // 3. BLE 초기화
+    // 3. BLE 초기화 (JSON 패킷 잘림 방지를 위해 MTU 185바이트 확장)
     BLEDevice::init("AlignCare_Neck");
+    BLEDevice::setMTU(185);
     pServer = BLEDevice::createServer();
     pServer->setCallbacks(new ServerCallbacks());
 
@@ -260,7 +261,7 @@ void setup() {
 
     pCommandCharacteristic = pService->createCharacteristic(
         CHAR_COMMAND_UUID,
-        BLECharacteristic::PROPERTY_WRITE
+        BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
     );
     pCommandCharacteristic->setCallbacks(new CommandCallbacks());
 

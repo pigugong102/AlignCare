@@ -2198,15 +2198,74 @@
         });
 
         // ==========================================
-        // # ESP32 블루투스 시리얼 연동
+        // # ESP32 무선 BLE (AlignCare_Neck) & 시리얼 통합 연동
         // ==========================================
+        const BLE_SERVICE_UUID = '4fafc201-1fb5-459e-8fcc-c5c9c331914b';
+        const BLE_NOTIFY_UUID  = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
+        const BLE_COMMAND_UUID = 'beb5483e-36e1-4688-b7f5-ea07361b26a9';
+
+        let bleDevice = null;
+        let bleServer = null;
+        let bleNotifyChar = null;
+        let bleCommandChar = null;
+        let bleRxBuffer = '';
+
         let serialPort = null;
         let serialReader = null;
         let isSerialReading = false;
         let badPostureDurationCount = 0;
 
+        function isDeviceConnected() {
+            const bleConnected = !!(bleDevice && bleDevice.gatt && bleDevice.gatt.connected);
+            return bleConnected || !!serialPort;
+        }
+
+        function setBluetoothConnectedUI(connected, deviceName = 'AlignCare_Neck') {
+            const btn = document.getElementById('btToggleBtn');
+            const btnText = document.getElementById('btBtnText');
+            if (connected) {
+                if (btn) btn.className = 'px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-500 bg-blue-600/30 text-blue-300 transition-colors flex items-center gap-1.5 shadow-sm';
+                if (btnText) btnText.innerText = `블루투스 연결됨 (해제)`;
+            } else {
+                if (btn) btn.className = 'px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95';
+                if (btnText) btnText.innerText = '블루투스 기기 연결';
+            }
+        }
+
+        function parseRawSensorPacketString(rawStr) {
+            const trimmed = (rawStr || '').trim();
+            if (!trimmed) return;
+            try {
+                if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+                    const data = JSON.parse(trimmed);
+                    handleIncomingSensorData(data);
+                    return;
+                }
+            } catch (e) {}
+
+            // Key-Value 규격 (PITCH:12.3,ROLL:0.5) 지원
+            if (trimmed.toUpperCase().includes('PITCH:')) {
+                const parts = trimmed.split(',');
+                for (const part of parts) {
+                    const [k, v] = part.split(':');
+                    if (k && k.trim().toUpperCase() === 'PITCH') {
+                        const pitchVal = parseFloat(v);
+                        if (!isNaN(pitchVal)) {
+                            handleIncomingSensorData({ sensorAngle: pitchVal });
+                            return;
+                        }
+                    }
+                }
+            }
+
+            const num = parseFloat(trimmed);
+            if (!isNaN(num)) {
+                handleIncomingSensorData({ sensorAngle: num });
+            }
+        }
+
         async function toggleBluetoothSerial() {
-            if (serialPort) {
+            if (isDeviceConnected()) {
                 await disconnectBluetoothSerial();
             } else {
                 await connectBluetoothSerial();
@@ -2214,33 +2273,131 @@
         }
 
         async function connectBluetoothSerial() {
+            // 1순위: Web Bluetooth API (XIAO ESP32-C3 무선 BLE 'AlignCare_Neck' 직접 연결)
+            if ('bluetooth' in navigator) {
+                try {
+                    bleDevice = await navigator.bluetooth.requestDevice({
+                        filters: [
+                            { name: 'AlignCare_Neck' },
+                            { namePrefix: 'AlignCare' },
+                            { services: [BLE_SERVICE_UUID] }
+                        ],
+                        optionalServices: [BLE_SERVICE_UUID]
+                    });
+
+                    bleDevice.addEventListener('gattserverdisconnected', onBleDisconnected);
+                    bleServer = await bleDevice.gatt.connect();
+                    const service = await bleServer.getPrimaryService(BLE_SERVICE_UUID);
+
+                    bleNotifyChar = await service.getCharacteristic(BLE_NOTIFY_UUID);
+                    await bleNotifyChar.startNotifications();
+                    bleNotifyChar.addEventListener('characteristicvaluechanged', onBleNotificationReceived);
+
+                    try {
+                        bleCommandChar = await service.getCharacteristic(BLE_COMMAND_UUID);
+                    } catch (cmdErr) {
+                        console.warn('BLE 명령 Characteristic 연결 참고:', cmdErr);
+                    }
+
+                    setBluetoothConnectedUI(true, bleDevice.name || 'AlignCare_Neck');
+                    updateBatteryUI(100, true);
+                    showToast(`무선 블루투스(${bleDevice.name || 'AlignCare_Neck'})에 연결되었습니다!`);
+
+                    // 연결 직후 현재 설정된 진동 세기 동기화
+                    const initVibLevel = parseInt(document.getElementById('cfgVibrationLevel')?.value || 3, 10);
+                    setTimeout(() => sendSerialCommand(`SET:LVL:${initVibLevel}`), 300);
+                    return;
+                } catch (bleErr) {
+                    if (bleErr && bleErr.name === 'NotFoundError') {
+                        // 사용자가 BLE 팝업을 취소한 경우 조용히 종료
+                        return;
+                    }
+                    console.warn('Web Bluetooth 연결 실패, 시리얼 포트 연결로 전환 시도:', bleErr);
+                }
+            }
+
+            // 2순위 폴백: Web Serial API (USB 케이블 또는 블루투스 가상 COM 포트)
             if (!('serial' in navigator)) {
-                showToast('현재 브라우저 환경에서 Web Serial API를 지원하지 않습니다. (Edge 또는 Chrome 전용)', 'error');
+                showToast('현재 브라우저에서 블루투스(Web Bluetooth / Web Serial)를 지원하지 않습니다. (Chrome 또는 Edge 권장)', 'error');
                 return;
             }
             try {
-                // 윈도우 등록 블루투스 기기 및 직렬 포트 선택 팝업
                 serialPort = await navigator.serial.requestPort();
                 await serialPort.open({ baudRate: 115200 });
 
-                const btn = document.getElementById('btToggleBtn');
-                const btnText = document.getElementById('btBtnText');
-                if (btn) btn.className = 'px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-500 bg-blue-600/30 text-blue-300 transition-colors flex items-center gap-1.5 shadow-sm';
-                if (btnText) btnText.innerText = '블루투스 연결됨 (해제)';
-                showToast('블루투스 기기에 성공적으로 연결되었습니다!');
+                setBluetoothConnectedUI(true, 'USB/Serial');
+                showToast('블루투스/시리얼 기기에 성공적으로 연결되었습니다!');
 
                 readSerialStream();
                 updateBatteryUI(100, true);
             } catch (err) {
                 if (err.name !== 'NotFoundError') {
-                    console.error('시리얼 포트 연결 오류:', err);
-                    showToast('블루투스 연결 실패: ' + err.message, 'error');
+                    console.error('포트 연결 오류:', err);
+                    showToast('기기 연결 실패: ' + err.message, 'error');
                 }
             }
         }
 
+        function onBleNotificationReceived(event) {
+            const value = event.target.value;
+            if (!value) return;
+            const chunk = new TextDecoder('utf-8').decode(value);
+            const trimmedChunk = chunk.trim();
+
+            // 단일 패킷으로 완전한 JSON이 들어온 경우 즉시 파싱
+            if (trimmedChunk.startsWith('{') && trimmedChunk.endsWith('}')) {
+                parseRawSensorPacketString(trimmedChunk);
+                return;
+            }
+
+            // 분할 패킷 또는 줄바꿈 구분 스트림 처리
+            bleRxBuffer += chunk;
+            if (bleRxBuffer.includes('}')) {
+                const endIdx = bleRxBuffer.lastIndexOf('}');
+                const startIdx = bleRxBuffer.lastIndexOf('{', endIdx);
+                if (startIdx !== -1 && endIdx > startIdx) {
+                    const jsonCandidate = bleRxBuffer.substring(startIdx, endIdx + 1);
+                    bleRxBuffer = bleRxBuffer.substring(endIdx + 1);
+                    parseRawSensorPacketString(jsonCandidate);
+                    return;
+                }
+            }
+            if (bleRxBuffer.includes('\n')) {
+                const lines = bleRxBuffer.split('\n');
+                bleRxBuffer = lines.pop();
+                for (const line of lines) {
+                    parseRawSensorPacketString(line);
+                }
+            }
+        }
+
+        function onBleDisconnected() {
+            bleServer = null;
+            bleNotifyChar = null;
+            bleCommandChar = null;
+            bleRxBuffer = '';
+            setBluetoothConnectedUI(false);
+            updateBatteryUI(null, false);
+            showToast('블루투스 기기 연결이 해제되었습니다.');
+        }
+
         async function disconnectBluetoothSerial() {
             isSerialReading = false;
+            try {
+                if (bleNotifyChar) {
+                    try { await bleNotifyChar.stopNotifications(); } catch (e) {}
+                    bleNotifyChar = null;
+                }
+                if (bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
+                    bleDevice.gatt.disconnect();
+                }
+                bleDevice = null;
+                bleServer = null;
+                bleCommandChar = null;
+            } catch (bleErr) {
+                console.warn('BLE 해제 중 예외:', bleErr);
+            }
+
             try {
                 if (serialReader) {
                     await serialReader.cancel();
@@ -2253,10 +2410,7 @@
             } catch (err) {
                 console.warn('포트 닫기 중 예외:', err);
             }
-            const btn = document.getElementById('btToggleBtn');
-            const btnText = document.getElementById('btBtnText');
-            if (btn) btn.className = 'px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95';
-            if (btnText) btnText.innerText = '블루투스 기기 연결';
+            setBluetoothConnectedUI(false);
             updateBatteryUI(null, false);
             showToast('블루투스 기기 연결이 해제되었습니다.');
         }
@@ -2278,17 +2432,7 @@
                     buffer = lines.pop(); // 남아있는 미완성 청크 유지
 
                     for (const line of lines) {
-                        const trimmed = line.trim();
-                        if (!trimmed) continue;
-                        try {
-                            const data = JSON.parse(trimmed);
-                            handleIncomingSensorData(data);
-                        } catch (e) {
-                            const num = parseFloat(trimmed);
-                            if (!isNaN(num)) {
-                                handleIncomingSensorData({ sensorAngle: num });
-                            }
-                        }
+                        parseRawSensorPacketString(line);
                     }
                 }
             } catch (err) {
@@ -2299,14 +2443,37 @@
         }
 
         async function sendSerialCommand(cmd) {
+            const cleanCmd = cmd.trim();
+            // 1) 무선 BLE GATT Characteristic으로 명령 전송
+            if (bleCommandChar && bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
+                try {
+                    const encoded = new TextEncoder().encode(cleanCmd);
+                    if (typeof bleCommandChar.writeValueWithoutResponse === 'function') {
+                        await bleCommandChar.writeValueWithoutResponse(encoded);
+                    } else {
+                        await bleCommandChar.writeValue(encoded);
+                    }
+                    return;
+                } catch (bleWriteErr) {
+                    try {
+                        const encoded = new TextEncoder().encode(cleanCmd);
+                        await bleCommandChar.writeValue(encoded);
+                        return;
+                    } catch (e2) {
+                        console.warn('BLE 명령 전송 실패:', e2);
+                    }
+                }
+            }
+
+            // 2) USB/Serial 포트로 명령 전송
             if (!serialPort || !serialPort.writable) return;
             try {
                 const writer = serialPort.writable.getWriter();
-                const encoded = new TextEncoder().encode(cmd.trim() + '\n');
+                const encoded = new TextEncoder().encode(cleanCmd + '\n');
                 await writer.write(encoded);
                 writer.releaseLock();
             } catch (e) {
-                console.warn('명령 전송 실패:', e);
+                console.warn('시리얼 명령 전송 실패:', e);
             }
         }
 
@@ -3107,6 +3274,7 @@
             if (hiddenInput) hiddenInput.value = numVal;
             updateAllConfigHighlights();
             sendVisionControl({ action: 'set_config', vibrationLevel: numVal });
+            sendSerialCommand(`SET:LVL:${numVal}`);
             if (autoSave) {
                 persistCurrentConfigQuietly(`진동 강도가 ${numVal}단계로 설정되었습니다.`);
             }
