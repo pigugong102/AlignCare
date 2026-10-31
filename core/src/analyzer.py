@@ -186,28 +186,30 @@ class PostureAnalyzer:
         if not landmarks_data.get('is_tracking_ok'):
             self._abort_calibration_on_undetected(curr_time)
             self.buffer.reset_on_undetected()
+            undet_color = (0, 0, 255) if self.buffer.was_bad_before_undetected else (0, 165, 255)
             status_texts = [
                 "SCORE: --.- pt (Undetected)",
                 f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
-                "STATUS: UNDETECTED",
+                "STATUS: BAD (Out of Frame)" if self.buffer.was_bad_before_undetected else "STATUS: UNDETECTED",
                 "Adjust Body: Tracking Low"
             ]
             if self.calib_banner_msg and curr_time < self.calib_banner_expire:
                 status_texts.append(self.calib_banner_msg)
-            return None, None, False, status_texts, (0, 165, 255)
+            return None, None, False, status_texts, undet_color
             
         if landmarks_data.get('is_out_of_bounds'):
             self._abort_calibration_on_undetected(curr_time)
             self.buffer.reset_on_undetected()
+            undet_color = (0, 0, 255) if self.buffer.was_bad_before_undetected else (0, 165, 255)
             status_texts = [
                 "SCORE: --.- pt (Undetected)",
                 f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
-                "STATUS: UNDETECTED",
+                "STATUS: BAD (Out of Bounds)" if self.buffer.was_bad_before_undetected else "STATUS: UNDETECTED",
                 "Position: Adjust Cam or Step Back"
             ]
             if self.calib_banner_msg and curr_time < self.calib_banner_expire:
                 status_texts.append(self.calib_banner_msg)
-            return None, None, False, status_texts, (0, 165, 255)
+            return None, None, False, status_texts, undet_color
             
         raw = landmarks_data['metrics_raw']
         

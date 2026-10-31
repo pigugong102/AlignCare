@@ -158,6 +158,8 @@ class PostureStateBuffer:
         self.timers: Dict[str, Optional[float]] = {m: None for m in self.METRICS}
         self.elapsed: Dict[str, float] = {m: 0.0 for m in self.METRICS}
         self.states: Dict[str, str] = {m: 'NORMAL' for m in self.METRICS}
+        # BAD 상태에서 화면 밖(UNDETECTED)으로 나갔다 돌아왔을 때 WARNING으로 강등되지 않도록 보존하는 플래그
+        self.was_bad_before_undetected: bool = False
 
     def set_buffer_duration(self, seconds: float) -> None:
         """버퍼 지속 시간 설정 (1.0 ~ 60.0초)"""
@@ -170,13 +172,27 @@ class PostureStateBuffer:
             self.timers[m] = None
             self.elapsed[m] = 0.0
             self.states[m] = 'NORMAL'
+        self.was_bad_before_undetected = False
 
     def reset_on_undetected(self) -> None:
         """
         화면 미인식(UNDETECTED) 또는 이탈 시 호출:
-        진행 중이던 WARNING 버퍼 타이머를 즉시 초기화하여 부재 중 BAD로 잘못 전이되지 않도록 방지
+        - 진행 중이던 'WARNING'(3초 미만) 버퍼 타이머는 초기화하여 부재 중 BAD로 잘못 전이되지 않도록 방지.
+        - 이미 'BAD'로 확정된 상태였다면 이를 기억하여, 화면 복귀 시 여전히 불량 자세일 경우
+          'WARNING'(주황)으로 강등되지 않고 즉시 'BAD'(빨강)를 유지하도록 보존.
         """
-        self.reset()
+        if any(self.states[m] == 'BAD' for m in self.METRICS):
+            self.was_bad_before_undetected = True
+
+        for m in self.METRICS:
+            if self.states[m] == 'BAD':
+                # 이미 BAD였던 지표는 BAD 상태와 최소 버퍼 시간을 유지 (타이머 기준점만 정지 상태로 보존)
+                self.elapsed[m] = max(self.elapsed[m], self.buffer_duration)
+                self.timers[m] = None
+            else:
+                self.timers[m] = None
+                self.elapsed[m] = 0.0
+                self.states[m] = 'NORMAL'
 
     def update(
         self,
@@ -206,23 +222,36 @@ class PostureStateBuffer:
         results: Dict[str, Dict[str, Union[str, float]]] = {}
         duration_threshold = self.buffer_duration
 
+        # 화면 복귀 시 모든 지표가 정상이면 이전 BAD 보존 플래그 해제
+        if len(active_set) == 0:
+            self.was_bad_before_undetected = False
+
         for metric in self.METRICS:
             is_active = metric in active_set
 
             if is_active:
                 # 불량 자세 감지됨
-                if self.timers[metric] is None:
-                    # 최초 불량 감지 시점 기록
-                    self.timers[metric] = curr_time
-                    self.elapsed[metric] = 0.0
-                else:
-                    self.elapsed[metric] = max(0.0, curr_time - self.timers[metric])
-
-                # 버퍼 시간 초과 여부에 따라 3단계 상태 전이 (NORMAL -> WARNING -> BAD)
-                if self.elapsed[metric] >= duration_threshold:
+                if self.states[metric] == 'BAD' or self.was_bad_before_undetected:
+                    # 이전에 이미 BAD 상태였다가 화면 밖으로 나갔다 돌아왔는데 여전히 불량 자세인 경우 -> 즉시 BAD 유지
+                    if self.timers[metric] is None:
+                        self.elapsed[metric] = max(self.elapsed[metric], duration_threshold)
+                        self.timers[metric] = curr_time - self.elapsed[metric]
+                    else:
+                        self.elapsed[metric] = max(duration_threshold, curr_time - self.timers[metric])
                     self.states[metric] = 'BAD'
                 else:
-                    self.states[metric] = 'WARNING'
+                    if self.timers[metric] is None:
+                        # 최초 불량 감지 시점 기록
+                        self.timers[metric] = curr_time
+                        self.elapsed[metric] = 0.0
+                    else:
+                        self.elapsed[metric] = max(0.0, curr_time - self.timers[metric])
+
+                    # 버퍼 시간 초과 여부에 따라 3단계 상태 전이 (NORMAL -> WARNING -> BAD)
+                    if self.elapsed[metric] >= duration_threshold:
+                        self.states[metric] = 'BAD'
+                    else:
+                        self.states[metric] = 'WARNING'
             else:
                 # 정자세로 복귀 -> 즉시 타이머 리셋 및 'NORMAL' 복귀
                 self.timers[metric] = None
@@ -235,6 +264,10 @@ class PostureStateBuffer:
                 'display_name': self.DISPLAY_NAMES.get(metric, metric),
                 'code': self.CODE_NAMES.get(metric, metric)
             }
+
+        # 복귀 첫 프레임에서 활성 불량 지표들을 BAD로 복원 완료했으면 플래그 정리
+        if self.was_bad_before_undetected and len(active_set) > 0:
+            self.was_bad_before_undetected = False
 
         # 구 키 하위 호환 매핑
         results['screen_close'] = results['trunk_flexion']
