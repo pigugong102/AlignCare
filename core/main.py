@@ -61,7 +61,11 @@ def main():
             "isCalibrated": (analyzer.calib_state == 'DONE'),
             "sensitivity": analyzer.config.sensitivity,
             "bufferDuration": analyzer.config.buffer_duration,
-            "vibrationLevel": sender.default_vibration_level if sender else 3
+            "vibrationLevel": sender.default_vibration_level if sender else 3,
+            "visionProtruded": analyzer.latest_vision_protruded,
+            "visionAngle": round(analyzer.latest_vision_angle, 1),
+            "crossVerifiedPosture": analyzer.latest_cross_verified_posture,
+            "confirmedIssues": analyzer.buffer.get_confirmed_bad_issues()
         }
 
     def handle_web_control(data: dict):
@@ -88,6 +92,11 @@ def main():
                 sender.set_vibration_level(data["vibrationLevel"])
             if "userId" in data and data["userId"] and sender is not None:
                 sender.set_user_id(str(data["userId"]))
+        elif action == "sensor_update":
+            analyzer.update_external_sensor(
+                data.get("sensorPitch"),
+                data.get("pitchThreshold", 15.0)
+            )
         return get_engine_state()
 
     # 2. 웹 앱(index.html) 실시간 화면 표출 및 원격 제어를 위한 Flask MJPEG 스트리밍 서버 (포트 28080)

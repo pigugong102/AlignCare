@@ -2496,10 +2496,39 @@
             // 영점 보정 적용 각도
             const calibratedAngle = (currentSensorAngle !== null) ? (currentSensorAngle - zeroOffsetAngle) : 0.0;
 
-            if (calibratedAngle > threshold) {
+            // 파이썬 비전 엔진(포트 28080)과 실시간 센서 Pitch 동기화 및 비전 전방 돌출 상태 조회 (비동기 논블로킹)
+            if (isWebcamStreaming) {
+                sendVisionControl({
+                    action: 'sensor_update',
+                    sensorPitch: calibratedAngle,
+                    pitchThreshold: threshold
+                }).then(visionState => {
+                    if (visionState) {
+                        latestVisionProtruded = Boolean(visionState.visionProtruded);
+                        if (typeof visionState.visionAngle === 'number') {
+                            currentVisionAngle = visionState.visionAngle;
+                        }
+                    }
+                }).catch(() => {});
+            }
+
+            // [비전-센서 교차검증 판정 로직]
+            // 1) 비전 전방 돌출 감지 + 센서 Pitch < 임계각도 -> 순수 거북목(TURTLE_NECK)
+            // 2) 센서 Pitch >= 임계각도 -> 허리/등 굽힘(BENT_BACK)
+            // 3) 둘 다 정상 -> 정자세(NORMAL)
+            const isBackBent = Math.abs(calibratedAngle) >= threshold;
+            const isVisionForward = isWebcamStreaming && latestVisionProtruded;
+
+            if (isVisionForward && !isBackBent) {
+                currentPostureType = 'TURTLE_NECK';
+                currentStatus = 'BAD';
+                badPostureDurationCount++;
+            } else if (isBackBent) {
+                currentPostureType = 'BENT_BACK';
                 currentStatus = 'BAD';
                 badPostureDurationCount++;
             } else {
+                currentPostureType = 'NORMAL';
                 currentStatus = 'GOOD';
                 badPostureDurationCount = 0;
             }
@@ -2556,6 +2585,8 @@
         let currentVisionAngle = null;
         let currentSensorAngle = null;
         let currentStatus = 'GOOD';
+        let currentPostureType = 'NORMAL'; // 'NORMAL' | 'TURTLE_NECK' | 'BENT_BACK'
+        let latestVisionProtruded = false;
         let currentVibration = false;
 
         // # 5초 비전 + 센서 영점 보정 (파이썬 엔진 연동)
@@ -2658,7 +2689,7 @@
                     textElem.innerText = '바른 자세';
                 } else if (currentStatus === 'BAD') {
                     badge.className = 'px-3 py-1 rounded-lg text-xs font-medium bg-rose-600 text-white backdrop-blur-md shadow-sm border border-rose-500/30 flex items-center gap-1.5';
-                    textElem.innerText = '거북목 주의';
+                    textElem.innerText = (currentPostureType === 'BENT_BACK') ? '허리/등 굽힘 주의' : '거북목 주의';
                 } else {
                     badge.className = 'px-3 py-1 rounded-lg text-xs font-medium bg-zinc-800 text-zinc-300 backdrop-blur-md shadow-sm border border-zinc-700 flex items-center gap-1.5';
                     textElem.innerText = '미인식';

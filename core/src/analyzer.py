@@ -33,6 +33,14 @@ class PostureAnalyzer:
             alpha=SCORE_SMOOTHING_ALPHA,
             thresholds=self.config.get_all_thresholds()
         )
+
+        # 4. 외부 블루투스 센서(등 Pitch 각도) 연동 및 비전-센서 교차검증 상태
+        self.external_sensor_pitch = None
+        self.external_sensor_updated_at = 0.0
+        self.back_pitch_threshold = 15.0
+        self.latest_vision_protruded = False
+        self.latest_vision_angle = 0.0
+        self.latest_cross_verified_posture = 'NORMAL'
         
     @staticmethod
     def _check_calibration_stability(samples, threshold=CALIB_MOTION_THRESHOLD):
@@ -113,6 +121,20 @@ class PostureAnalyzer:
         self.buffer.reset()
         self.scorer.reset()
         print(f"[캘리브레이션] 영점 설정 시작: {READY_DURATION}초 준비 후 {CALIB_DURATION}초간 안정성 검증 데이터를 수집합니다.")
+
+    def update_external_sensor(self, sensor_pitch, pitch_threshold=15.0):
+        """웹 UI(블루투스 BLE/Serial)에서 수신된 실시간 등 센서 Pitch 각도 주입"""
+        if sensor_pitch is not None:
+            try:
+                self.external_sensor_pitch = float(sensor_pitch)
+                self.external_sensor_updated_at = time.time()
+            except (ValueError, TypeError):
+                pass
+        if pitch_threshold is not None:
+            try:
+                self.back_pitch_threshold = float(pitch_threshold)
+            except (ValueError, TypeError):
+                pass
 
     def reset_calibration(self):
         """영점 기준값 초기화 (IDLE 상태로 복원)"""
@@ -344,10 +366,49 @@ class PostureAnalyzer:
                 
                 # 민감도 프리셋 임계치를 기준으로 순수 감지 여부 판정
                 raw_detected = []
-                if scale_diff > self.config.get_threshold('trunk_flexion'):
-                    raw_detected.append('trunk_flexion')
-                if neck_diff < self.config.get_threshold('turtle_neck'):
-                    raw_detected.append('turtle_neck')
+                is_vision_protruded = (
+                    scale_diff > self.config.get_threshold('trunk_flexion')
+                    or neck_diff < self.config.get_threshold('turtle_neck')
+                )
+                self.latest_vision_protruded = bool(is_vision_protruded)
+                self.latest_vision_angle = max(0.0, float(scale_diff) * 0.8 + max(0.0, -float(neck_diff)) * 0.5)
+
+                sensor_active = (
+                    self.external_sensor_pitch is not None
+                    and (curr_time - self.external_sensor_updated_at) < 3.0
+                )
+
+                if sensor_active:
+                    # [비전-센서 교차검증(Cross-Verification) 적용]
+                    is_back_bent = abs(self.external_sensor_pitch) >= self.back_pitch_threshold
+                    if is_vision_protruded:
+                        if not is_back_bent:
+                            # 등 각도는 정상이므로 순수 거북목(TURTLE_NECK)으로 판정
+                            raw_detected.append('turtle_neck')
+                            self.latest_cross_verified_posture = 'TURTLE_NECK'
+                        else:
+                            # 등/척추 자체가 앞으로 기울어진 것이므로 허리/등 굽힘(BENT_BACK)으로 분리 판정
+                            raw_detected.append('trunk_flexion')
+                            self.latest_cross_verified_posture = 'BENT_BACK'
+                    else:
+                        if is_back_bent:
+                            raw_detected.append('trunk_flexion')
+                            self.latest_cross_verified_posture = 'BENT_BACK'
+                        else:
+                            self.latest_cross_verified_posture = 'NORMAL'
+                else:
+                    # 센서 미연결 시 기존 비전 단독 4대 지표 판정 수행
+                    if scale_diff > self.config.get_threshold('trunk_flexion'):
+                        raw_detected.append('trunk_flexion')
+                    if neck_diff < self.config.get_threshold('turtle_neck'):
+                        raw_detected.append('turtle_neck')
+                    if 'turtle_neck' in raw_detected:
+                        self.latest_cross_verified_posture = 'TURTLE_NECK'
+                    elif 'trunk_flexion' in raw_detected:
+                        self.latest_cross_verified_posture = 'BENT_BACK'
+                    else:
+                        self.latest_cross_verified_posture = 'NORMAL'
+
                 if sh_diff < self.config.get_threshold('round_shoulder'):
                     raw_detected.append('round_shoulder')
                 if tilt_ratio > self.config.get_threshold('shoulder_asymmetry'):
