@@ -1,4 +1,5 @@
 import sys
+import json
 import time
 import random
 import threading
@@ -7,11 +8,10 @@ from typing import Tuple
 
 # Windows 콘솔 UTF-8 입출력 인코딩 보장 (단독 실행 시 한글 깨짐 방지)
 if sys.platform.startswith("win"):
-    import io
-    if hasattr(sys.stdout, "buffer"):
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace", line_buffering=True)
-    if hasattr(sys.stderr, "buffer"):
-        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace", line_buffering=True)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 
 class SensorInterface(ABC):
@@ -43,7 +43,9 @@ class SensorInterface(ABC):
     @staticmethod
     def parse_packet(packet_bytes: bytes) -> Tuple[float, float]:
         """
-        블루투스/시리얼 하드웨어 규격 바이트 패킷(b"PITCH:<값>,ROLL:<값>\\n")을 파싱하여 (pitch, roll) 튜플로 반환.
+        블루투스/시리얼 하드웨어 바이트 패킷을 파싱하여 (pitch, roll) 튜플로 반환.
+        - 규격 1 (Key-Value): b"PITCH:<값>,ROLL:<값>\\n"
+        - 규격 2 (ESP32 펌웨어 JSON): b'{"sensorAngle":<값>,"rawAngle":<값>,...}\\n'
         패킷 깨짐, 디코딩 오류, 키 누락 등 예외 발생 시 안전하게 (0.0, 0.0)을 반환합니다.
         """
         try:
@@ -54,6 +56,18 @@ class SensorInterface(ABC):
             if not decoded:
                 return 0.0, 0.0
 
+            # 1) 실제 ESP32 아두이노 펌웨어(esp32_bluetooth_posture.ino)의 JSON 패킷 호환 지원
+            if decoded.startswith("{") and decoded.endswith("}"):
+                data = json.loads(decoded)
+                if "sensorAngle" in data:
+                    pitch = float(data["sensorAngle"])
+                    roll = float(data.get("rollAngle", 0.0))
+                    return pitch, roll
+                if "p" in data:
+                    return float(data["p"]), float(data.get("r", 0.0))
+                return 0.0, 0.0
+
+            # 2) 표준 Key-Value 패킷 (b"PITCH:<값>,ROLL:<값>\n") 파싱
             parsed_values = {}
             for part in decoded.split(","):
                 if ":" not in part:
@@ -69,6 +83,10 @@ class SensorInterface(ABC):
             return pitch, roll
         except Exception:
             return 0.0, 0.0
+
+
+# 모듈 레벨 유틸리티 별칭
+parse_packet = SensorInterface.parse_packet
 
 
 class MockSensorDevice(SensorInterface):
@@ -172,22 +190,28 @@ class MockSensorDevice(SensorInterface):
 
 class RealBleSensorDevice(SensorInterface):
     """
-    ESP32 블루투스(BLE / Bluetooth SPP 가상 시리얼 포트) 실물 하드웨어 연동 클래스.
-    추후 실물 입고 시 포트(예: 'COM5') 또는 BLE MAC 주소만 지정하면
-    MockSensorDevice와 100% 동일한 규격으로 블루투스 패킷을 실시간 수신·파싱합니다.
+    ESP32 블루투스(BLE / USB·Bluetooth 시리얼 포트) 실물 하드웨어 연동 클래스.
+    팀원이 구현한 아두이노 펌웨어(arduino/esp32_bluetooth_posture.ino)의 BLE UUID 및
+    JSON 패킷/진동 명령(VIB:ON, VIB:OFF)과 100% 호환됩니다.
     """
+
+    SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
+    CHAR_NOTIFY_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8"
+    CHAR_COMMAND_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a9"
 
     def __init__(
         self,
         port: str = "COM3",
         baudrate: int = 115200,
         ble_address: str | None = None,
-        ble_notify_uuid: str = "0000ffe1-0000-1000-8000-00805f9b34fb",
+        ble_notify_uuid: str = CHAR_NOTIFY_UUID,
+        ble_command_uuid: str = CHAR_COMMAND_UUID,
     ):
         self.port = port
         self.baudrate = baudrate
         self.ble_address = ble_address
         self.ble_notify_uuid = ble_notify_uuid
+        self.ble_command_uuid = ble_command_uuid
 
         self._lock = threading.Lock()
         self._latest_pitch: float = 0.0
@@ -204,14 +228,14 @@ class RealBleSensorDevice(SensorInterface):
             return
         self._running = True
 
-        # Windows Bluetooth SPP(가상 COM 포트) 연결 시도 (pyserial 설치 및 기기 페어링 시 즉시 활성화)
+        # Windows USB/Bluetooth 시리얼(COM 포트) 연결 시도
         try:
             import serial  # type: ignore
             self._serial_conn = serial.Serial(self.port, self.baudrate, timeout=0.1)
-            print(f"[RealBleSensorDevice] 블루투스 시리얼 포트({self.port}, {self.baudrate}bps) 연결 성공!")
+            print(f"[RealBleSensorDevice] ESP32 시리얼 포트({self.port}, {self.baudrate}bps) 연결 성공!")
         except Exception as e:
             self._serial_conn = None
-            print(f"[RealBleSensorDevice] 실물 블루투스 센서 대기 모드 시작 (Port: {self.port}, BLE: {self.ble_address or 'SPP'}, 상태: 기기 미연결 - {e})")
+            print(f"[RealBleSensorDevice] 실물 블루투스 센서 대기 모드 시작 (Port: {self.port}, BLE: {self.ble_address or 'AlignCare_Neck'}, 상태: 기기 미연결 - {e})")
 
         self._worker_thread = threading.Thread(target=self._receive_loop, name="RealBleSensorWorker", daemon=True)
         self._worker_thread.start()
@@ -248,10 +272,11 @@ class RealBleSensorDevice(SensorInterface):
         with self._lock:
             self.motor_active = bool(activate)
 
-        cmd_bytes = b"VIB:1\n" if self.motor_active else b"VIB:0\n"
+        # 아두이노 펌웨어(esp32_bluetooth_posture.ino)의 parseCommand("VIB:ON" / "VIB:OFF") 규격으로 전송
+        hw_cmd_bytes = b"VIB:ON\n" if self.motor_active else b"VIB:OFF\n"
         if self._serial_conn is not None and getattr(self._serial_conn, "is_open", False):
             try:
-                self._serial_conn.write(cmd_bytes)
+                self._serial_conn.write(hw_cmd_bytes)
                 self._serial_conn.flush()
             except Exception:
                 pass
@@ -262,7 +287,7 @@ class RealBleSensorDevice(SensorInterface):
             print("[MCU Command] VIB:0 (진동 정지)")
 
     def _receive_loop(self) -> None:
-        """블루투스 시리얼(SPP) 바이트 스트림 실시간 수신 및 parse_packet 파싱 루프"""
+        """블루투스/USB 시리얼 바이트 스트림 실시간 수신 및 parse_packet 파싱 루프"""
         while self._running:
             if self._serial_conn is not None and getattr(self._serial_conn, "is_open", False):
                 try:
@@ -313,8 +338,10 @@ if __name__ == "__main__":
     time.sleep(0.15)
     pitch, roll = sensor.get_latest_angles()
     corrupted_result = MockSensorDevice.parse_packet(b"BROKEN_PACKET_DATA\xff\xfe\n")
+    esp32_json_result = MockSensorDevice.parse_packet(b'{"sensorAngle":19.4,"rawAngle":19.4,"battery":95,"vibrating":false,"calib":"IDLE"}\n')
     print(f"  - NOISY 수신 샘플 : Pitch = {pitch:+6.2f}°, Roll = {roll:+6.2f}°")
     print(f"  - 깨진 패킷 파싱 결과: {corrupted_result} (크래시 없이 (0.0, 0.0) 안전 반환)")
+    print(f"  - ESP32 펌웨어 JSON 패킷 파싱 결과: {esp32_json_result}")
 
     # 4) 진동 명령(activate=True) 전송 후 정지 명령(activate=False) 전송 로그 확인
     print("\n[검증 3] 모터 진동 제어 명령(On/Off) 송신 확인:")
