@@ -669,7 +669,7 @@
                                 <i class="fa-solid fa-video text-xs"></i>
                                 <span id="webcamBtnText">카메라 켜기</span>
                             </button>
-                            <button id="btToggleBtn" onclick="toggleBluetoothSerial()" class="px-3.5 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95" title="ESP32 블루투스 기기 연결">
+                            <button id="btToggleBtn" onclick="toggleBluetoothSerial()" class="px-3.5 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95" title="블루투스 기기 연결">
                                 <i class="fa-brands fa-bluetooth-b text-blue-400"></i>
                                 <span id="btBtnText">블루투스 기기 연결</span>
                             </button>
@@ -2198,7 +2198,7 @@
         });
 
         // ==========================================
-        // # ESP32 블루투스 시리얼 & 가상 센서 연동
+        // # ESP32 블루투스 시리얼 연동
         // ==========================================
         let serialPort = null;
         let serialReader = null;
@@ -2219,15 +2219,15 @@
                 return;
             }
             try {
-                // # 윈도우 블루투스 COM 포트 선택 팝업
+                // 윈도우 등록 블루투스 기기 및 직렬 포트 선택 팝업
                 serialPort = await navigator.serial.requestPort();
                 await serialPort.open({ baudRate: 115200 });
 
                 const btn = document.getElementById('btToggleBtn');
                 const btnText = document.getElementById('btBtnText');
-                btn.className = 'px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-500 bg-blue-600/30 text-blue-300 transition-colors flex items-center gap-1.5 shadow-sm';
-                btnText.innerText = '블루투스 기기 연결됨 (해제)';
-                showToast('ESP32 블루투스 기기에 연결되었습니다!');
+                if (btn) btn.className = 'px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-500 bg-blue-600/30 text-blue-300 transition-colors flex items-center gap-1.5 shadow-sm';
+                if (btnText) btnText.innerText = '블루투스 연결됨 (해제)';
+                showToast('블루투스 기기에 성공적으로 연결되었습니다!');
 
                 readSerialStream();
                 updateBatteryUI(100, true);
@@ -2255,8 +2255,8 @@
             }
             const btn = document.getElementById('btToggleBtn');
             const btnText = document.getElementById('btBtnText');
-            btn.className = 'px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95';
-            btnText.innerText = '블루투스 기기 연결';
+            if (btn) btn.className = 'px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95';
+            if (btnText) btnText.innerText = '블루투스 기기 연결';
             updateBatteryUI(null, false);
             showToast('블루투스 기기 연결이 해제되었습니다.');
         }
@@ -2298,7 +2298,7 @@
             }
         }
 
-                async function sendSerialCommand(cmd) {
+        async function sendSerialCommand(cmd) {
             if (!serialPort || !serialPort.writable) return;
             try {
                 const writer = serialPort.writable.getWriter();
@@ -2306,7 +2306,7 @@
                 await writer.write(encoded);
                 writer.releaseLock();
             } catch (e) {
-                console.warn('시리얼 명령 전송 실패:', e);
+                console.warn('명령 전송 실패:', e);
             }
         }
 
@@ -2340,9 +2340,9 @@
             const prevVibration = currentVibration;
             currentVibration = badPostureDurationCount >= (durationSec * 10);
 
-            // 실제 하드웨어(ESP32) 진동 모터 On/Off 명령 전송 (엣지 트리거)
+            // 실제 하드웨어(ESP32) 진동 모터 On/Off 무선 블루투스 명령 전송 (엣지 트리거)
             if (currentVibration && !prevVibration) {
-                sendSerialCommand(VIB:ON:);
+                sendSerialCommand(`VIB:ON:${vibLevel}`);
             } else if (!currentVibration && prevVibration) {
                 sendSerialCommand('VIB:OFF');
             }

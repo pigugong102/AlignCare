@@ -14,7 +14,7 @@
  * 2. [자세 센싱] BNO055 내장 퓨전 오일러 각(Pitch) 판독 + 5구간 이동평균 필터
  * 3. [안전 햅틱 진동] 1~5단계 PWM 진동 + 최대 구동 시간 자동 차단 타이머 (2.5초 강제 OFF)
  * 4. [배터리 보호] Li-Po 분압 계측 + 10% 이하 과방전 보호
- * 5. [양방향 통신] BLE(Notify/Write) 및 USB 시리얼 동시 지원
+ * 5. [양방향 통신] BLE(Notify/Write) 100% 무선 블루투스 연결 (기기명: AlignCare_Neck)
  * 
  * [배선 가이드 (XIAO ESP32-C3 기준)]
  * - BNO055 SDA : GPIO 6 (일반 ESP32: GPIO 21)
@@ -269,6 +269,17 @@ void setup() {
     BLEAdvertising *pAdv = BLEDevice::getAdvertising();
     pAdv->addServiceUUID(SERVICE_UUID);
     pAdv->setScanResponse(true);
+
+    // 광고 패킷에 기기 이름(AlignCare_Neck)을 확실하게 포함 (브라우저에서 MAC 주소나 알 수 없는 기기로 뜨는 현상 방지)
+    BLEAdvertisementData oAdvertisementData;
+    oAdvertisementData.setName("AlignCare_Neck");
+    oAdvertisementData.setPartialServices(BLEUUID(SERVICE_UUID));
+    pAdv->setAdvertisementData(oAdvertisementData);
+
+    BLEAdvertisementData oScanResponseData;
+    oScanResponseData.setName("AlignCare_Neck");
+    pAdv->setScanResponseData(oScanResponseData);
+
     pAdv->setMinPreferred(0x06);
     BLEDevice::startAdvertising();
 
