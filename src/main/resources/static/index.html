@@ -2298,6 +2298,18 @@
             }
         }
 
+                async function sendSerialCommand(cmd) {
+            if (!serialPort || !serialPort.writable) return;
+            try {
+                const writer = serialPort.writable.getWriter();
+                const encoded = new TextEncoder().encode(cmd.trim() + '\n');
+                await writer.write(encoded);
+                writer.releaseLock();
+            } catch (e) {
+                console.warn('시리얼 명령 전송 실패:', e);
+            }
+        }
+
         // # 수신된 센서 데이터 처리 및 DB 자동 저장
         async function handleIncomingSensorData(data) {
             if (data.sensorAngle !== undefined && data.sensorAngle !== null) {
@@ -2325,7 +2337,15 @@
                 badPostureDurationCount = 0;
             }
 
-            currentVibration = badPostureDurationCount >= durationSec;
+            const prevVibration = currentVibration;
+            currentVibration = badPostureDurationCount >= (durationSec * 10);
+
+            // 실제 하드웨어(ESP32) 진동 모터 On/Off 명령 전송 (엣지 트리거)
+            if (currentVibration && !prevVibration) {
+                sendSerialCommand(VIB:ON:);
+            } else if (!currentVibration && prevVibration) {
+                sendSerialCommand('VIB:OFF');
+            }
 
             // UI 실시간 반영
             syncAnglesToOverlay();
@@ -2376,8 +2396,9 @@
             if (isCalibrating) return;
             isCalibrating = true;
 
-            // 파이썬 비전 엔진(analyzer.py)에도 즉시 영점 캘리브레이션('c' 키 동일) 요청 전송
+            // 파이썬 비전 엔진(analyzer.py) 및 ESP32 하드웨어에 즉시 영점 캘리브레이션 요청 전송
             sendVisionControl({ action: 'calibrate' });
+            sendSerialCommand('CALIB');
 
             const modal = document.getElementById('calibrationModalOverlay');
             const countdownNum = document.getElementById('calibCountdownNum');
