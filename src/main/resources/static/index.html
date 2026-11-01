@@ -688,10 +688,10 @@
                         <!-- # 카메라 꺼짐 안내 -->
                         <div id="cameraPlaceholder" class="flex flex-col items-center justify-center text-center p-8 text-zinc-500">
                             <div class="w-14 h-14 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 mb-3 text-2xl shadow-inner">
-                                <i class="fa-solid fa-video-slash"></i>
+                                <i id="cameraPlaceholderIcon" class="fa-solid fa-video-slash"></i>
                             </div>
-                            <p class="text-sm font-semibold text-zinc-300">카메라가 꺼져 있습니다</p>
-                            <p class="text-xs text-zinc-500 mt-1 max-w-md">상단의 <span class="text-zinc-300 font-medium">[카메라 켜기]</span>를 누르면 파이썬 스트리밍 서버(포트 28080)의 영상을 실시간으로 수신합니다.</p>
+                            <p id="cameraPlaceholderTitle" class="text-sm font-semibold text-zinc-300">카메라가 꺼져 있습니다</p>
+                            <p id="cameraPlaceholderDesc" class="text-xs text-zinc-500 mt-1 max-w-md hidden"></p>
                         </div>
 
                         <!-- # 영점 보정 카운트다운 (1.5초 준비 대기 후 5초 측정 표시) -->
@@ -1024,7 +1024,7 @@
                                 <i class="fa-solid fa-sliders text-blue-400 text-xs"></i>
                                 <span>자세 교정 및 알림 설정</span>
                             </h3>
-                            <p class="text-xs text-zinc-400 mt-0.5">목 각도 기준과 진동 알림, 카메라 감도를 설정합니다.</p>
+                            <p class="text-xs text-zinc-400 mt-0.5">목 각도 기준과 진동 알림 지연 시간, 진동 세기를 설정합니다.</p>
                         </div>
                     </div>
 
@@ -1155,30 +1155,6 @@
                                 </button>
                             </div>
                             <input type="hidden" id="cfgSensitivity" value="medium">
-                        </div>
-
-                        <!-- 4. 카메라 신뢰도 (Vision Confidence) -->
-                        <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
-                            <div class="flex items-center justify-between">
-                                <label class="text-xs font-semibold text-zinc-200 block">카메라 인식 감도</label>
-                                <span id="badgeConfVal" class="text-xs font-bold text-blue-400 font-mono">0.60</span>
-                            </div>
-
-                            <div class="grid grid-cols-3 gap-2">
-                                <button type="button" onclick="setConfidence(0.50)" class="preset-conf py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all text-center" data-val="0.50">
-                                    <span class="font-bold block">0.50</span>
-                                    <span class="text-[10px] text-zinc-500 block">어두운 환경 / 민감</span>
-                                </button>
-                                <button type="button" onclick="setConfidence(0.60)" class="preset-conf py-2 text-xs rounded-lg border border-blue-500/40 bg-blue-950/20 text-blue-300 transition-all text-center" data-val="0.60">
-                                    <span class="font-bold block">0.60</span>
-                                    <span class="text-[10px] text-blue-400 block">표준 (권장)</span>
-                                </button>
-                                <button type="button" onclick="setConfidence(0.75)" class="preset-conf py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all text-center" data-val="0.75">
-                                    <span class="font-bold block">0.75</span>
-                                    <span class="text-[10px] text-zinc-500 block">고정밀 (오인식 차단)</span>
-                                </button>
-                            </div>
-                            <input type="hidden" id="cfgConfidence" value="0.6">
                         </div>
 
                         <div class="pt-2 flex justify-end gap-2.5">
@@ -1346,64 +1322,6 @@
                                         <i class="fa-solid fa-check"></i>
                                     </span>
                                 </button>
-                            </div>
-                        </div>
-
-                        <!-- 진동 강도 및 자세 교정 강도 설정 -->
-                        <div class="bg-[#0f1117] p-5 rounded-2xl border border-zinc-800/80 space-y-4">
-                            <div class="flex items-center justify-between max-w-lg">
-                                <div>
-                                    <label class="text-xs font-semibold text-zinc-200 block">진동 강도 설정 (진동 세기)</label>
-                                    <p class="text-[11px] text-zinc-400 mt-0.5">불량 자세 경고 시 울리는 진동 모터의 강도를 1~5단계로 조절합니다.</p>
-                                </div>
-                                <span id="mypageBadgeVibVal" class="text-xs font-bold text-blue-400">3단계 (보통)</span>
-                            </div>
-
-                            <div class="flex items-center gap-3 max-w-lg">
-                                <span class="text-[11px] text-zinc-500 font-medium">1단계</span>
-                                <input type="range" id="mypageVibSlider" min="1" max="5" step="1" value="3" oninput="setVibration(this.value, true)" class="flex-1 h-1.5 bg-zinc-800 rounded-lg cursor-pointer">
-                                <span class="text-[11px] text-zinc-500 font-medium">5단계</span>
-                            </div>
-
-                            <div class="grid grid-cols-5 gap-1.5 max-w-lg">
-                                <button type="button" onclick="setVibration(1, true)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 transition-all" data-val="1">
-                                    <span class="block text-xs font-bold">1단계</span>
-                                    <span class="block text-[10px] text-zinc-500 mt-0.5">미세</span>
-                                </button>
-                                <button type="button" onclick="setVibration(2, true)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 transition-all" data-val="2">
-                                    <span class="block text-xs font-bold">2단계</span>
-                                    <span class="block text-[10px] text-zinc-500 mt-0.5">약함</span>
-                                </button>
-                                <button type="button" onclick="setVibration(3, true)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-blue-500/40 bg-blue-950/20 text-blue-300 transition-all" data-val="3">
-                                    <span class="block text-xs font-bold">3단계</span>
-                                    <span class="block text-[10px] text-blue-400 mt-0.5">보통</span>
-                                </button>
-                                <button type="button" onclick="setVibration(4, true)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 transition-all" data-val="4">
-                                    <span class="block text-xs font-bold">4단계</span>
-                                    <span class="block text-[10px] text-zinc-500 mt-0.5">강함</span>
-                                </button>
-                                <button type="button" onclick="setVibration(5, true)" class="preset-vib py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 transition-all" data-val="5">
-                                    <span class="block text-xs font-bold">5단계</span>
-                                    <span class="block text-[10px] text-zinc-500 mt-0.5">강력</span>
-                                </button>
-                            </div>
-
-                            <div class="pt-3 border-t border-zinc-800/80 space-y-2.5 max-w-lg">
-                                <div class="flex items-center justify-between">
-                                    <label class="text-xs font-semibold text-zinc-200 block">자세 교정 판정 강도 (민감도)</label>
-                                    <span id="mypageBadgeSensVal" class="text-xs font-bold text-blue-400">중 (표준)</span>
-                                </div>
-                                <div class="grid grid-cols-3 gap-2">
-                                    <button type="button" onclick="setSensitivity('high', true)" class="preset-sens py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all text-center" data-val="high">
-                                        <span class="font-bold block">강 (엄격)</span>
-                                    </button>
-                                    <button type="button" onclick="setSensitivity('medium', true)" class="preset-sens py-2 text-xs rounded-lg border border-blue-500/40 bg-blue-950/20 text-blue-300 transition-all text-center font-semibold" data-val="medium">
-                                        <span class="font-bold block">중 (표준)</span>
-                                    </button>
-                                    <button type="button" onclick="setSensitivity('low', true)" class="preset-sens py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all text-center" data-val="low">
-                                        <span class="font-bold block">약 (여유)</span>
-                                    </button>
-                                </div>
                             </div>
                         </div>
 
@@ -1975,6 +1893,7 @@
 
         // # 파이썬 MJPEG 스트리밍 및 원격 제어 (Port 28080)
         let isWebcamStreaming = false;
+        let isVisionEngineRunning = false;
         let isWebcamStarting = false;
         let isLandmarksVisible = true;
         const PYTHON_STREAM_URL = 'http://localhost:28080/video_feed';
@@ -2028,21 +1947,44 @@
             showToast(isLandmarksVisible ? '관절 포인트(스켈레톤) 표시가 켜졌습니다.' : '관절 포인트(스켈레톤) 표시가 꺼졌습니다.', 'info');
         }
 
+        let appliedUserConfig = {
+            pitchThreshold: 15.0,
+            badPostureDurationSec: 3,
+            defaultVibrationLevel: 3,
+            sensitivity: 'medium'
+        };
+
         async function syncVisionConfigToPython() {
-            const sens = document.getElementById('cfgSensitivity')?.value || 'medium';
-            const dur = parseInt(document.getElementById('cfgDurationSec')?.value || 3, 10);
-            const vib = parseInt(document.getElementById('cfgVibrationLevel')?.value || 3, 10);
             const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
             await sendVisionControl({
                 action: 'set_config',
-                sensitivity: sens,
-                bufferDuration: dur,
-                vibrationLevel: vib,
+                sensitivity: appliedUserConfig.sensitivity,
+                pitchThreshold: appliedUserConfig.pitchThreshold,
+                bufferDuration: appliedUserConfig.badPostureDurationSec,
+                vibrationLevel: appliedUserConfig.defaultVibrationLevel,
                 userId: uid
             });
         }
 
-        // # 웹캠 스트리밍 토글 (카메라 켜기 시 파이썬 백그라운드 구동 및 연결)
+        function updateCameraPlaceholderUI(bgRunning) {
+            const titleEl = document.getElementById('cameraPlaceholderTitle');
+            const descEl = document.getElementById('cameraPlaceholderDesc');
+            const iconEl = document.getElementById('cameraPlaceholderIcon');
+            if (!titleEl || !descEl) return;
+            if (bgRunning) {
+                if (iconEl) iconEl.className = 'fa-solid fa-eye-slash text-emerald-400';
+                titleEl.innerText = '카메라 화면이 숨겨져 있습니다 (백그라운드 측정 중)';
+                descEl.innerHTML = '화면 표시만 꺼져 있으며, <span class="text-emerald-400 font-semibold">백그라운드에서 실시간 자세 분석 및 기록이 계속 동작 중</span>입니다.';
+                descEl.classList.remove('hidden');
+            } else {
+                if (iconEl) iconEl.className = 'fa-solid fa-video-slash';
+                titleEl.innerText = '카메라가 꺼져 있습니다';
+                descEl.innerHTML = '';
+                descEl.classList.add('hidden');
+            }
+        }
+
+        // # 웹캠 스트리밍 토글 (카메라 켜기 시 파이썬 백그라운드 구동, 카메라 끄기 시 화면만 숨기고 백그라운드 동작 유지)
         async function toggleWebcam() {
             if (isWebcamStarting) return;
 
@@ -2051,55 +1993,60 @@
             const btnText = document.getElementById('webcamBtnText');
 
             if (isWebcamStreaming) {
-                // 스트리밍 및 파이썬 엔진 끄기
+                // 파이썬 비전 엔진은 종료하지 않고, 화면의 스트리밍 표시만 숨김 (백그라운드 측정 유지)
                 isWebcamStreaming = false;
-                btnText.innerText = '카메라 끄는 중...';
                 img.onload = null;
                 img.onerror = null;
                 img.removeAttribute('src');
                 img.classList.add('hidden');
                 placeholder.classList.remove('hidden');
-
-                try {
-                    await fetch('/api/vision/stop', { method: 'POST' });
-                } catch (e) {
-                    console.warn('카메라 종료 요청 중 오류:', e);
-                } finally {
-                    btnText.innerText = '카메라 켜기';
-                    showToast('카메라 및 비전 엔진이 종료되었습니다.');
-                }
+                updateCameraPlaceholderUI(isVisionEngineRunning);
+                btnText.innerText = '카메라 켜기';
+                showToast('카메라 화면을 숨겼습니다. (백그라운드 자세 측정은 계속 동작합니다)');
             } else {
-                // 파이썬 엔진 구동 및 스트리밍 켜기
+                // 파이썬 엔진 구동(이미 켜져 있으면 즉시 연결) 및 스트리밍 화면 켜기
                 isWebcamStarting = true;
                 btnText.innerText = '카메라 켜는 중...';
-                showToast('카메라 엔진을 시작하고 있습니다 (약 1~2초 소요)...');
 
                 try {
-                    const startRes = await fetch('/api/vision/start', { method: 'POST' });
-                    const startData = await startRes.json();
-                    if (!startData.success && !startData.running) {
-                        throw new Error('파이썬 엔진 시작 실패');
-                    }
+                    let alreadyReady = false;
+                    try {
+                        const stRes = await fetch('/api/vision/status');
+                        if (stRes.ok) {
+                            const stData = await stRes.json();
+                            if (stData.streamReady) alreadyReady = true;
+                        }
+                    } catch (e) {}
 
-                    // 스트리밍 포트(28080)가 준비될 때까지 대기 폴링 (최대 12초)
-                    let ready = false;
-                    for (let i = 0; i < 30; i++) {
-                        await new Promise(r => setTimeout(r, 400));
-                        try {
-                            const statusRes = await fetch('/api/vision/status');
-                            const statusData = await statusRes.json();
-                            if (statusData.streamReady) {
-                                ready = true;
-                                break;
-                            }
-                        } catch (err) {}
-                    }
+                    if (!alreadyReady) {
+                        showToast('카메라 엔진을 시작하고 있습니다 (약 1~2초 소요)...');
+                        const startRes = await fetch('/api/vision/start', { method: 'POST' });
+                        const startData = await startRes.json();
+                        if (!startData.success && !startData.running) {
+                            throw new Error('파이썬 엔진 시작 실패');
+                        }
 
-                    if (!ready) {
-                        throw new Error('스트리밍 서버 응답 대기 시간 초과');
+                        // 스트리밍 포트(28080)가 준비될 때까지 대기 폴링 (최대 12초)
+                        let ready = false;
+                        for (let i = 0; i < 30; i++) {
+                            await new Promise(r => setTimeout(r, 400));
+                            try {
+                                const statusRes = await fetch('/api/vision/status');
+                                const statusData = await statusRes.json();
+                                if (statusData.streamReady) {
+                                    ready = true;
+                                    break;
+                                }
+                            } catch (err) {}
+                        }
+
+                        if (!ready) {
+                            throw new Error('스트리밍 서버 응답 대기 시간 초과');
+                        }
                     }
 
                     // 스트리밍 이미지 연결
+                    isVisionEngineRunning = true;
                     isWebcamStreaming = true;
                     btnText.innerText = '카메라 끄기';
                     img.classList.remove('hidden');
@@ -2129,9 +2076,11 @@
 
                         console.error('카메라 스트림 중단 감지');
                         isWebcamStreaming = false;
+                        isVisionEngineRunning = false;
                         img.removeAttribute('src');
                         img.classList.add('hidden');
                         placeholder.classList.remove('hidden');
+                        updateCameraPlaceholderUI(false);
                         btnText.innerText = '카메라 켜기';
                         showToast('카메라 연결이 중단되었습니다.', 'error');
                     };
@@ -2143,15 +2092,17 @@
                     img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
                     syncVisionConfigToPython();
                     sendVisionControl({ action: 'toggle_landmarks', showLandmarks: isLandmarksVisible });
-                    showToast('카메라가 연결되어 자세 모니터링을 시작합니다!');
+                    showToast(alreadyReady ? '카메라 화면이 다시 표시됩니다.' : '카메라가 연결되어 자세 모니터링을 시작합니다!');
 
                 } catch (err) {
                     console.error('카메라 켜기 실패:', err);
                     showToast('카메라를 켜지 못했습니다. 파이썬 환경을 확인해주세요.', 'error');
                     isWebcamStreaming = false;
+                    isVisionEngineRunning = false;
                     img.removeAttribute('src');
                     img.classList.add('hidden');
                     placeholder.classList.remove('hidden');
+                    updateCameraPlaceholderUI(false);
                     btnText.innerText = '카메라 켜기';
                 } finally {
                     isWebcamStarting = false;
@@ -2169,6 +2120,7 @@
                         const img = document.getElementById('webcamStreamImg');
                         const placeholder = document.getElementById('cameraPlaceholder');
                         const btnText = document.getElementById('webcamBtnText');
+                        isVisionEngineRunning = true;
                         isWebcamStreaming = true;
                         if (btnText) btnText.innerText = '카메라 끄기';
                         if (img) {
@@ -2187,9 +2139,9 @@
             } catch (e) {}
         }
 
-        // 창 닫힘/새로고침 시 파이썬 카메라 엔진 자동 종료
+        // 앱 완전 종료 시에만 파이썬 카메라 엔진 종료 (단순 화면 숨김이나 탭 이동 시에는 백그라운드 유지)
         window.addEventListener('beforeunload', () => {
-            if (isWebcamStreaming) {
+            if (isExitingApp && isVisionEngineRunning) {
                 navigator.sendBeacon('/api/vision/stop');
             }
         });
@@ -2313,7 +2265,7 @@
                         showToast(`무선 블루투스(${bleDevice.name || 'AlignCare_Neck'})에 연결되었습니다!`);
 
                         // 연결 직후 현재 설정된 진동 세기 동기화
-                        const initVibLevel = parseInt(document.getElementById('cfgVibrationLevel')?.value || 3, 10);
+                        const initVibLevel = appliedUserConfig.defaultVibrationLevel;
                         setTimeout(() => sendSerialCommand(`SET:LVL:${initVibLevel}`), 300);
                         return;
                     } catch (bleErr) {
@@ -2501,15 +2453,15 @@
                 updateBatteryUI(data.battery, true);
             }
 
-            const threshold = parseFloat(document.getElementById('cfgPitchThreshold')?.value || 15.0);
-            const durationSec = parseInt(document.getElementById('cfgDurationSec')?.value || 3, 10);
-            const vibLevel = parseInt(document.getElementById('cfgVibrationLevel')?.value || 3, 10);
+            const threshold = appliedUserConfig.pitchThreshold;
+            const durationSec = appliedUserConfig.badPostureDurationSec;
+            const vibLevel = appliedUserConfig.defaultVibrationLevel;
 
             // 영점 보정 적용 각도
             const calibratedAngle = (currentSensorAngle !== null) ? (currentSensorAngle - zeroOffsetAngle) : 0.0;
 
-            // 파이썬 비전 엔진(포트 28080)과 실시간 센서 Pitch 동기화 및 비전 전방 돌출 상태 조회 (비동기 논블로킹)
-            if (isWebcamStreaming) {
+            // 파이썬 비전 엔진(포트 28080)과 실시간 센서 Pitch 동기화 및 비전 전방 돌출 상태 조회 (화면이 꺼져 있어도 백그라운드 엔진이 켜져 있으면 동작)
+            if (isWebcamStreaming || isVisionEngineRunning) {
                 sendVisionControl({
                     action: 'sensor_update',
                     sensorPitch: calibratedAngle,
@@ -2529,7 +2481,7 @@
             // 2) 센서 Pitch >= 임계각도 -> 허리/등 굽힘(BENT_BACK)
             // 3) 둘 다 정상 -> 정자세(NORMAL)
             const isBackBent = Math.abs(calibratedAngle) >= threshold;
-            const isVisionForward = isWebcamStreaming && latestVisionProtruded;
+            const isVisionForward = (isWebcamStreaming || isVisionEngineRunning) && latestVisionProtruded;
 
             if (isVisionForward && !isBackBent) {
                 currentPostureType = 'TURTLE_NECK';
@@ -3317,32 +3269,29 @@
         // # 기기 설정 정밀 조절 및 프리셋 헬퍼
         // ==========================================
         function setPitch(val) {
-            document.getElementById('cfgPitchThreshold').value = val.toFixed(1);
+            const numVal = parseFloat(val) || 15.0;
+            document.getElementById('cfgPitchThreshold').value = numVal.toFixed(1);
             updateAllConfigHighlights();
         }
 
         function setDuration(val) {
-            document.getElementById('cfgDurationSec').value = val;
+            const numVal = Math.max(1, Math.min(60, parseInt(val, 10) || 3));
+            document.getElementById('cfgDurationSec').value = numVal;
             updateAllConfigHighlights();
         }
 
-        function setVibration(val, autoSave = false) {
+        function setVibration(val) {
             const numVal = Math.max(1, Math.min(5, parseInt(val, 10) || 3));
             const hiddenInput = document.getElementById('cfgVibrationLevel');
             if (hiddenInput) hiddenInput.value = numVal;
             updateAllConfigHighlights();
-            sendVisionControl({ action: 'set_config', vibrationLevel: numVal });
-            sendSerialCommand(`SET:LVL:${numVal}`);
-            if (autoSave) {
-                persistCurrentConfigQuietly(`진동 강도가 ${numVal}단계로 설정되었습니다.`);
-            }
         }
 
-        function setSensitivity(val, autoSave = false) {
+        function setSensitivity(val) {
             const norm = String(val || 'medium').toLowerCase();
             const sensInput = document.getElementById('cfgSensitivity');
             if (sensInput) sensInput.value = norm;
-            // 피치 임계치 및 신뢰도 프리셋도 자연스럽게 연동
+            // 피치 임계치 프리셋도 자연스럽게 연동
             if (norm === 'high' && document.getElementById('cfgPitchThreshold')) {
                 document.getElementById('cfgPitchThreshold').value = '12.5';
             } else if (norm === 'medium' && document.getElementById('cfgPitchThreshold')) {
@@ -3351,46 +3300,15 @@
                 document.getElementById('cfgPitchThreshold').value = '18.0';
             }
             updateAllConfigHighlights();
-            sendVisionControl({ action: 'set_config', sensitivity: norm });
-            if (autoSave) {
-                const labelMap = { high: '강 (엄격)', medium: '중 (표준)', low: '약 (여유)' };
-                persistCurrentConfigQuietly(`자세 교정 판정 강도가 '${labelMap[norm] || norm}'(으)로 설정되었습니다.`);
-            }
-        }
-
-        async function persistCurrentConfigQuietly(toastMsg) {
-            const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
-            const sens = document.getElementById('cfgSensitivity')?.value || 'medium';
-            const payload = {
-                pitchThreshold: parseFloat(document.getElementById('cfgPitchThreshold')?.value || 15.0),
-                badPostureDurationSec: parseInt(document.getElementById('cfgDurationSec')?.value || 3, 10),
-                defaultVibrationLevel: parseInt(document.getElementById('cfgVibrationLevel')?.value || 3, 10),
-                visionConfidenceThreshold: parseFloat(document.getElementById('cfgConfidence')?.value || 0.6),
-                sensitivity: sens
-            };
-            localStorage.setItem(`aligncare_user_config_${uid}`, JSON.stringify(payload));
-            localStorage.setItem('aligncare_user_config', JSON.stringify(payload));
-            try {
-                await fetch(`/api/config?userId=${encodeURIComponent(uid)}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-            } catch (e) {}
-            if (toastMsg) showToast(toastMsg);
-        }
-
-        function setConfidence(val) {
-            document.getElementById('cfgConfidence').value = val.toFixed(2);
-            updateAllConfigHighlights();
         }
 
         function adjustValue(id, delta, min, max) {
             const el = document.getElementById(id);
+            if (!el) return;
             let val = parseFloat(el.value || 15.0) + delta;
             if (val < min) val = min;
             if (val > max) val = max;
-            el.value = (id === 'cfgConfidence') ? val.toFixed(2) : (id === 'cfgPitchThreshold' ? val.toFixed(1) : Math.round(val));
+            el.value = (id === 'cfgPitchThreshold') ? val.toFixed(1) : Math.round(val);
             updateAllConfigHighlights();
         }
 
@@ -3506,6 +3424,12 @@
                     document.getElementById('cfgSensitivity').value = inferredSens;
                 }
 
+                appliedUserConfig = {
+                    pitchThreshold: parseFloat(document.getElementById('cfgPitchThreshold')?.value || 15.0),
+                    badPostureDurationSec: parseInt(document.getElementById('cfgDurationSec')?.value || 3, 10),
+                    defaultVibrationLevel: parseInt(document.getElementById('cfgVibrationLevel')?.value || 3, 10),
+                    sensitivity: (document.getElementById('cfgSensitivity')?.value || 'medium').toLowerCase()
+                };
                 updateAllConfigHighlights();
                 syncVisionConfigToPython();
             } catch (err) {
@@ -3527,6 +3451,12 @@
                 if (document.getElementById('cfgSensitivity')) {
                     document.getElementById('cfgSensitivity').value = local.sensitivity || 'medium';
                 }
+                appliedUserConfig = {
+                    pitchThreshold: parseFloat(document.getElementById('cfgPitchThreshold')?.value || 15.0),
+                    badPostureDurationSec: parseInt(document.getElementById('cfgDurationSec')?.value || 3, 10),
+                    defaultVibrationLevel: parseInt(document.getElementById('cfgVibrationLevel')?.value || 3, 10),
+                    sensitivity: (document.getElementById('cfgSensitivity')?.value || 'medium').toLowerCase()
+                };
                 updateAllConfigHighlights();
                 syncVisionConfigToPython();
             }
@@ -3534,20 +3464,32 @@
 
         async function handleSaveConfig(e) {
             e.preventDefault();
-            const sens = document.getElementById('cfgSensitivity')?.value || 'medium';
-            const payload = {
-                pitchThreshold: parseFloat(document.getElementById('cfgPitchThreshold').value),
-                badPostureDurationSec: parseInt(document.getElementById('cfgDurationSec').value, 10),
-                defaultVibrationLevel: parseInt(document.getElementById('cfgVibrationLevel').value, 10),
-                visionConfidenceThreshold: parseFloat(document.getElementById('cfgConfidence').value),
+            const sens = (document.getElementById('cfgSensitivity')?.value || 'medium').toLowerCase();
+            const pitchVal = parseFloat(document.getElementById('cfgPitchThreshold')?.value || 15.0);
+            const durVal = parseInt(document.getElementById('cfgDurationSec')?.value || 3, 10);
+            const vibLv = parseInt(document.getElementById('cfgVibrationLevel')?.value || 3, 10);
+
+            appliedUserConfig = {
+                pitchThreshold: pitchVal,
+                badPostureDurationSec: durVal,
+                defaultVibrationLevel: vibLv,
                 sensitivity: sens
             };
 
-            // 항상 로컬 브라우저에 우선 캐시 및 파이썬 비전 엔진 즉시 동기화
+            const payload = {
+                pitchThreshold: pitchVal,
+                badPostureDurationSec: durVal,
+                defaultVibrationLevel: vibLv,
+                visionConfidenceThreshold: 0.6,
+                sensitivity: sens
+            };
+
+            // [설정 저장] 클릭 시에만 로컬/서버 저장 및 파이썬 비전 엔진·블루투스 기기로 일괄 전송
             const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
             localStorage.setItem(`aligncare_user_config_${uid}`, JSON.stringify(payload));
             localStorage.setItem('aligncare_user_config', JSON.stringify(payload));
             syncVisionConfigToPython();
+            sendSerialCommand(`SET:LVL:${vibLv}`);
 
             try {
                 const res = await fetch(`/api/config?userId=${encodeURIComponent(uid)}`, {
@@ -4369,12 +4311,14 @@
                 showDashboardScreen();
                 updateAuthUI();
 
-                // 백엔드 활성 세션 비동기 동기화
-                fetch('/api/auth/session', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ userId: currentUser.userId })
-                }).then(() => { loadUserConfig(); loadStats(); }).catch(() => {});
+                // 백엔드 활성 세션 동기화 완료 후 통계 조회 진행 (초기 구동 시 중복 동기화 레이스 방지)
+                try {
+                    await fetch('/api/auth/session', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ userId: currentUser.userId })
+                    });
+                } catch (e) {}
             } else {
                 // 로그인된 계정이 없으면 로그인 화면 노출
                 currentUser = null;

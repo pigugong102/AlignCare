@@ -83,6 +83,8 @@ def main():
         elif action == "set_config":
             if "sensitivity" in data and data["sensitivity"]:
                 analyzer.set_sensitivity(str(data["sensitivity"]).lower())
+            if "pitchThreshold" in data and data["pitchThreshold"] is not None:
+                analyzer.update_external_sensor(None, data["pitchThreshold"])
             if "bufferDuration" in data and data["bufferDuration"] is not None:
                 try:
                     analyzer.set_buffer_duration(float(data["bufferDuration"]))

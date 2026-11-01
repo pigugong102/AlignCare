@@ -34,9 +34,11 @@ public class PostureStatsService {
     private final AuthService authService;
     private final FirebaseFirestoreService firebaseFirestoreService;
 
-    // # 사용자별 클라우드 동기화 쿨다운 관리 (과도한 Firestore 읽기 방지, 기본 10초 주기)
+    // # 사용자별 클라우드 동기화 쿨다운 관리 및 동시 실행(Race Condition) 방지 락
     private final Map<String, Long> lastCloudSyncTimeMap = new ConcurrentHashMap<>();
+    private final Object cloudSyncLock = new Object();
     private static final long CLOUD_SYNC_COOLDOWN_MS = 10_000L;
+    private static final long MIN_FORCE_SYNC_INTERVAL_MS = 3_000L;
 
     // # [호환용] 기간별 자세 통계 산출 (현재 활성 사용자 기준)
     @Transactional
@@ -83,9 +85,9 @@ public class PostureStatsService {
 
         List<PostureStatsResponseDto.TrendPointDto> trendPoints = buildTrendPoints(normalizedPeriod, targetUserId);
 
-        // # 0건 예외 방어 (로컬이 0건일 때 클라우드 dashboard_stats를 0으로 덮어쓰지 않도록 보호)
+        // # 0건일 때 실제 로그 기준(0건)으로 반환 및 오늘자 클라우드 요약 통계도 실제 건수로 동기화
         if (totalCount == 0L) {
-            return PostureStatsResponseDto.builder()
+            PostureStatsResponseDto zeroRes = PostureStatsResponseDto.builder()
                     .period(normalizedPeriod)
                     .startTime(startTime)
                     .endTime(endTime)
@@ -101,6 +103,10 @@ public class PostureStatsService {
                     .undetectedCount(0L)
                     .trendPoints(trendPoints)
                     .build();
+            if ("day".equalsIgnoreCase(normalizedPeriod)) {
+                firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, zeroRes);
+            }
+            return zeroRes;
         }
 
         long goodCount = projection.getGoodCount() != null ? projection.getGoodCount() : 0L;
@@ -146,19 +152,21 @@ public class PostureStatsService {
         return response;
     }
 
-    // # 다른 기기/환경에서 쌓은 Firestore 자세 로그 및 일별 통계를 로컬 DB로 동기화
+    // # 다른 기기/환경에서 쌓은 Firestore 자세 로그 및 일별 통계를 로컬 DB로 동기화 (동시 호출 중복 적재 방지)
     @Transactional
     public void syncLogsFromCloud(String userId, boolean force) {
         if (!firebaseFirestoreService.isFirebaseEnabled() || userId == null || userId.isBlank()) {
             return;
         }
-        String targetUserId = userId.trim();
-        long nowMs = System.currentTimeMillis();
-        Long lastSync = lastCloudSyncTimeMap.get(targetUserId);
-        if (!force && lastSync != null && (nowMs - lastSync) < CLOUD_SYNC_COOLDOWN_MS) {
-            return;
-        }
-        lastCloudSyncTimeMap.put(targetUserId, nowMs);
+        synchronized (cloudSyncLock) {
+            String targetUserId = userId.trim();
+            long nowMs = System.currentTimeMillis();
+            Long lastSync = lastCloudSyncTimeMap.get(targetUserId);
+            long cooldown = force ? MIN_FORCE_SYNC_INTERVAL_MS : CLOUD_SYNC_COOLDOWN_MS;
+            if (lastSync != null && (nowMs - lastSync) < cooldown) {
+                return;
+            }
+            lastCloudSyncTimeMap.put(targetUserId, nowMs);
 
         try {
             LocalDateTime rangeStart = LocalDateTime.now().minusDays(35);
@@ -211,89 +219,12 @@ public class PostureStatsService {
             }
 
             if (!toSave.isEmpty()) {
-                postureLogRepository.saveAll(toSave);
+                postureLogRepository.saveAllAndFlush(toSave);
                 log.info("[PostureStatsService] Synced {} posture logs from Firestore for user '{}'.", toSave.size(), targetUserId);
-            }
-
-            // 2. 오늘자 dashboard_stats 요약 데이터와 비교하여 누락된 건수가 있으면 보정 (구버전 로그 덮어쓰기 대비)
-            LocalDate today = LocalDate.now();
-            Optional<Map<String, Object>> todayStatsOpt = firebaseFirestoreService.findDashboardStats(targetUserId, today.toString());
-            if (todayStatsOpt.isPresent()) {
-                Map<String, Object> statsMap = todayStatsOpt.get();
-                long cloudGood = toLong(statsMap.get("goodCount"), 0L);
-                long cloudBad = toLong(statsMap.get("badCount"), 0L);
-                long cloudUndetected = toLong(statsMap.get("undetectedCount"), 0L);
-                long cloudTotal = cloudGood + cloudBad + cloudUndetected;
-
-                if (cloudTotal > 0L) {
-                    LocalDateTime todayStart = today.atStartOfDay();
-                    LocalDateTime todayEnd = today.atTime(LocalTime.MAX);
-                    PostureStatsProjection localToday = postureLogRepository.getStatsByUserIdAndPeriod(targetUserId, todayStart, todayEnd);
-                    long localGood = (localToday != null && localToday.getGoodCount() != null) ? localToday.getGoodCount() : 0L;
-                    long localBad = (localToday != null && localToday.getBadCount() != null) ? localToday.getBadCount() : 0L;
-                    long localUndetected = (localToday != null && localToday.getUndetectedCount() != null) ? localToday.getUndetectedCount() : 0L;
-                    long localVib = (localToday != null && localToday.getVibrationCount() != null) ? localToday.getVibrationCount() : 0L;
-
-                    long diffGood = Math.max(0L, cloudGood - localGood);
-                    long diffBad = Math.max(0L, cloudBad - localBad);
-                    long diffUndetected = Math.max(0L, cloudUndetected - localUndetected);
-                    long diffVib = Math.max(0L, toLong(statsMap.get("vibrationCount"), 0L) - localVib);
-
-                    long totalDiff = diffGood + diffBad + diffUndetected;
-                    if (totalDiff > 0L && totalDiff <= 86400L) {
-                        Double avgVision = toDouble(statsMap.get("avgVisionAngle"));
-                        Double avgSensor = toDouble(statsMap.get("avgSensorAngle"));
-                        List<PostureLog> backfillLogs = new ArrayList<>((int) totalDiff);
-                        LocalDateTime cursor = LocalDateTime.now().withNano(0).minusSeconds(1);
-                        LocalDateTime minToday = todayStart.plusSeconds(1);
-
-                        for (long i = 0; i < totalDiff; i++) {
-                            while (existingSecondSet.contains(cursor) && cursor.isAfter(minToday)) {
-                                cursor = cursor.minusSeconds(1);
-                            }
-                            existingSecondSet.add(cursor);
-
-                            String st;
-                            if (diffGood > 0) {
-                                st = "GOOD";
-                                diffGood--;
-                            } else if (diffBad > 0) {
-                                st = "BAD";
-                                diffBad--;
-                            } else {
-                                st = "UNDETECTED";
-                                diffUndetected--;
-                            }
-
-                            boolean vib = false;
-                            if (diffVib > 0) {
-                                vib = true;
-                                diffVib--;
-                            }
-
-                            backfillLogs.add(PostureLog.builder()
-                                    .userId(targetUserId)
-                                    .timestamp(cursor)
-                                    .visionAngle(avgVision != null ? avgVision : 0.0)
-                                    .sensorAngle(avgSensor != null ? avgSensor : 0.0)
-                                    .postureStatus(st)
-                                    .vibrationTriggered(vib)
-                                    .vibrationLevel(vib ? 1 : 0)
-                                    .build());
-
-                            if (cursor.isAfter(minToday)) {
-                                cursor = cursor.minusSeconds(1);
-                            }
-                        }
-
-                        postureLogRepository.saveAll(backfillLogs);
-                        log.info("[PostureStatsService] Backfilled {} summary logs from Firestore dashboard_stats for user '{}'.",
-                                backfillLogs.size(), targetUserId);
-                    }
-                }
             }
         } catch (Exception e) {
             log.warn("[PostureStatsService] Cloud log sync skipped or partially failed for '{}': {}", targetUserId, e.getMessage());
+        }
         }
     }
 
