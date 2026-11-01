@@ -52,9 +52,10 @@ class DualViewRenderer:
         # 2. HUD 정보창 렌더링 (자세 점수, 상태, 버퍼 카운트다운)
         self._draw_hud(canvas, status_texts, status_color, show_landmarks)
 
-        # 3. 영상 외곽 테두리에 현재 상태 색상(초록: 정상 / 주황: 주의 버퍼링 / 빨강: 불량 확정) 표시
-        border_thickness = 10
-        cv2.rectangle(canvas, (0, 0), (w - 1, h - 1), status_color, border_thickness)
+        # 3. 영상 외곽 테두리에 현재 상태 색상(초록: 정상 / 주황: 주의 버퍼링 / 빨강: 불량 확정) 표시 (미보정 회색일 때는 생략)
+        if status_color != (180, 180, 180):
+            border_thickness = 10
+            cv2.rectangle(canvas, (0, 0), (w - 1, h - 1), status_color, border_thickness)
         
         return canvas
 
