@@ -2284,44 +2284,59 @@
         async function connectBluetoothSerial() {
             // 1순위: Web Bluetooth API (XIAO ESP32-C3 무선 BLE 'AlignCare_Neck' 직접 연결)
             if ('bluetooth' in navigator) {
-                try {
-                    bleDevice = await navigator.bluetooth.requestDevice({
-                        filters: [
-                            { name: 'AlignCare_Neck' },
-                            { namePrefix: 'AlignCare' },
-                            { services: [BLE_SERVICE_UUID] }
-                        ],
-                        optionalServices: [BLE_SERVICE_UUID]
-                    });
-
-                    bleDevice.addEventListener('gattserverdisconnected', onBleDisconnected);
-                    bleServer = await bleDevice.gatt.connect();
-                    const service = await bleServer.getPrimaryService(BLE_SERVICE_UUID);
-
-                    bleNotifyChar = await service.getCharacteristic(BLE_NOTIFY_UUID);
-                    await bleNotifyChar.startNotifications();
-                    bleNotifyChar.addEventListener('characteristicvaluechanged', onBleNotificationReceived);
-
+                let isBleAvailable = true;
+                if (typeof navigator.bluetooth.getAvailability === 'function') {
                     try {
-                        bleCommandChar = await service.getCharacteristic(BLE_COMMAND_UUID);
-                    } catch (cmdErr) {
-                        console.warn('BLE 명령 Characteristic 연결 참고:', cmdErr);
+                        isBleAvailable = await navigator.bluetooth.getAvailability();
+                    } catch (availErr) {
+                        console.warn('블루투스 가용성 확인 실패:', availErr);
                     }
+                }
 
-                    setBluetoothConnectedUI(true, bleDevice.name || 'AlignCare_Neck');
-                    updateBatteryUI(100, true);
-                    showToast(`무선 블루투스(${bleDevice.name || 'AlignCare_Neck'})에 연결되었습니다!`);
+                if (!isBleAvailable) {
+                    showToast('이 컴퓨터에서 블루투스 기능을 찾을 수 없습니다. (USB 시리얼 연결로 전환합니다)', 'error');
+                } else {
+                    try {
+                        bleDevice = await navigator.bluetooth.requestDevice({
+                            filters: [
+                                { name: 'AlignCare_Neck' },
+                                { namePrefix: 'AlignCare' },
+                                { services: [BLE_SERVICE_UUID] }
+                            ],
+                            optionalServices: [BLE_SERVICE_UUID]
+                        });
 
-                    // 연결 직후 현재 설정된 진동 세기 동기화
-                    const initVibLevel = parseInt(document.getElementById('cfgVibrationLevel')?.value || 3, 10);
-                    setTimeout(() => sendSerialCommand(`SET:LVL:${initVibLevel}`), 300);
-                    return;
-                } catch (bleErr) {
-                    if (bleErr && bleErr.name === 'NotFoundError') {
-                        // 사용자가 BLE 팝업을 취소한 경우 조용히 종료
+                        bleDevice.addEventListener('gattserverdisconnected', onBleDisconnected);
+                        bleServer = await bleDevice.gatt.connect();
+                        const service = await bleServer.getPrimaryService(BLE_SERVICE_UUID);
+
+                        bleNotifyChar = await service.getCharacteristic(BLE_NOTIFY_UUID);
+                        await bleNotifyChar.startNotifications();
+                        bleNotifyChar.addEventListener('characteristicvaluechanged', onBleNotificationReceived);
+
+                        try {
+                            bleCommandChar = await service.getCharacteristic(BLE_COMMAND_UUID);
+                        } catch (cmdErr) {
+                            console.warn('BLE 명령 Characteristic 연결 참고:', cmdErr);
+                        }
+
+                        setBluetoothConnectedUI(true, bleDevice.name || 'AlignCare_Neck');
+                        updateBatteryUI(100, true);
+                        showToast(`무선 블루투스(${bleDevice.name || 'AlignCare_Neck'})에 연결되었습니다!`);
+
+                        // 연결 직후 현재 설정된 진동 세기 동기화
+                        const initVibLevel = parseInt(document.getElementById('cfgVibrationLevel')?.value || 3, 10);
+                        setTimeout(() => sendSerialCommand(`SET:LVL:${initVibLevel}`), 300);
                         return;
+                    } catch (bleErr) {
+                        const errMsg = (bleErr && bleErr.message) ? bleErr.message : '';
+                        if (bleErr && bleErr.name === 'NotFoundError' && errMsg.includes('User cancelled')) {
+                            // 사용자가 BLE 팝업을 직접 취소한 경우에만 조용히 종료
+                            return;
+                        }
+                        console.warn('Web Bluetooth 연결 실패, 시리얼 포트 연결로 전환 시도:', bleErr);
+                        showToast('이 컴퓨터에서 블루투스 기능을 찾을 수 없습니다. 블루투스 켜짐 상태나 동글 연결을 확인해주세요.', 'error');
                     }
-                    console.warn('Web Bluetooth 연결 실패, 시리얼 포트 연결로 전환 시도:', bleErr);
                 }
             }
 
@@ -2340,7 +2355,7 @@
                 readSerialStream();
                 updateBatteryUI(100, true);
             } catch (err) {
-                if (err.name !== 'NotFoundError') {
+                if (err.name !== 'NotFoundError' && err.name !== 'SecurityError') {
                     console.error('포트 연결 오류:', err);
                     showToast('기기 연결 실패: ' + err.message, 'error');
                 }
