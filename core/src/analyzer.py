@@ -457,15 +457,23 @@ class PostureAnalyzer:
                 if active_badges:
                     status_texts.append(", ".join(active_badges[:2]))
                     
-                # 세부 편차 수치 표시
+                # 세부 편차 수치 및 목/등 센서 각도 통합 표시
                 status_texts.append(f"Neck: {neck_diff:+.1f}% | Shld: {sh_diff:+.1f}%")
                 status_texts.append(f"Trunk: {scale_diff:+.1f}% | Tilt: {tilt_ratio:.1f}%")
+                if sensor_active and self.external_sensor_pitch is not None:
+                    status_texts.append(f"Sensor Angle: {self.external_sensor_pitch:+.1f} deg")
+                else:
+                    status_texts.append("Sensor Angle: --.- deg")
                 
                 issues = confirmed_bad
         else:
             status_color = (180, 180, 180)
             status_texts.append("SCORE: --.- pt")
             status_texts.append(f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s")
+            if self.external_sensor_pitch is not None and (curr_time - self.external_sensor_updated_at) < 3.0:
+                status_texts.append(f"Sensor Angle: {self.external_sensor_pitch:+.1f} deg")
+            else:
+                status_texts.append("Sensor Angle: --.- deg")
             status_texts.append("Press 'c' to Calibrate")
             status_texts.append("Keys: 1(High) 2(Med) 3(Low)")
             
