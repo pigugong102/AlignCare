@@ -3,3 +3,4 @@ mediapipe==0.10.14
 numpy==1.26.4
 requests>=2.28.0
 flask>=2.0.0
+pyserial>=3.5
