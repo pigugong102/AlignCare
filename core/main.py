@@ -189,12 +189,18 @@ def main():
 
                 # 5. Spring Boot 백엔드로 1초 주기 판정 로그 전송 (포트 18080, 캘리브레이션 완료 시에만 적재)
                 if sender is not None:
+                    active_sensor_angle = (
+                        analyzer.external_sensor_pitch
+                        if (analyzer.external_sensor_pitch is not None and (time.time() - analyzer.external_sensor_updated_at) < 3.0)
+                        else 0.0
+                    )
                     sender.send_posture_evaluation(
                         landmarks_data,
                         issues,
                         metrics,
                         is_facing_side,
-                        is_calibrated=(analyzer.calib_state == 'DONE')
+                        is_calibrated=(analyzer.calib_state == 'DONE'),
+                        sensor_angle=active_sensor_angle
                     )
 
             except Exception as proc_err:

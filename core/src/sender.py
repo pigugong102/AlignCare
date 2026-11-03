@@ -37,7 +37,7 @@ class PostureLogSender:
         except (ValueError, TypeError):
             pass
 
-    def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side, is_calibrated=True):
+    def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side, is_calibrated=True, sensor_angle=0.0):
         """
         Analyzer의 판정 결과를 받아 1초 주기마다 백엔드로 전송 대기열에 등록
         (영점 캘리브레이션이 완료된 상태일 때만 DB 적재 수행)
@@ -99,7 +99,7 @@ class PostureLogSender:
         payload = {
             "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
             "visionAngle": round(vision_angle, 2),
-            "sensorAngle": 0.0,
+            "sensorAngle": round(float(sensor_angle), 2) if sensor_angle is not None else 0.0,
             "postureStatus": posture_status,
             "vibrationTriggered": vibration_triggered,
             "vibrationLevel": vibration_level

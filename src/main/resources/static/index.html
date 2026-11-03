@@ -669,10 +669,21 @@
                             </div>
                         </div>
 
-                        <div class="flex items-center gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <!-- # 실시간 각도 표시 (카메라 켜기 버튼 왼쪽) -->
+                            <div id="liveAngleBadge" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-800 bg-[#0f1117] text-zinc-300 flex items-center gap-1.5 shadow-sm whitespace-nowrap transition-colors" title="실시간 측정 각도 (영점 보정 반영)">
+                                <i class="fa-solid fa-compass-drafting text-blue-400 text-xs"></i>
+                                <span class="text-zinc-400">실시간 각도</span>
+                                <span id="liveSensorAngleText" class="inline-block min-w-[3.25rem] text-right font-bold font-mono tabular-nums text-zinc-400">--°</span>
+                            </div>
+
                             <button id="webcamToggleBtn" onclick="toggleWebcam()" class="px-3.5 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95">
                                 <i class="fa-solid fa-video text-xs"></i>
                                 <span id="webcamBtnText">카메라 켜기</span>
+                            </button>
+                            <button id="usbToggleBtn" onclick="toggleUsbSerialDirect()" class="px-3.5 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-amber-300 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95" title="USB 케이블 유선 연결 (COM8 등)">
+                                <i class="fa-solid fa-plug text-amber-400"></i>
+                                <span id="usbBtnText">USB 유선 연결</span>
                             </button>
                             <button id="btToggleBtn" onclick="toggleBluetoothSerial()" class="px-3.5 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95" title="블루투스 기기 연결">
                                 <i class="fa-brands fa-bluetooth-b text-blue-400"></i>
@@ -701,11 +712,6 @@
                             </div>
                         </div>
 
-                        <!-- # 진동 경고 팝업 -->
-                        <div id="vibrationAlertOverlay" class="absolute bottom-5 inset-x-0 mx-auto w-fit px-4 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-medium flex items-center gap-2 shadow-md backdrop-blur-md hidden border border-rose-500/40 z-10">
-                            <i class="fa-solid fa-bell text-xs"></i>
-                            <span>진동 알림 작동 중 (자세를 바르게 펴주세요)</span>
-                        </div>
                     </div>
                 </div>
 
@@ -1717,7 +1723,9 @@
                 return;
             }
 
-            const val = Math.max(0, Math.min(100, Math.round(percent)));
+            // 현재 하드웨어 회로에 배터리 분압(ADC) 배선이 없는 경우(percent < 0) 상시 전원 100%로 배터리 아이콘 표시
+            const effectivePercent = (percent < 0) ? 100 : percent;
+            const val = Math.max(0, Math.min(100, Math.round(effectivePercent)));
             text.innerText = `${val}%`;
             if (dot) {
                 dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
@@ -2163,6 +2171,9 @@
         let serialReader = null;
         let isSerialReading = false;
         let badPostureDurationCount = 0;
+        let badPostureStartTime = 0;
+        let goodPostureStreakCount = 0;
+        let lastVibCmdSentTime = 0;
 
         function isDeviceConnected() {
             const bleConnected = !!(bleDevice && bleDevice.gatt && bleDevice.gatt.connected);
@@ -2192,6 +2203,23 @@
                 }
             } catch (e) {}
 
+            // 한글 시리얼 로그 규격 지원: [센서] 측정각도: 1.4° | 원본각도: 1.4° | 배터리: 연결됨 | 진동: 꺼짐 | 영점상태: 대기중
+            if (trimmed.includes('측정각도:')) {
+                const angleMatch = trimmed.match(/측정각도:\s*([-+]?\d+(?:\.\d+)?)/);
+                if (angleMatch) {
+                    const rawMatch = trimmed.match(/원본각도:\s*([-+]?\d+(?:\.\d+)?)/);
+                    const battMatch = trimmed.match(/배터리:\s*(\d+)%/);
+                    const isVib = trimmed.includes('진동: 작동중');
+                    handleIncomingSensorData({
+                        sensorAngle: parseFloat(angleMatch[1]),
+                        rawAngle: rawMatch ? parseFloat(rawMatch[1]) : parseFloat(angleMatch[1]),
+                        battery: battMatch ? parseInt(battMatch[1], 10) : -1,
+                        vibrating: isVib
+                    });
+                    return;
+                }
+            }
+
             // Key-Value 규격 (PITCH:12.3,ROLL:0.5) 지원
             if (trimmed.toUpperCase().includes('PITCH:')) {
                 const parts = trimmed.split(',');
@@ -2207,9 +2235,8 @@
                 }
             }
 
-            const num = parseFloat(trimmed);
-            if (!isNaN(num)) {
-                handleIncomingSensorData({ sensorAngle: num });
+            if (/^[-+]?\d+(?:\.\d+)?$/.test(trimmed)) {
+                handleIncomingSensorData({ sensorAngle: parseFloat(trimmed) });
             }
         }
 
@@ -2237,18 +2264,24 @@
                     showToast('이 컴퓨터에서 블루투스 기능을 찾을 수 없습니다. (USB 시리얼 연결로 전환합니다)', 'error');
                 } else {
                     try {
+                        // [필터 완전 해제] 근처에 있는 모든 블루투스 장치(스마트폰, 이어폰, ESP32 등)를 전부 화면에 표출
                         bleDevice = await navigator.bluetooth.requestDevice({
-                            filters: [
-                                { name: 'AlignCare_Neck' },
-                                { namePrefix: 'AlignCare' },
-                                { services: [BLE_SERVICE_UUID] }
-                            ],
+                            acceptAllDevices: true,
                             optionalServices: [BLE_SERVICE_UUID]
                         });
 
                         bleDevice.addEventListener('gattserverdisconnected', onBleDisconnected);
                         bleServer = await bleDevice.gatt.connect();
-                        const service = await bleServer.getPrimaryService(BLE_SERVICE_UUID);
+                        
+                        let service = null;
+                        try {
+                            service = await bleServer.getPrimaryService(BLE_SERVICE_UUID);
+                        } catch (sErr) {
+                            console.error('AlignCare 서비스 UUID 검색 실패:', sErr);
+                            showToast('선택한 기기에 AlignCare 서비스가 없습니다. AlignCare_Neck 기기를 선택해주세요.', 'error');
+                            await disconnectBluetoothSerial();
+                            return;
+                        }
 
                         bleNotifyChar = await service.getCharacteristic(BLE_NOTIFY_UUID);
                         await bleNotifyChar.startNotifications();
@@ -2269,13 +2302,13 @@
                         setTimeout(() => sendSerialCommand(`SET:LVL:${initVibLevel}`), 300);
                         return;
                     } catch (bleErr) {
-                        const errMsg = (bleErr && bleErr.message) ? bleErr.message : '';
-                        if (bleErr && bleErr.name === 'NotFoundError' && errMsg.includes('User cancelled')) {
-                            // 사용자가 BLE 팝업을 직접 취소한 경우에만 조용히 종료
+                        console.warn("BLE connect error/cancel, checking USB Serial fallback:", bleErr);
+                        if ('serial' in navigator) {
+                            const trySerial = confirm("블루투스 기기(AlignCare_Neck)가 검색되지 않았습니다.\n\n현재 아두이노가 USB 케이블로 컴퓨터에 연결되어 있다면 [확인]을 눌러 USB 포트를 선택하시겠습니까?\n(※ 아두이노 IDE 시리얼 모니터 창을 끈 상태여야 합니다)");
+                            if (!trySerial) return;
+                        } else {
                             return;
                         }
-                        console.warn('Web Bluetooth 연결 실패, 시리얼 포트 연결로 전환 시도:', bleErr);
-                        showToast('이 컴퓨터에서 블루투스 기능을 찾을 수 없습니다. 블루투스 켜짐 상태나 동글 연결을 확인해주세요.', 'error');
                     }
                 }
             }
@@ -2335,17 +2368,69 @@
             }
         }
 
+        function resetUsbConnectedUI() {
+            const usbBtn = document.getElementById('usbToggleBtn');
+            const usbBtnText = document.getElementById('usbBtnText');
+            if (usbBtn) usbBtn.className = 'px-3.5 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-amber-300 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95';
+            if (usbBtnText) usbBtnText.innerText = 'USB 유선 연결';
+        }
+
+        function resetSensorRuntimeState() {
+            currentSensorAngle = null;
+            badPostureDurationCount = 0;
+            badPostureStartTime = 0;
+            goodPostureStreakCount = 0;
+            currentVibration = false;
+            syncAnglesToOverlay();
+            syncStatusToOverlay();
+        }
+
         function onBleDisconnected() {
             bleServer = null;
             bleNotifyChar = null;
             bleCommandChar = null;
             bleRxBuffer = '';
-            setBluetoothConnectedUI(false);
-            updateBatteryUI(null, false);
+            if (!serialPort) {
+                setBluetoothConnectedUI(false);
+                updateBatteryUI(null, false);
+                resetSensorRuntimeState();
+            }
             showToast('블루투스 기기 연결이 해제되었습니다.');
         }
 
-        async function disconnectBluetoothSerial() {
+        async function toggleUsbSerialDirect() {
+            if (serialPort) {
+                await disconnectBluetoothSerial(true);
+                showToast('USB 포트 연결이 해제되었습니다.');
+                return;
+            }
+            if (!('serial' in navigator)) {
+                showToast('현재 브라우저에서 USB 시리얼(Web Serial)을 지원하지 않습니다. (Chrome/Edge 권장)', 'error');
+                return;
+            }
+            try {
+                serialPort = await navigator.serial.requestPort();
+                await serialPort.open({ baudRate: 115200 });
+                setBluetoothConnectedUI(true, 'USB (COM)');
+                const usbBtn = document.getElementById('usbToggleBtn');
+                const usbBtnText = document.getElementById('usbBtnText');
+                if (usbBtn) usbBtn.className = 'px-3.5 py-1.5 text-xs font-medium rounded-lg border border-emerald-500 bg-emerald-600/30 text-emerald-300 transition-colors flex items-center gap-1.5 shadow-sm';
+                if (usbBtnText) usbBtnText.innerText = 'USB 연결됨 (해제)';
+                showToast('USB 포트에 성공적으로 연결되었습니다!');
+                readSerialStream();
+                updateBatteryUI(100, true);
+                const initVibLevel = appliedUserConfig.defaultVibrationLevel;
+                setTimeout(() => sendSerialCommand(`SET:LVL:${initVibLevel}`), 300);
+            } catch (err) {
+                serialPort = null;
+                if (err.name !== 'NotFoundError' && err.name !== 'SecurityError') {
+                    console.error('USB 연결 오류:', err);
+                    showToast('USB 포트 연결 실패: ' + err.message + ' (아두이노 IDE의 시리얼 모니터 창을 꼭 닫아주세요!)', 'error');
+                }
+            }
+        }
+
+        async function disconnectBluetoothSerial(silentToast = false) {
             isSerialReading = false;
             try {
                 if (bleNotifyChar) {
@@ -2373,16 +2458,21 @@
                 }
             } catch (err) {
                 console.warn('포트 닫기 중 예외:', err);
+                serialPort = null;
             }
+            resetUsbConnectedUI();
             setBluetoothConnectedUI(false);
             updateBatteryUI(null, false);
-            showToast('블루투스 기기 연결이 해제되었습니다.');
+            resetSensorRuntimeState();
+            if (!silentToast) {
+                showToast('기기 연결이 해제되었습니다.');
+            }
         }
 
         async function readSerialStream() {
             isSerialReading = true;
             const textDecoder = new TextDecoderStream();
-            const readableStreamClosed = serialPort.readable.pipeTo(textDecoder.writable);
+            const readableStreamClosed = serialPort.readable.pipeTo(textDecoder.writable).catch(() => {});
             const reader = textDecoder.readable.getReader();
             serialReader = reader;
 
@@ -2403,25 +2493,44 @@
                 console.warn('시리얼 스트림 읽기 종료:', err);
             } finally {
                 try { reader.releaseLock(); } catch(e){}
+                await readableStreamClosed;
+                if (isSerialReading) {
+                    isSerialReading = false;
+                    try { if (serialPort) await serialPort.close(); } catch (e) {}
+                    serialPort = null;
+                    serialReader = null;
+                    resetUsbConnectedUI();
+                    if (!(bleDevice && bleDevice.gatt && bleDevice.gatt.connected)) {
+                        setBluetoothConnectedUI(false);
+                        updateBatteryUI(null, false);
+                        resetSensorRuntimeState();
+                    }
+                    showToast('USB 시리얼 연결이 해제되었습니다.', 'info');
+                }
             }
         }
 
         async function sendSerialCommand(cmd) {
             const cleanCmd = cmd.trim();
-            // 1) 무선 BLE GATT Characteristic으로 명령 전송
+            // 1) 무선 BLE GATT Characteristic으로 명령 전송 (응답 확인형 우선 + GATT 충돌 시 재시도)
             if (bleCommandChar && bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
-                try {
-                    const encoded = new TextEncoder().encode(cleanCmd);
-                    if (typeof bleCommandChar.writeValueWithoutResponse === 'function') {
-                        await bleCommandChar.writeValueWithoutResponse(encoded);
-                    } else {
+                const encoded = new TextEncoder().encode(cleanCmd);
+                const writeBleOnce = async () => {
+                    if (typeof bleCommandChar.writeValueWithResponse === 'function') {
+                        await bleCommandChar.writeValueWithResponse(encoded);
+                    } else if (typeof bleCommandChar.writeValue === 'function') {
                         await bleCommandChar.writeValue(encoded);
+                    } else {
+                        await bleCommandChar.writeValueWithoutResponse(encoded);
                     }
+                };
+                try {
+                    await writeBleOnce();
                     return;
                 } catch (bleWriteErr) {
                     try {
-                        const encoded = new TextEncoder().encode(cleanCmd);
-                        await bleCommandChar.writeValue(encoded);
+                        await new Promise(r => setTimeout(r, 70));
+                        await writeBleOnce();
                         return;
                     } catch (e2) {
                         console.warn('BLE 명령 전송 실패:', e2);
@@ -2468,7 +2577,8 @@
                     pitchThreshold: threshold
                 }).then(visionState => {
                     if (visionState) {
-                        latestVisionProtruded = Boolean(visionState.visionProtruded);
+                        const hasConfirmedVisionIssue = Array.isArray(visionState.confirmedIssues) && visionState.confirmedIssues.length > 0;
+                        latestVisionProtruded = Boolean(visionState.visionProtruded) || hasConfirmedVisionIssue;
                         if (typeof visionState.visionAngle === 'number') {
                             currentVisionAngle = visionState.visionAngle;
                         }
@@ -2476,82 +2586,136 @@
                 }).catch(() => {});
             }
 
-            // [비전-센서 교차검증 판정 로직]
-            // 1) 비전 전방 돌출 감지 + 센서 Pitch < 임계각도 -> 순수 거북목(TURTLE_NECK)
-            // 2) 센서 Pitch >= 임계각도 -> 허리/등 굽힘(BENT_BACK)
-            // 3) 둘 다 정상 -> 정자세(NORMAL)
-            const isBackBent = Math.abs(calibratedAngle) >= threshold;
+            // [비전-센서 교차검증 판정 로직 + 진동 중 경계값 흔들림(채터링) 방지 히스테리시스]
+            // - 진입 시: threshold 이상에서 불량 판정
+            // - 진동 중 해제 시: threshold - 2.5° 미만으로 확실히 자세를 폈을 때만 해제하여 끊김 방지
+            const activeThreshold = currentVibration ? Math.max(2.0, threshold - 2.5) : threshold;
+            const isBackBent = Math.abs(calibratedAngle) >= activeThreshold;
             const isVisionForward = (isWebcamStreaming || isVisionEngineRunning) && latestVisionProtruded;
+            const nowEvalMs = Date.now();
 
-            if (isVisionForward && !isBackBent) {
-                currentPostureType = 'TURTLE_NECK';
-                currentStatus = 'BAD';
-                badPostureDurationCount++;
-            } else if (isBackBent) {
-                currentPostureType = 'BENT_BACK';
-                currentStatus = 'BAD';
-                badPostureDurationCount++;
-            } else {
+            if (isCalibrating) {
                 currentPostureType = 'NORMAL';
                 currentStatus = 'GOOD';
                 badPostureDurationCount = 0;
+                badPostureStartTime = 0;
+                goodPostureStreakCount = 0;
+            } else if (isVisionForward || isBackBent) {
+                currentPostureType = isBackBent ? 'BENT_BACK' : 'TURTLE_NECK';
+                currentStatus = 'BAD';
+                goodPostureStreakCount = 0;
+                badPostureDurationCount++;
+                if (badPostureStartTime === 0) {
+                    badPostureStartTime = nowEvalMs;
+                }
+            } else {
+                goodPostureStreakCount++;
+                if (currentVibration || goodPostureStreakCount >= 2) {
+                    currentPostureType = 'NORMAL';
+                    currentStatus = 'GOOD';
+                    badPostureDurationCount = 0;
+                    badPostureStartTime = 0;
+                }
             }
 
             const prevVibration = currentVibration;
-            currentVibration = badPostureDurationCount >= (durationSec * 10);
+            const elapsedBadMs = (badPostureStartTime > 0) ? (nowEvalMs - badPostureStartTime) : 0;
+            currentVibration = (badPostureStartTime > 0) && (elapsedBadMs >= (durationSec * 1000));
 
-            // 실제 하드웨어(ESP32) 진동 모터 On/Off 무선 블루투스 명령 전송 (엣지 트리거)
+            // 실제 하드웨어(ESP32) 진동 모터 On/Off 무선 블루투스 명령 전송 (엣지 트리거 + 유실 자동 복구)
             if (currentVibration && !prevVibration) {
+                lastVibCmdSentTime = nowEvalMs;
                 sendSerialCommand(`VIB:ON:${vibLevel}`);
             } else if (!currentVibration && prevVibration) {
+                lastVibCmdSentTime = nowEvalMs;
                 sendSerialCommand('VIB:OFF');
+            } else if (typeof data.vibrating === 'boolean' && (nowEvalMs - lastVibCmdSentTime) >= 1200) {
+                if (currentVibration && !data.vibrating) {
+                    lastVibCmdSentTime = nowEvalMs;
+                    sendSerialCommand(`VIB:ON:${vibLevel}`);
+                } else if (!currentVibration && data.vibrating) {
+                    lastVibCmdSentTime = nowEvalMs;
+                    sendSerialCommand('VIB:OFF');
+                }
             }
 
-            // UI 실시간 반영
+            // 실시간 모니터링 헤더 배지에만 현재 각도 즉시 반영 (통계 대시보드는 3초 주기 평균 각도만 표시)
             syncAnglesToOverlay();
             syncStatusToOverlay();
-            syncVibrationToOverlay();
 
-            // 백엔드 DB 자동 적재 (POST /api/posture/log)
+            // [카메라와 동일한 영점 보호] 영점 설정([자세 영점 맞추기 (5초)])이 완료되기 전에는 DB에 절대 적재하지 않음
+            if (!isSensorCalibrated) {
+                return;
+            }
+
+            // [DB 적재 주기 제어] 100ms마다 DB를 때려 시간이 폭증(29초->54초)하는 현상 방지:
+            // 1) 카메라가 켜져 있을 때는 파이썬 비전 엔진(sender.py)이 1초 주기로 전송하므로 중복 적재 방지
+            // 2) 센서 단독 모드일 때만 정확히 1초(1000ms)에 딱 1번씩만 DB로 전송 (1초 = 1건 = 1초 증가)
+            if (isWebcamStreaming || isVisionEngineRunning) {
+                return;
+            }
+
+            const nowMs = Date.now();
+            if (nowMs - lastPostureLogPostTime < 1000) {
+                return;
+            }
+            lastPostureLogPostTime = nowMs;
+
+            // 백엔드 DB 자동 적재 (카메라 꺼짐 시 카메라 각도는 0.0, LocalDateTime 호환 로컬 시각 포맷)
+            const actualVisionAngle = (isWebcamStreaming || isVisionEngineRunning) && (currentVisionAngle !== null)
+                ? currentVisionAngle
+                : 0.0;
+
             const payload = {
                 userId: (currentUser && currentUser.userId) ? currentUser.userId : 'user1',
-                sensorAngle: currentSensorAngle,
-                visionAngle: currentVisionAngle !== null ? currentVisionAngle : currentSensorAngle,
+                sensorAngle: Number(calibratedAngle.toFixed(2)),
+                visionAngle: Number(actualVisionAngle.toFixed(2)),
                 postureStatus: currentStatus,
                 vibrationTriggered: currentVibration,
-                vibrationLevel: currentVibration ? vibLevel : 0
+                vibrationLevel: currentVibration ? vibLevel : 0,
+                timestamp: formatLocalDateTime(new Date())
             };
 
-            // 실시간 시간대별 분석을 위해 로컬 캐시에도 보관
             saveLocalPostureLog(payload);
 
             try {
-                await fetch('/api/posture/log', {
+                const logRes = await fetch('/api/posture/log', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload)
                 });
+                if (!logRes.ok) {
+                    throw new Error(`HTTP ${logRes.status}`);
+                }
             } catch (err) {
-                renderLocalStatsFallback();
-            }
-
-            // Firebase Client SDK Firestore 직접 적재 (Cloud DB)
-            if (window.fbManager && window.fbManager.isInitialized && window.fbManager.db && currentUser) {
-                window.fbManager.db.collection('posture_logs').add({
-                    ...payload,
-                    timestamp: firebase.firestore.FieldValue.serverTimestamp(),
-                    clientTimestamp: new Date().toISOString()
-                }).catch(e => console.debug('[Firestore write note]:', e.message));
+                if (currentActiveTab === 'dashboard') {
+                    renderLocalStatsFallback();
+                }
+                // 백엔드 미실행(오프라인 웹 단독 모드) 시에만 클라이언트 Firestore 직접 적재
+                if (window.fbManager && window.fbManager.isInitialized && window.fbManager.db && currentUser) {
+                    window.fbManager.db.collection('posture_logs').add({
+                        ...payload,
+                        clientTimestamp: new Date().toISOString()
+                    }).catch(e => console.debug('[Firestore write note]:', e.message));
+                }
             }
         }
 
+        function formatLocalDateTime(d = new Date()) {
+            const pad = (n) => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+        }
+
         let isCalibrating = false;
+        let isSensorCalibrated = false;
+        let isVisionCalibrated = false;
         let currentVisionAngle = null;
         let currentSensorAngle = null;
         let currentStatus = 'GOOD';
         let currentPostureType = 'NORMAL'; // 'NORMAL' | 'TURTLE_NECK' | 'BENT_BACK'
         let latestVisionProtruded = false;
         let currentVibration = false;
+        let lastPostureLogPostTime = 0;
 
         // # 1.5초 준비 대기 + 5초 비전·센서 영점 보정 (파이썬 analyzer.py 및 ESP32 펌웨어 타이밍과 100% 동기화)
         function calibrateZeroPoint() {
@@ -2601,8 +2765,12 @@
                         if (countdownNum) countdownNum.innerText = 'OK';
                         if (btnText) btnText.innerText = '영점 보정 완료';
 
-                        // # 기준 자세 0도 보정
+                        // # 기준 자세 0도 보정 (현재 앉아있는 자세를 0.0도로 설정)
                         zeroOffsetAngle = (currentSensorAngle !== null && currentSensorAngle !== undefined) ? currentSensorAngle : 0.0;
+                        isSensorCalibrated = true;
+                        badPostureDurationCount = 0;
+                        badPostureStartTime = 0;
+                        goodPostureStreakCount = 0;
                         const valZeroElem = document.getElementById('valZeroAngle');
                         if (valZeroElem) valZeroElem.innerText = `${zeroOffsetAngle.toFixed(1)}°`;
                         syncAnglesToOverlay();
@@ -2625,6 +2793,15 @@
         function resetZeroPoint() {
             if (isCalibrating) return;
             zeroOffsetAngle = 0.0;
+            isSensorCalibrated = false;
+            isVisionCalibrated = false;
+            badPostureDurationCount = 0;
+            badPostureStartTime = 0;
+            goodPostureStreakCount = 0;
+            if (currentVibration) {
+                currentVibration = false;
+                sendSerialCommand('VIB:OFF');
+            }
             sendVisionControl({ action: 'reset_calibration' });
             const valZeroElem = document.getElementById('valZeroAngle');
             if (valZeroElem) valZeroElem.innerText = `0.0°`;
@@ -2633,26 +2810,62 @@
         }
 
         function syncAnglesToOverlay() {
-            const visionElem = document.getElementById('overlayVisionAngle');
-            if (visionElem) {
-                if (currentVisionAngle !== null && currentVisionAngle !== undefined) {
-                    const calibrated = currentVisionAngle - zeroOffsetAngle;
-                    visionElem.innerText = `${calibrated.toFixed(1)}°`;
-                } else {
-                    visionElem.innerText = '-';
-                }
-            }
+            const liveAngleElem = document.getElementById('liveSensorAngleText');
+            const liveAngleBadge = document.getElementById('liveAngleBadge');
+            if (liveAngleElem) {
+                const hasSensor = isDeviceConnected() && currentSensorAngle !== null && currentSensorAngle !== undefined && !isNaN(currentSensorAngle);
+                const hasVision = (isWebcamStreaming || isVisionEngineRunning) && isVisionCalibrated && currentVisionAngle !== null && currentVisionAngle !== undefined && !isNaN(currentVisionAngle);
 
-            const sensorElem = document.getElementById('overlaySensorAngle');
-            if (sensorElem) {
-                if (currentSensorAngle !== null && currentSensorAngle !== undefined) {
+                if (hasSensor) {
                     const calibrated = currentSensorAngle - zeroOffsetAngle;
-                    sensorElem.innerText = `${calibrated.toFixed(1)}°`;
+                    const threshold = (appliedUserConfig && appliedUserConfig.pitchThreshold) ? appliedUserConfig.pitchThreshold : 15.0;
+                    const isBadAngle = Math.abs(calibrated) >= threshold;
+                    liveAngleElem.innerText = `${calibrated.toFixed(1)}°`;
+                    liveAngleElem.className = isBadAngle
+                        ? 'inline-block min-w-[3.25rem] text-right font-bold font-mono tabular-nums text-rose-500 dark:text-rose-400'
+                        : 'inline-block min-w-[3.25rem] text-right font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400';
+                    if (liveAngleBadge) {
+                        liveAngleBadge.className = isBadAngle
+                            ? 'px-3 py-1.5 text-xs font-medium rounded-lg border border-rose-500/40 bg-rose-950/20 text-zinc-200 flex items-center gap-1.5 shadow-sm whitespace-nowrap transition-colors'
+                            : 'px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-800 bg-[#0f1117] text-zinc-300 flex items-center gap-1.5 shadow-sm whitespace-nowrap transition-colors';
+                    }
+                } else if (hasVision) {
+                    const threshold = (appliedUserConfig && appliedUserConfig.pitchThreshold) ? appliedUserConfig.pitchThreshold : 15.0;
+                    const isBadAngle = Math.abs(currentVisionAngle) >= threshold;
+                    liveAngleElem.innerText = `${currentVisionAngle.toFixed(1)}°`;
+                    liveAngleElem.className = isBadAngle
+                        ? 'inline-block min-w-[3.25rem] text-right font-bold font-mono tabular-nums text-rose-500 dark:text-rose-400'
+                        : 'inline-block min-w-[3.25rem] text-right font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400';
+                    if (liveAngleBadge) {
+                        liveAngleBadge.className = 'px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-800 bg-[#0f1117] text-zinc-300 flex items-center gap-1.5 shadow-sm whitespace-nowrap transition-colors';
+                    }
                 } else {
-                    sensorElem.innerText = '-';
+                    liveAngleElem.innerText = '--°';
+                    liveAngleElem.className = 'inline-block min-w-[3.25rem] text-right font-bold font-mono tabular-nums text-zinc-400';
+                    if (liveAngleBadge) {
+                        liveAngleBadge.className = 'px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-800 bg-[#0f1117] text-zinc-300 flex items-center gap-1.5 shadow-sm whitespace-nowrap transition-colors';
+                    }
                 }
             }
         }
+
+        // 카메라 단독 구동 시에도 실시간 각도 배지가 갱신되도록 비전 상태 주기 동기화
+        setInterval(async () => {
+            if (!(isWebcamStreaming || isVisionEngineRunning) || isDeviceConnected() || document.hidden) return;
+            try {
+                const res = await fetch(PYTHON_STATE_URL);
+                if (res.ok) {
+                    const st = await res.json();
+                    if (st) {
+                        isVisionCalibrated = Boolean(st.isCalibrated);
+                        if (typeof st.visionAngle === 'number') {
+                            currentVisionAngle = st.visionAngle;
+                        }
+                        syncAnglesToOverlay();
+                    }
+                }
+            } catch (e) {}
+        }, 500);
 
         function syncStatusToOverlay() {
             const badge = document.getElementById('overlayStatusBadge');
@@ -2684,14 +2897,6 @@
             }
         }
 
-        function syncVibrationToOverlay() {
-            const alertBox = document.getElementById('vibrationAlertOverlay');
-            if (currentVibration) {
-                alertBox.classList.remove('hidden');
-            } else {
-                alertBox.classList.add('hidden');
-            }
-        }
 
         // # 로컬 스토리지 자세 로그 저장 (오프라인/웹 단독 모드 지원)
         function saveLocalPostureLog(payload) {

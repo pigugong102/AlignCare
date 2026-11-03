@@ -10,21 +10,23 @@
  *    - "CALIB" 또는 "TARE" 명령 수신 시
  *    - 1단계: 1.5초간 대기 (사용자가 바른 자세를 잡을 수 있는 준비 시간)
  *    - 2단계: 이후 5초간 100ms마다 각도를 누적 측정하여 평균값 계산 (노이즈 방지 정밀 캘리브레이션)
- *    - 3단계: 완료 시 기준 영점 오프셋(0°) 확정 및 모터 0.15초 살짝 울림 피드백
+ *    - 3단계: 완료 시 기준 영점 오프셋(0°) 확정 및 모터 짧은 햅틱 피드백
  * 2. [자세 센싱] BNO055 내장 퓨전 오일러 각(Pitch) 판독 + 5구간 이동평균 필터
- * 3. [시분할(Time-Division) 진동 제어 및 진동 노이즈 차단]
- *    - 진동 출력 구간 (300ms) : 모터 ON, 센서(IMU) 수집 중지 (Pause/Hold) -> 촉각 경고 전달 및 노이즈 유입 차단
- *    - 안정화 대기 구간 (100ms): 모터 OFF, 센서(IMU) 대기 (Stabilizing) -> 모터 차단 직후 기계적 잔여 진동 감쇄
- *    - 센서 샘플링 구간 (즉시) : 모터 OFF 상태에서 노이즈 없는 클린 데이터 1회 샘플링 및 전송 (자세 교정 판정)
+ * 3. [자연스러운 시분할(Time-Division) 알람 진동 및 코일 소음/끊김 방지]
+ *    - 진동 출력 구간 (700ms) : "징—" (첫 60ms 최대 출력 기동 부스트 + 설정 단계 유지, 센서 Hold)
+ *    - 안정화 대기 구간 (350ms): "쉬고" (모터 OFF, 회전 관성 및 잔여 진동 완전 감쇄)
+ *    - 센서 샘플링 구간 (즉시) : 모터 OFF 상태에서 다중 클린 샘플 평균 계측 및 전송 (0.0° 글리치 방어)
+ *    - 20kHz 비가청 초음파 PWM 적용으로 5kHz 대역 코일 "삐삐" 소음 완전 제거
  * 4. [배터리 보호] Li-Po 분압 계측 + 10% 이하 과방전 보호
  * 5. [양방향 통신] BLE(Notify/Write) 100% 무선 블루투스 연결 (기기명: AlignCare_Neck)
  * 
- * [배선 가이드 (XIAO ESP32-C3 기준)]
- * - BNO055 SDA : GPIO 6 (일반 ESP32: GPIO 21)
- * - BNO055 SCL : GPIO 7 (일반 ESP32: GPIO 22)
- * - BNO055 VIN : 3.3V / GND : GND
- * - 진동 모터  : GPIO 2 (일반 ESP32: GPIO 2)
- * - 배터리 ADC : GPIO 0 (1:1 분압 저항 측정)
+ * [배선 가이드 (XIAO ESP32-C3 실제 하드웨어 회로 기준)]
+ * - 전원       : 배터리(+) -> 슬라이드 스위치 -> BAT+ 패드 & 모터(+), 배터리(-) -> BAT- 패드
+ * - BNO055 VCC : 3.3V / GND : G
+ * - BNO055 SDA : XIAO D4 (GPIO 6)
+ * - BNO055 SCL : XIAO D5 (GPIO 7)
+ * - BNO055 RST : XIAO D2 (GPIO 4, 센서 멈춤 시 하드웨어 강제 리셋)
+ * - 진동 모터  : XIAO D3 (GPIO 5) -> 1kΩ 저항 -> S8050 트랜지스터 B (PWM 제어)
  * ===================================================================================
  */
 
@@ -41,22 +43,25 @@
 // 1. 하드웨어 핀 및 상수 정의
 // ===================================================================================
 #define SEND_INTERVAL_MS        100   // 평상시 데이터 송신 주기: 100ms (10Hz)
-#define VIB_ON_DURATION_MS      300   // 1구간: 진동 출력 구간 (300ms, 모터 ON / 센서 Hold)
-#define VIB_STABILIZE_MS        100   // 2구간: 안정화 대기 구간 (100ms, 모터 OFF / 잔진동 감쇄)
+#define VIB_ON_DURATION_MS      700   // 1구간: 진동 출력 구간 (0.7초 "징—", 모터 ON / 센서 Hold)
+#define VIB_STABILIZE_MS        350   // 2구간: 안정화 휴지 구간 (0.35초 "쉬고", 모터 OFF / 잔진동 완전 감쇄)
+#define VIB_KICKSTART_MS        60    // 초기 기동 부스트 (첫 60ms 동안 최대 출력 255로 모터 정지 마찰력 극복)
 #define MAX_VIB_SAFETY_MS       30000 // 비정상 연결 끊김 대비 최대 진동 안전 타이머 (30초)
 
 #define CALIB_PREPARE_MS        1500  // 영점 보정 준비 대기 시간 (1.5초)
 #define CALIB_DURATION_MS       5000  // 영점 보정 실제 측정 시간 (5초)
 
-#define PIN_MOTOR_PWM           2     // 진동 모터 제어 핀 (XIAO: D0)
-#define PIN_BATTERY_ADC         0     // 배터리 ADC 측정 핀 (XIAO: D2)
+#define PIN_MOTOR_PWM           5     // 진동 모터 PWM 제어 핀: XIAO D3 (GPIO 5, S8050 베이스)
+#define PIN_BNO_RST             4     // BNO055 하드웨어 리셋 핀: XIAO D2 (GPIO 4, Active-LOW)
+#define HAS_BATTERY_ADC         0     // 현재 하드웨어 회로는 배터리 ADC 분압선을 사용하지 않음
+#define PIN_BATTERY_ADC         2     // (예비) 향후 분압 회로 연결 시 XIAO A0/D0 (GPIO 2)
 
-#define I2C_SDA_PIN             6     // I2C SDA
-#define I2C_SCL_PIN             7     // I2C SCL
-#define I2C_FREQ_HZ             400000// 400kHz 고속 I2C
+#define I2C_SDA_PIN             6     // BNO055 I2C SDA: XIAO D4 (GPIO 6)
+#define I2C_SCL_PIN             7     // BNO055 I2C SCL: XIAO D5 (GPIO 7)
+#define I2C_FREQ_HZ             100000// 100kHz 표준 I2C (BNO055 클럭 스트레칭 및 모터 노이즈 글리치 방지)
 
 #define FILTER_WINDOW_SIZE      5     // 이동평균 필터 크기
-#define PWM_FREQ                5000  // 모터 PWM 주파수 (5kHz)
+#define PWM_FREQ                20000 // 20kHz 비가청 초음파 PWM 주파수 (기존 5kHz 가청 "삐삐" 코일 소음 제거)
 #define PWM_RESOLUTION          8     // 8비트 해상도 (0~255)
 
 // BLE UUID 정의 (기존 PC 웹앱과 일치)
@@ -79,8 +84,9 @@ bool oldDeviceConnected = false;
 float pitchBuffer[FILTER_WINDOW_SIZE] = {0};
 int filterIndex = 0;
 bool bufferFilled = false;
-float zeroOffsetAngle = 0.0f;      // 확정된 영점 오프셋 각도
-float lastCleanFilteredPitch = 0.0f; // 진동 중 Hold할 마지막 클린 필터 각도
+bool hasValidCleanSample = false;
+float zeroOffsetAngle = 0.0f;        // 확정된 영점 오프셋 각도
+float lastCleanFilteredPitch = 0.0f; // 진동 중 Hold 및 글리치 방어에 사용할 마지막 클린 필터 각도
 
 // 2단계 영점 보정 상태 머신 (1.5초 대기 -> 5초간 평균 측정)
 enum CalibPhase {
@@ -95,11 +101,11 @@ float calibAccumulatedAngle = 0.0f;
 int calibSampleCount = 0;
 
 // 시분할(Time-Division) 진동-센싱 상태 머신
-// [300ms 진동 ON (센서 Hold)] -> [100ms 모터 OFF (안정화 대기)] -> [즉시 클린 1회 샘플링 & 전송]
+// [700ms 진동 ON ("징—", 센서 Hold)] -> [350ms 모터 OFF ("쉬고", 안정화 대기)] -> [즉시 클린 샘플링 & 전송]
 enum VibCyclePhase {
     VIB_CYCLE_IDLE,       // 평상시 (모터 OFF, 100ms 주기 연속 센싱)
-    VIB_CYCLE_OUTPUT,     // 진동 출력 구간 (300ms: 모터 ON, IMU 수집 중지/Hold)
-    VIB_CYCLE_STABILIZE   // 안정화 대기 구간 (100ms: 모터 OFF, 잔여 진동 감쇄 후 즉시 샘플링)
+    VIB_CYCLE_OUTPUT,     // 진동 출력 구간 (700ms: 모터 ON, IMU 수집 중지/Hold)
+    VIB_CYCLE_STABILIZE   // 안정화 대기 구간 (350ms: 모터 OFF, 잔여 진동 완전 감쇄 후 샘플링)
 };
 
 VibCyclePhase vibCyclePhase = VIB_CYCLE_IDLE;
@@ -107,6 +113,7 @@ unsigned long vibPhaseStartTime = 0;
 unsigned long vibrationAlertStartTime = 0;
 int currentVibrationLevel = 3;   // 진동 세기 (1~5단계)
 bool isVibrating = false;        // 진동 피드백 시퀀스 활성 여부 (PC에서 VIB:ON ~ VIB:OFF 사이)
+bool kickstartDone = false;      // 매 진동 펄스 시작 시 60ms 최대 출력 기동 부스트 완료 여부
 unsigned long lastSendTime = 0;
 
 // 함수 선언
@@ -119,59 +126,66 @@ void sampleAndSendCleanPosture(unsigned long currentMillis);
 // 3. 진동 모터 제어 및 시분할 상태 머신
 // ===================================================================================
 void initVibrationMotor() {
-    #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
-        ledcAttach(PIN_MOTOR_PWM, PWM_FREQ, PWM_RESOLUTION);
-        ledcWrite(PIN_MOTOR_PWM, 0);
-    #else
-        ledcSetup(0, PWM_FREQ, PWM_RESOLUTION);
-        ledcAttachPin(PIN_MOTOR_PWM, 0);
-        ledcWrite(0, 0);
-    #endif
+    pinMode(PIN_MOTOR_PWM, OUTPUT);
+    digitalWrite(PIN_MOTOR_PWM, LOW);
+    ledcAttach(PIN_MOTOR_PWM, PWM_FREQ, PWM_RESOLUTION);
+    ledcWrite(PIN_MOTOR_PWM, 0);
 }
 
 void applyMotorPwm(int duty) {
-    #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
-        ledcWrite(PIN_MOTOR_PWM, duty);
-    #else
-        ledcWrite(0, duty);
-    #endif
+    int clamped = constrain(duty, 0, 255);
+    ledcWrite(PIN_MOTOR_PWM, clamped);
 }
 
 int getDutyForLevel(int level) {
     int lv = constrain(level, 1, 5);
-    const int dutyTable[6] = {0, 65, 110, 160, 210, 255};
+    // 소형 진동 모터가 멈추지 않고 확실하게 회전할 수 있는 실효 구동 영역 (1~5단계)
+    const int dutyTable[6] = {0, 160, 185, 210, 235, 255};
     return dutyTable[lv];
 }
 
-// 진동 피드백 시퀀스 시작 (300ms 출력 구간 진입)
+// 진동 피드백 시퀀스 시작 (700ms 출력 구간 진입 + 첫 60ms 기동 부스트)
 void startVibration(int level) {
     currentVibrationLevel = constrain(level, 1, 5);
-    int duty = getDutyForLevel(currentVibrationLevel);
+    unsigned long now = millis();
 
-    applyMotorPwm(duty);
+    // 이미 진동 시퀀스가 돌고 있는 경우 리듬이 끊기지 않도록 단계와 안전 타이머만 갱신
+    if (isVibrating) {
+        vibrationAlertStartTime = now;
+        if (vibCyclePhase == VIB_CYCLE_OUTPUT && kickstartDone) {
+            applyMotorPwm(getDutyForLevel(currentVibrationLevel));
+        }
+        return;
+    }
+
+    int targetDuty = getDutyForLevel(currentVibrationLevel);
     isVibrating = true;
     vibCyclePhase = VIB_CYCLE_OUTPUT;
-    unsigned long now = millis();
     vibPhaseStartTime = now;
     vibrationAlertStartTime = now;
 
-    Serial.printf("[MOTOR] 시분할 진동 시작: %d단계 (PWM %d) - 300ms ON (센서 Hold)\n", currentVibrationLevel, duty);
+    // 정지 마찰력을 즉시 이겨내도록 첫 60ms 동안 최대 출력(255)으로 기동 부스트 시작
+    kickstartDone = (targetDuty >= 255);
+    applyMotorPwm(255);
+
+    Serial.printf("[모터] 알람 진동 시작: %d단계 (출력값 %d) - 0.7초 울림 / 0.35초 멈춤 반복\n", currentVibrationLevel, targetDuty);
 }
 
 // 진동 피드백 즉시 완전 정지 (자세 교정 완료 시)
 void stopVibration() {
     applyMotorPwm(0);
     isVibrating = false;
+    kickstartDone = false;
     vibCyclePhase = VIB_CYCLE_IDLE;
     vibPhaseStartTime = 0;
     vibrationAlertStartTime = 0;
     lastSendTime = millis(); // 평상시 100ms 센싱 타이머 리셋
-    Serial.println("[MOTOR] 진동 정지 -> 평상시 연속 센싱 복귀");
+    Serial.println("[모터] 진동 정지 -> 평상시 연속 측정 복귀");
 }
 
 void checkVibrationSafety() {
     if (isVibrating && (millis() - vibrationAlertStartTime >= MAX_VIB_SAFETY_MS)) {
-        Serial.println("[SAFETY] 진동 최대 안전 타이머(30초) 만료로 자동 차단되었습니다.");
+        Serial.println("[안전보호] 진동 최대 안전 타이머(30초) 만료로 자동 차단되었습니다.");
         stopVibration();
     }
 }
@@ -179,11 +193,51 @@ void checkVibrationSafety() {
 // ===================================================================================
 // 4. 배터리 계측 및 이동평균 필터
 // ===================================================================================
+int bnoZeroFreezeCount = 0;
+
+void resetBno055Hardware() {
+    pinMode(PIN_BNO_RST, OUTPUT);
+    digitalWrite(PIN_BNO_RST, LOW);
+    delay(20);
+    digitalWrite(PIN_BNO_RST, HIGH);
+    delay(650); // BNO055 Power-On Reset 부팅 대기
+}
+
+void recoverBno055IfFrozen() {
+    Serial.println("[자세센서] 센서 응답 멈춤 감지 -> D2 리셋 핀으로 강제 재시작 수행");
+    resetBno055Hardware();
+    if (bno.begin()) {
+        bno.setExtCrystalUse(true);
+        Serial.println("[자세센서] 강제 재시작 및 초기화 완료");
+    }
+}
+
+bool readValidPitchFromBno(float &outPitch) {
+    sensors_event_t event;
+    bno.getEvent(&event, Adafruit_BNO055::VECTOR_EULER);
+    // BNO055 오일러 각: x=Heading, y=Roll, z=Pitch
+    float rawX = event.orientation.x;
+    float rawY = event.orientation.y;
+    float rawZ = event.orientation.z;
+
+    if (isnan(rawX) || isnan(rawY) || isnan(rawZ) ||
+        (rawX == 0.0f && rawY == 0.0f && rawZ == 0.0f)) {
+        return false;
+    }
+
+    outPitch = (abs(rawZ) > abs(rawY)) ? rawZ : rawY;
+    return true;
+}
+
 int readBatteryPercentage() {
+#if HAS_BATTERY_ADC
     int raw = analogRead(PIN_BATTERY_ADC);
     float voltage = (raw / 4095.0f) * 3.3f * 2.0f;
     int percentage = (int)(((voltage - 3.3f) / (4.2f - 3.3f)) * 100.0f);
     return constrain(percentage, 0, 100);
+#else
+    return -1; // 배터리 ADC 분압 회로 미사용 (전원 스위치 직결 구조)
+#endif
 }
 
 float applyMovingAverageFilter(float newPitch) {
@@ -208,7 +262,7 @@ void triggerZeroCalibration() {
     calibPhaseStartTime = millis();
     calibAccumulatedAngle = 0.0f;
     calibSampleCount = 0;
-    Serial.println("\n[CALIB] 영점 보정 요청 수신: 1.5초간 바른 자세를 준비하세요...");
+    Serial.println("\n[영점보정] 요청 수신: 1.5초간 바른 자세를 준비하세요...");
 }
 
 // ===================================================================================
@@ -217,12 +271,14 @@ void triggerZeroCalibration() {
 class ServerCallbacks: public BLEServerCallbacks {
     void onConnect(BLEServer* pServer) {
         deviceConnected = true;
-        Serial.println("[BLE] PC 앱과 연결됨");
+        Serial.println("[블루투스] PC 앱과 무선 연결 성공!");
     }
     void onDisconnect(BLEServer* pServer) {
         deviceConnected = false;
-        Serial.println("[BLE] 연결 해제됨 -> 진동 즉시 차단");
+        Serial.println("[블루투스] 무선 연결 해제됨 -> 즉시 검색 대기 재개");
         stopVibration();
+        // 연결이 끊기자마자 0.1초 만에 즉시 다시 블루투스 신호를 쏴서 다음 검색에 무조건 뜨게 함
+        pServer->startAdvertising();
     }
 };
 
@@ -230,7 +286,7 @@ void parseCommand(String cmd) {
     cmd.trim();
     if (cmd.length() == 0) return;
 
-    Serial.printf("[COMMAND] 수신된 명령: %s\n", cmd.c_str());
+    Serial.printf("[명령수신] 수신된 명령: %s\n", cmd.c_str());
 
     if (cmd.startsWith("VIB:ON")) {
         int level = currentVibrationLevel;
@@ -240,7 +296,10 @@ void parseCommand(String cmd) {
         stopVibration();
     } else if (cmd.startsWith("SET:LVL:")) {
         currentVibrationLevel = constrain(cmd.substring(8).toInt(), 1, 5);
-        Serial.printf("[CONFIG] 진동 세기 설정: %d단계\n", currentVibrationLevel);
+        if (isVibrating && vibCyclePhase == VIB_CYCLE_OUTPUT && kickstartDone) {
+            applyMotorPwm(getDutyForLevel(currentVibrationLevel));
+        }
+        Serial.printf("[설정] 진동 세기 변경: %d단계\n", currentVibrationLevel);
     } else if (cmd == "TARE" || cmd == "CALIB" || cmd.startsWith("CALIB")) {
         triggerZeroCalibration(); // 1.5초 대기 후 5초간 영점 잡기
     }
@@ -257,24 +316,63 @@ class CommandCallbacks: public BLECharacteristicCallbacks {
 // 6. 클린 센서 샘플링 및 패킷 송신 함수
 // ===================================================================================
 void sampleAndSendCleanPosture(unsigned long currentMillis) {
-    sensors_event_t event;
-    bno.getEvent(&event, Adafruit_BNO055::VECTOR_EULER);
-    float rawPitch = event.orientation.y;
+    float filteredPitch = lastCleanFilteredPitch;
 
-    float filteredPitch;
     if (isVibrating) {
-        // [구간 3] 시분할 클린 1회 샘플링 시: 이전 주기의 불량 각도 잔상이 남지 않도록 즉시 현재 클린 각도로 버퍼 동기화
-        for (int i = 0; i < FILTER_WINDOW_SIZE; i++) {
-            pitchBuffer[i] = rawPitch;
+        // [구간 3] 350ms 진동 휴지 직후 다중 클린 샘플링 (단일 I2C 0.0° 글리치로 인한 진동 끊김 방어)
+        float validSum = 0.0f;
+        int validCount = 0;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            float samplePitch = 0.0f;
+            if (readValidPitchFromBno(samplePitch)) {
+                validSum += samplePitch;
+                validCount++;
+            }
+            if (attempt < 2) delay(4);
         }
-        filterIndex = 0;
-        bufferFilled = true;
-        filteredPitch = rawPitch;
+
+        if (validCount > 0) {
+            bnoZeroFreezeCount = 0;
+            float avgCleanPitch = validSum / validCount;
+            for (int i = 0; i < FILTER_WINDOW_SIZE; i++) {
+                pitchBuffer[i] = avgCleanPitch;
+            }
+            filterIndex = 0;
+            bufferFilled = true;
+            hasValidCleanSample = true;
+            filteredPitch = avgCleanPitch;
+            lastCleanFilteredPitch = filteredPitch;
+        } else {
+            // 일시적 I2C 글리치 발생 시 0.0°를 잘못 보내 진동이 꺼지지 않도록 직전 유효 각도 유지
+            bnoZeroFreezeCount++;
+            if (bnoZeroFreezeCount >= 10) {
+                bnoZeroFreezeCount = 0;
+                recoverBno055IfFrozen();
+            }
+        }
     } else {
-        // 평상시 연속 센싱 시: 5구간 이동평균 필터 적용
-        filteredPitch = applyMovingAverageFilter(rawPitch);
+        // 평상시 연속 센싱 시: 유효성 검사 후 5구간 이동평균 필터 적용
+        float rawPitch = 0.0f;
+        if (readValidPitchFromBno(rawPitch)) {
+            bnoZeroFreezeCount = 0;
+            filteredPitch = applyMovingAverageFilter(rawPitch);
+            hasValidCleanSample = true;
+            lastCleanFilteredPitch = filteredPitch;
+        } else {
+            bnoZeroFreezeCount++;
+            if (bnoZeroFreezeCount >= 30) {
+                bnoZeroFreezeCount = 0;
+                recoverBno055IfFrozen();
+                if (readValidPitchFromBno(rawPitch)) {
+                    filteredPitch = applyMovingAverageFilter(rawPitch);
+                    hasValidCleanSample = true;
+                    lastCleanFilteredPitch = filteredPitch;
+                }
+            } else if (hasValidCleanSample) {
+                filteredPitch = lastCleanFilteredPitch;
+            }
+        }
     }
-    lastCleanFilteredPitch = filteredPitch;
 
     // ---------------------------------------------------------------------------
     // [영점 보정 상태 머신: 1.5초 대기 ➔ 5초간 평균 측정]
@@ -289,7 +387,7 @@ void sampleAndSendCleanPosture(unsigned long currentMillis) {
             calibPhaseStartTime = currentMillis;
             calibAccumulatedAngle = 0.0f;
             calibSampleCount = 0;
-            Serial.println("[CALIB] >>> 1.5초 준비 완료! 5초간 영점 각도 측정 시작 (바른 자세 유지)");
+            Serial.println("[영점보정] >>> 1.5초 준비 완료! 5초간 영점 각도 측정 시작 (바른 자세 유지)");
         }
     } else if (calibPhase == CALIB_MEASURING) {
         calibStatusStr = "MEASURING";
@@ -305,41 +403,55 @@ void sampleAndSendCleanPosture(unsigned long currentMillis) {
             }
             calibPhase = CALIB_IDLE;
             calibStatusStr = "DONE";
-            Serial.printf("[CALIB] ★ 영점 보정 완료! 기준 각도: %.1f° (총 %d회 샘플 평균)\n",
+            Serial.printf("[영점보정] ★ 영점 보정 완료! 기준 각도: %.1f도 (총 %d회 측정 평균)\n",
                           zeroOffsetAngle, calibSampleCount);
 
-            // 보정 완료 햅틱 피드백: 0.15초 진동 알림
-            applyMotorPwm(getDutyForLevel(2));
-            delay(150);
+            // 보정 완료 햅틱 피드백: 기동 부스트 포함 짧은 진동 알림
+            applyMotorPwm(255);
+            delay(60);
+            applyMotorPwm(getDutyForLevel(3));
+            delay(120);
             applyMotorPwm(0);
         }
     }
 
-    // 상대 각도 계산 (영점 기준)
-    float calibratedPitch = filteredPitch - zeroOffsetAngle;
+    // 센서 측정 각도 (영점 보정은 웹 클라이언트에서 단일 일관 적용)
+    float calibratedPitch = filteredPitch;
 
     int battery = readBatteryPercentage();
 
-    // 저전압 보호 (10% 이하 시 진동 차단)
-    if (battery <= 10 && isVibrating) {
+    // 저전압 보호 (단, ADC 미연결/개발 테스트 환경으로 0%가 찍힐 때는 진동 차단 해제)
+    if (battery > 0 && battery <= 10 && isVibrating) {
         stopVibration();
-        Serial.println("[BATTERY] 배터리 부족(<=10%)으로 진동이 제한됩니다.");
+        Serial.println("[배터리] 잔량 부족(10% 이하)으로 진동이 제한됩니다.");
     }
 
-    // 패킷 구성 (JSON)
+    // 무선 BLE 송신용 경량 패킷 구성 (JSON)
     char packet[100];
     snprintf(packet, sizeof(packet),
              "{\"sensorAngle\":%.1f,\"rawAngle\":%.1f,\"battery\":%d,\"vibrating\":%s,\"calib\":\"%s\"}",
              calibratedPitch, filteredPitch, battery, isVibrating ? "true" : "false", calibStatusStr.c_str());
 
-    // 무선 BLE Notify 송신
     if (deviceConnected && pNotifyCharacteristic != nullptr) {
         pNotifyCharacteristic->setValue((uint8_t*)packet, strlen(packet));
         pNotifyCharacteristic->notify();
     }
 
-    // USB 시리얼 출력
-    Serial.println(packet);
+    // USB 시리얼 한글 로그 출력 (시리얼 모니터 가독성 및 웹앱 USB 연동 동시 지원)
+    const char* calibKor = "대기중";
+    if (calibStatusStr == "WAITING") calibKor = "준비중";
+    else if (calibStatusStr == "MEASURING") calibKor = "측정중";
+    else if (calibStatusStr == "DONE") calibKor = "완료";
+
+    const char* vibKor = isVibrating ? "작동중" : "꺼짐";
+
+    if (battery < 0) {
+        Serial.printf("[센서] 측정각도: %.1f° | 원본각도: %.1f° | 배터리: 연결됨 | 진동: %s | 영점상태: %s\n",
+                      calibratedPitch, filteredPitch, vibKor, calibKor);
+    } else {
+        Serial.printf("[센서] 측정각도: %.1f° | 원본각도: %.1f° | 배터리: %d%% | 진동: %s | 영점상태: %s\n",
+                      calibratedPitch, filteredPitch, battery, vibKor, calibKor);
+    }
 }
 
 // ===================================================================================
@@ -352,24 +464,32 @@ void setup() {
     Serial.println("[AlignCare] 스마트 목 자세 교정기 펌웨어 가동");
     Serial.println("==============================================");
 
-    // 1. I2C 및 BNO055 초기화
+    // 1. 모터 안전 초기화
+    initVibrationMotor();
+
+    // 2. D2(GPIO 4) 하드웨어 리셋 핀 초기화 및 BNO055 안정 부팅
+    resetBno055Hardware();
     Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
     Wire.setClock(I2C_FREQ_HZ);
 
-    Serial.print("[BNO055] 센서 연결 확인 중... ");
+    Serial.print("[자세센서] 센서 연결 확인 중... ");
     if (!bno.begin()) {
-        Serial.println("실패! 배선과 I2C 주소를 확인하세요.");
-        while (1) { delay(1000); }
+        Serial.print("1차 응답 없음 -> D2 하드웨어 리셋 재시도... ");
+        resetBno055Hardware();
+        if (!bno.begin()) {
+            Serial.println("실패! 배선(SDA=D4, SCL=D5, RST=D2)과 전원을 확인하세요.");
+            while (1) { delay(1000); }
+        }
     }
-    Serial.println("성공! (Chip ID: 0xA0)");
+    Serial.println("성공!");
     bno.setExtCrystalUse(true);
 
-    // 2. 모터 초기화
-    initVibrationMotor();
-
-    // 3. BLE 초기화 (JSON 패킷 잘림 방지를 위해 MTU 185바이트 확장)
+    // 3. BLE 초기화 (윈도우 GATT 핸드셰이크 및 MTU 확장, 최대 송신 출력 설정)
     BLEDevice::init("AlignCare_Neck");
     BLEDevice::setMTU(185);
+    #ifdef ESP_PWR_LVL_P9
+    BLEDevice::setPower(ESP_PWR_LVL_P9);
+    #endif
     pServer = BLEDevice::createServer();
     pServer->setCallbacks(new ServerCallbacks());
 
@@ -389,24 +509,15 @@ void setup() {
 
     pService->start();
 
+    // BLE 기본 광고 패킷 31바이트 초과 및 ESP32 Core 3.x 비동기 광고 버그 방지
     BLEAdvertising *pAdv = BLEDevice::getAdvertising();
     pAdv->addServiceUUID(SERVICE_UUID);
     pAdv->setScanResponse(true);
-
-    // 광고 패킷에 기기 이름(AlignCare_Neck)을 확실하게 포함
-    BLEAdvertisementData oAdvertisementData;
-    oAdvertisementData.setName("AlignCare_Neck");
-    oAdvertisementData.setPartialServices(BLEUUID(SERVICE_UUID));
-    pAdv->setAdvertisementData(oAdvertisementData);
-
-    BLEAdvertisementData oScanResponseData;
-    oScanResponseData.setName("AlignCare_Neck");
-    pAdv->setScanResponseData(oScanResponseData);
-
     pAdv->setMinPreferred(0x06);
+    pAdv->setMaxPreferred(0x12);
     BLEDevice::startAdvertising();
 
-    Serial.println("[BLE] 'AlignCare_Neck' 무선 검색 대기 중...");
+    Serial.println("[블루투스] 'AlignCare_Neck' 무선 연결 대기 중...");
     lastSendTime = millis();
 }
 
@@ -419,26 +530,36 @@ void loop() {
     // 1. 진동 모터 안전 타이머 검사
     checkVibrationSafety();
 
-    // 2. 시분할(Time-Division) 진동-센싱 제어 루틴
+    // 2. 시분할(Time-Division) 진동-센싱 제어 루틴 ("징— 0.7초 / 쉬고 0.35초")
     if (isVibrating) {
         if (vibCyclePhase == VIB_CYCLE_OUTPUT) {
-            // [구간 1] 진동 출력 구간 (300ms): 모터 ON, 센서(IMU) 수집 중지 (Pause/Hold)
-            if (currentMillis - vibPhaseStartTime >= VIB_ON_DURATION_MS) {
-                // 300ms 경과 -> 모터 즉시 차단 후 안정화 대기 구간(100ms) 진입
+            unsigned long phaseElapsed = currentMillis - vibPhaseStartTime;
+
+            // 첫 60ms 기동 부스트 완료 후 설정된 진동 세기(1~5단계) 출력으로 전환
+            if (!kickstartDone && phaseElapsed >= VIB_KICKSTART_MS) {
+                kickstartDone = true;
+                applyMotorPwm(getDutyForLevel(currentVibrationLevel));
+            }
+
+            // [구간 1] 진동 출력 구간 (700ms): 모터 ON, 센서(IMU) 수집 중지 (Pause/Hold)
+            if (phaseElapsed >= VIB_ON_DURATION_MS) {
+                // 700ms 경과 -> 모터 즉시 차단 후 안정화 대기 구간(350ms) 진입
                 applyMotorPwm(0);
                 vibCyclePhase = VIB_CYCLE_STABILIZE;
                 vibPhaseStartTime = currentMillis;
             }
         } else if (vibCyclePhase == VIB_CYCLE_STABILIZE) {
-            // [구간 2] 안정화 대기 구간 (100ms): 모터 OFF, 잔여 기계적 진동 감쇄 대기
+            // [구간 2] 안정화 대기 구간 (350ms): 모터 OFF, 잔여 기계적 진동 완전 감쇄 대기
             if (currentMillis - vibPhaseStartTime >= VIB_STABILIZE_MS) {
-                // [구간 3] 센서 샘플링 구간 (즉시): 노이즈 없는 클린 데이터 1회 계측 및 전송
+                // [구간 3] 센서 샘플링 구간 (즉시): 노이즈 없는 클린 데이터 다중 계측 및 전송
                 sampleAndSendCleanPosture(currentMillis);
 
-                // 샘플링 직후 아직 진동 상태가 유지 중이면 다시 300ms 진동 출력 구간 시작
+                // 샘플링 직후 아직 진동 상태가 유지 중이면 다시 700ms 진동 출력 구간 시작 (첫 60ms 기동 부스트 포함)
                 // (만약 자세가 고쳐졌다면 PC에서 패킷 수신 즉시 VIB:OFF를 보내 stopVibration()이 호출됨)
                 if (isVibrating) {
-                    applyMotorPwm(getDutyForLevel(currentVibrationLevel));
+                    int targetDuty = getDutyForLevel(currentVibrationLevel);
+                    kickstartDone = (targetDuty >= 255);
+                    applyMotorPwm(255);
                     vibCyclePhase = VIB_CYCLE_OUTPUT;
                     vibPhaseStartTime = millis();
                 }
@@ -456,7 +577,7 @@ void loop() {
     if (!deviceConnected && oldDeviceConnected) {
         delay(300);
         pServer->startAdvertising();
-        Serial.println("[BLE] 연결 해제 -> 재광고 시작");
+        Serial.println("[블루투스] 연결 해제 -> 무선 검색 대기 재시작");
         oldDeviceConnected = deviceConnected;
     }
     if (deviceConnected && !oldDeviceConnected) {
