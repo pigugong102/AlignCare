@@ -14,7 +14,7 @@ if exist "..\.venv\Scripts\python.exe" (
 )
 
 echo [1/3] Using Python environment: %PYTHON_EXE%
-"%PYTHON_EXE%" -m pip install --upgrade pyinstaller requests "mediapipe==0.10.14" opencv-python numpy flask
+"%PYTHON_EXE%" -m pip install --upgrade pyinstaller requests "mediapipe==0.10.14" opencv-python numpy flask matplotlib
 if errorlevel 1 (
     echo [ERROR] Failed to install/verify Python packages.
     pause
@@ -22,7 +22,7 @@ if errorlevel 1 (
 )
 
 echo [2/3] Building scv-core.exe with PyInstaller (optimized exclusions)...
-"%PYTHON_EXE%" -m PyInstaller --noconfirm --clean --onedir --windowed --name "scv-core" --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module matplotlib --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask main.py
+"%PYTHON_EXE%" -m PyInstaller --noconfirm --clean --onedir --windowed --name "scv-core" --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask main.py
 if errorlevel 1 (
     echo [ERROR] PyInstaller build failed.
     pause

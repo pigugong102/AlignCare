@@ -1974,8 +1974,8 @@
             if (bgRunning) {
                 if (iconEl) iconEl.className = 'fa-solid fa-eye-slash text-emerald-400';
                 titleEl.innerText = '카메라 화면이 숨겨져 있습니다 (백그라운드 측정 중)';
-                descEl.innerHTML = '화면 표시만 꺼져 있으며, <span class="text-emerald-400 font-semibold">백그라운드에서 실시간 자세 분석 및 기록이 계속 동작 중</span>입니다.';
-                descEl.classList.remove('hidden');
+                descEl.innerHTML = '';
+                descEl.classList.add('hidden');
             } else {
                 if (iconEl) iconEl.className = 'fa-solid fa-video-slash';
                 titleEl.innerText = '카메라가 꺼져 있습니다';
