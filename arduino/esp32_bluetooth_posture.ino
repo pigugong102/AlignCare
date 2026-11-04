@@ -20,13 +20,16 @@
  * 4. [배터리 보호] Li-Po 분압 계측 + 10% 이하 과방전 보호
  * 5. [양방향 통신] BLE(Notify/Write) 100% 무선 블루투스 연결 (기기명: AlignCare_Neck)
  * 
- * [배선 가이드 (XIAO ESP32-C3 실제 하드웨어 회로 기준)]
- * - 전원       : 배터리(+) -> 슬라이드 스위치 -> BAT+ 패드 & 모터(+), 배터리(-) -> BAT- 패드
+ * [배선 가이드 (XIAO ESP32-C3 회로 명세 v2.1 기준)]
+ * - 전원       : 배터리(+) -> 슬라이드 스위치 -> ① BAT+ 패드, ② 모터(+), ③ R1(100kΩ) 상단
+ *                배터리(-) -> BAT- 패드 직결 (공통 GND)
+ * - 배터리 ADC : XIAO D1 (GPIO 3) <- 100kΩ + 100kΩ 1:1 분압 노드 (D0 아님 주의)
  * - BNO055 VCC : 3.3V / GND : G
  * - BNO055 SDA : XIAO D4 (GPIO 6)
  * - BNO055 SCL : XIAO D5 (GPIO 7)
  * - BNO055 RST : XIAO D2 (GPIO 4, 센서 멈춤 시 하드웨어 강제 리셋)
- * - 진동 모터  : XIAO D3 (GPIO 5) -> 1kΩ 저항 -> S8050 트랜지스터 B (PWM 제어)
+ * - 진동 모터  : XIAO D3 (GPIO 5) -> 1kΩ 저항 -> S8050 트랜지스터 B (PWM 제어, 1N4148 역전압 보호)
+ * - 외장 안테나: 보드 우측 U.FL 커넥터에 외장 안테나 필수 연결
  * ===================================================================================
  */
 
@@ -53,8 +56,11 @@
 
 #define PIN_MOTOR_PWM           5     // 진동 모터 PWM 제어 핀: XIAO D3 (GPIO 5, S8050 베이스)
 #define PIN_BNO_RST             4     // BNO055 하드웨어 리셋 핀: XIAO D2 (GPIO 4, Active-LOW)
-#define HAS_BATTERY_ADC         0     // 현재 하드웨어 회로는 배터리 ADC 분압선을 사용하지 않음
-#define PIN_BATTERY_ADC         2     // (예비) 향후 분압 회로 연결 시 XIAO A0/D0 (GPIO 2)
+#define HAS_BATTERY_ADC         1     // 회로 v2.1: D1(GPIO 3) 100kΩ+100kΩ 1:1 분압 배터리 계측 활성화
+#define PIN_BATTERY_ADC         3     // 배터리 잔량 ADC 측정 핀: XIAO D1 (GPIO 3, D0 아님 주의)
+#define BATTERY_DIVIDER_RATIO   2.0f  // R1(100kΩ) + R2(100kΩ) 1:1 분압 (배터리 전압 ÷ 2 입력)
+#define BATTERY_MIN_VOLTAGE     3.30f // 3.7V Li-Po 방전 종지 기준 전압 (0%)
+#define BATTERY_MAX_VOLTAGE     4.15f // 3.7V Li-Po 완충 안정 전압 기준 (100%, 충전 중 최대 4.20V)
 
 #define I2C_SDA_PIN             6     // BNO055 I2C SDA: XIAO D4 (GPIO 6)
 #define I2C_SCL_PIN             7     // BNO055 I2C SCL: XIAO D5 (GPIO 7)
@@ -229,14 +235,52 @@ bool readValidPitchFromBno(float &outPitch) {
     return true;
 }
 
+float smoothedBatteryVoltage = 0.0f;
+bool batteryFilterInitialized = false;
+float lastBatteryVoltage = 0.0f;
+
+void initBatteryAdc() {
+#if HAS_BATTERY_ADC
+    pinMode(PIN_BATTERY_ADC, INPUT);
+    analogReadResolution(12);
+    analogSetAttenuation(ADC_11db); // ESP32-C3 0~2500mV eFuse 보정 영역 (완충 4.2V ÷ 2 = 2.1V 수용)
+    (void)analogReadMilliVolts(PIN_BATTERY_ADC); // 초기 샘플앤홀드 커패시터 안정화
+#endif
+}
+
 int readBatteryPercentage() {
 #if HAS_BATTERY_ADC
-    int raw = analogRead(PIN_BATTERY_ADC);
-    float voltage = (raw / 4095.0f) * 3.3f * 2.0f;
-    int percentage = (int)(((voltage - 3.3f) / (4.2f - 3.3f)) * 100.0f);
+    // 100kΩ + 100kΩ 분압 회로(등가 임피던스 50kΩ) 안정화를 위한 더미 리드 + 8회 평균 계측
+    (void)analogReadMilliVolts(PIN_BATTERY_ADC);
+    uint32_t sumMv = 0;
+    const int sampleCount = 8;
+    for (int i = 0; i < sampleCount; i++) {
+        sumMv += analogReadMilliVolts(PIN_BATTERY_ADC);
+    }
+
+    float pinVoltage = (sumMv / (float)sampleCount) / 1000.0f;
+    float batVoltage = pinVoltage * BATTERY_DIVIDER_RATIO;
+
+    // 분압 노드 미연결/비정상 저전압 방어
+    if (batVoltage < 1.0f) {
+        lastBatteryVoltage = batVoltage;
+        return -1;
+    }
+
+    // 모터 구동 직후 일시적 전압 강하 및 ADC 미세 흔들림 완화를 위한 지수이동평균(EMA) 필터
+    if (!batteryFilterInitialized) {
+        smoothedBatteryVoltage = batVoltage;
+        batteryFilterInitialized = true;
+    } else {
+        smoothedBatteryVoltage = (0.15f * batVoltage) + (0.85f * smoothedBatteryVoltage);
+    }
+    lastBatteryVoltage = smoothedBatteryVoltage;
+
+    int percentage = (int)roundf(((smoothedBatteryVoltage - BATTERY_MIN_VOLTAGE) /
+                                  (BATTERY_MAX_VOLTAGE - BATTERY_MIN_VOLTAGE)) * 100.0f);
     return constrain(percentage, 0, 100);
 #else
-    return -1; // 배터리 ADC 분압 회로 미사용 (전원 스위치 직결 구조)
+    return -1; // 배터리 ADC 분압 회로 미사용
 #endif
 }
 
@@ -269,16 +313,13 @@ void triggerZeroCalibration() {
 // 5. BLE 통신 콜백 및 명령 처리
 // ===================================================================================
 class ServerCallbacks: public BLEServerCallbacks {
-    void onConnect(BLEServer* pServer) {
+    void onConnect(BLEServer* pServer) override {
         deviceConnected = true;
         Serial.println("[블루투스] PC 앱과 무선 연결 성공!");
     }
-    void onDisconnect(BLEServer* pServer) {
+    void onDisconnect(BLEServer* pServer) override {
         deviceConnected = false;
-        Serial.println("[블루투스] 무선 연결 해제됨 -> 즉시 검색 대기 재개");
-        stopVibration();
-        // 연결이 끊기자마자 0.1초 만에 즉시 다시 블루투스 신호를 쏴서 다음 검색에 무조건 뜨게 함
-        pServer->startAdvertising();
+        Serial.println("[블루투스] 무선 연결 해제 감지");
     }
 };
 
@@ -306,8 +347,8 @@ void parseCommand(String cmd) {
 }
 
 class CommandCallbacks: public BLECharacteristicCallbacks {
-    void onWrite(BLECharacteristic *pCharacteristic) {
-        String rx = pCharacteristic->getValue().c_str();
+    void onWrite(BLECharacteristic *pCharacteristic) override {
+        String rx = pCharacteristic->getValue();
         parseCommand(rx);
     }
 };
@@ -449,8 +490,8 @@ void sampleAndSendCleanPosture(unsigned long currentMillis) {
         Serial.printf("[센서] 측정각도: %.1f° | 원본각도: %.1f° | 배터리: 연결됨 | 진동: %s | 영점상태: %s\n",
                       calibratedPitch, filteredPitch, vibKor, calibKor);
     } else {
-        Serial.printf("[센서] 측정각도: %.1f° | 원본각도: %.1f° | 배터리: %d%% | 진동: %s | 영점상태: %s\n",
-                      calibratedPitch, filteredPitch, battery, vibKor, calibKor);
+        Serial.printf("[센서] 측정각도: %.1f° | 원본각도: %.1f° | 배터리: %d%% (%.2fV) | 진동: %s | 영점상태: %s\n",
+                      calibratedPitch, filteredPitch, battery, lastBatteryVoltage, vibKor, calibKor);
     }
 }
 
@@ -464,8 +505,9 @@ void setup() {
     Serial.println("[AlignCare] 스마트 목 자세 교정기 펌웨어 가동");
     Serial.println("==============================================");
 
-    // 1. 모터 안전 초기화
+    // 1. 모터 안전 초기화 및 D1(GPIO 3) 배터리 ADC 초기화
     initVibrationMotor();
+    initBatteryAdc();
 
     // 2. D2(GPIO 4) 하드웨어 리셋 핀 초기화 및 BNO055 안정 부팅
     resetBno055Hardware();
@@ -486,7 +528,7 @@ void setup() {
 
     // 3. BLE 초기화 (윈도우 GATT 핸드셰이크 및 MTU 확장, 최대 송신 출력 설정)
     BLEDevice::init("AlignCare_Neck");
-    BLEDevice::setMTU(185);
+    BLEDevice::setMTU(247);
     #ifdef ESP_PWR_LVL_P9
     BLEDevice::setPower(ESP_PWR_LVL_P9);
     #endif
@@ -573,10 +615,13 @@ void loop() {
         }
     }
 
-    // 3. BLE 재연결 관리
+    // 3. BLE 재연결 관리 (단일 루프 문맥에서 안전하게 모터 정지 및 광고 재개)
     if (!deviceConnected && oldDeviceConnected) {
-        delay(300);
-        pServer->startAdvertising();
+        if (isVibrating) {
+            stopVibration();
+        }
+        delay(150);
+        BLEDevice::startAdvertising();
         Serial.println("[블루투스] 연결 해제 -> 무선 검색 대기 재시작");
         oldDeviceConnected = deviceConnected;
     }

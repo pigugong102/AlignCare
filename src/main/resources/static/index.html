@@ -1705,7 +1705,7 @@
         let webcamStream = null;
         let zeroOffsetAngle = 0.0; // # 영점 기준 각도
 
-        // # 배터리 잔량 표시 UI 갱신 함수 (SRS 5.0.1)
+        // # 배터리 잔량 표시 UI 갱신 함수 (SRS 5.0.1 - XIAO D1/GPIO3 ADC 실시간 반영)
         function updateBatteryUI(percent, isConnected = true) {
             const icon = document.getElementById('headerBatteryIcon');
             const text = document.getElementById('headerBatteryPercent');
@@ -1723,7 +1723,19 @@
                 return;
             }
 
-            // 현재 하드웨어 회로에 배터리 분압(ADC) 배선이 없는 경우(percent < 0) 상시 전원 100%로 배터리 아이콘 표시
+            // 기기 연결 직후 첫 패킷(100ms) 도착 전 대기 상태: 가짜 100% 점멸 없이 연결 표시등만 활성화
+            if (percent === 'PENDING') {
+                text.innerText = '--%';
+                text.className = 'font-bold text-zinc-300 font-mono';
+                icon.className = 'fa-solid fa-battery-half text-emerald-400 text-sm';
+                if (dot) {
+                    dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+                    dot.title = 'ESP32 기기 연결됨 (배터리 잔량 수신 중)';
+                }
+                return;
+            }
+
+            // D1(GPIO 3) 분압 회로를 통해 측정된 실제 배터리 잔량(%) 표시 (미감지 음수일 때만 100% 폴백)
             const effectivePercent = (percent < 0) ? 100 : percent;
             const val = Math.max(0, Math.min(100, Math.round(effectivePercent)));
             text.innerText = `${val}%`;
@@ -2174,10 +2186,16 @@
         let badPostureStartTime = 0;
         let goodPostureStreakCount = 0;
         let lastVibCmdSentTime = 0;
+        let isCalibMeasuringSensor = false;
+        let calibSensorAngleSum = 0.0;
+        let calibSensorAngleCount = 0;
+
+        function isBleConnected() {
+            return !!(bleDevice && bleDevice.gatt && bleDevice.gatt.connected);
+        }
 
         function isDeviceConnected() {
-            const bleConnected = !!(bleDevice && bleDevice.gatt && bleDevice.gatt.connected);
-            return bleConnected || !!serialPort;
+            return isBleConnected() || !!serialPort;
         }
 
         function setBluetoothConnectedUI(connected, deviceName = 'AlignCare_Neck') {
@@ -2241,96 +2259,82 @@
         }
 
         async function toggleBluetoothSerial() {
-            if (isDeviceConnected()) {
+            if (isBleConnected()) {
                 await disconnectBluetoothSerial();
-            } else {
-                await connectBluetoothSerial();
+                return;
             }
+            // USB 유선 연결이 열려 있는 상태에서 블루투스 연결을 누르면 기존 USB 스트림을 정리하고 BLE 연결 진행
+            if (serialPort) {
+                await disconnectBluetoothSerial(true);
+            }
+            await connectBluetoothSerial();
         }
 
         async function connectBluetoothSerial() {
-            // 1순위: Web Bluetooth API (XIAO ESP32-C3 무선 BLE 'AlignCare_Neck' 직접 연결)
-            if ('bluetooth' in navigator) {
-                let isBleAvailable = true;
-                if (typeof navigator.bluetooth.getAvailability === 'function') {
-                    try {
-                        isBleAvailable = await navigator.bluetooth.getAvailability();
-                    } catch (availErr) {
-                        console.warn('블루투스 가용성 확인 실패:', availErr);
-                    }
-                }
-
-                if (!isBleAvailable) {
-                    showToast('이 컴퓨터에서 블루투스 기능을 찾을 수 없습니다. (USB 시리얼 연결로 전환합니다)', 'error');
-                } else {
-                    try {
-                        // [필터 완전 해제] 근처에 있는 모든 블루투스 장치(스마트폰, 이어폰, ESP32 등)를 전부 화면에 표출
-                        bleDevice = await navigator.bluetooth.requestDevice({
-                            acceptAllDevices: true,
-                            optionalServices: [BLE_SERVICE_UUID]
-                        });
-
-                        bleDevice.addEventListener('gattserverdisconnected', onBleDisconnected);
-                        bleServer = await bleDevice.gatt.connect();
-                        
-                        let service = null;
-                        try {
-                            service = await bleServer.getPrimaryService(BLE_SERVICE_UUID);
-                        } catch (sErr) {
-                            console.error('AlignCare 서비스 UUID 검색 실패:', sErr);
-                            showToast('선택한 기기에 AlignCare 서비스가 없습니다. AlignCare_Neck 기기를 선택해주세요.', 'error');
-                            await disconnectBluetoothSerial();
-                            return;
-                        }
-
-                        bleNotifyChar = await service.getCharacteristic(BLE_NOTIFY_UUID);
-                        await bleNotifyChar.startNotifications();
-                        bleNotifyChar.addEventListener('characteristicvaluechanged', onBleNotificationReceived);
-
-                        try {
-                            bleCommandChar = await service.getCharacteristic(BLE_COMMAND_UUID);
-                        } catch (cmdErr) {
-                            console.warn('BLE 명령 Characteristic 연결 참고:', cmdErr);
-                        }
-
-                        setBluetoothConnectedUI(true, bleDevice.name || 'AlignCare_Neck');
-                        updateBatteryUI(100, true);
-                        showToast(`무선 블루투스(${bleDevice.name || 'AlignCare_Neck'})에 연결되었습니다!`);
-
-                        // 연결 직후 현재 설정된 진동 세기 동기화
-                        const initVibLevel = appliedUserConfig.defaultVibrationLevel;
-                        setTimeout(() => sendSerialCommand(`SET:LVL:${initVibLevel}`), 300);
-                        return;
-                    } catch (bleErr) {
-                        console.warn("BLE connect error/cancel, checking USB Serial fallback:", bleErr);
-                        if ('serial' in navigator) {
-                            const trySerial = confirm("블루투스 기기(AlignCare_Neck)가 검색되지 않았습니다.\n\n현재 아두이노가 USB 케이블로 컴퓨터에 연결되어 있다면 [확인]을 눌러 USB 포트를 선택하시겠습니까?\n(※ 아두이노 IDE 시리얼 모니터 창을 끈 상태여야 합니다)");
-                            if (!trySerial) return;
-                        } else {
-                            return;
-                        }
-                    }
-                }
-            }
-
-            // 2순위 폴백: Web Serial API (USB 케이블 또는 블루투스 가상 COM 포트)
-            if (!('serial' in navigator)) {
-                showToast('현재 브라우저에서 블루투스(Web Bluetooth / Web Serial)를 지원하지 않습니다. (Chrome 또는 Edge 권장)', 'error');
+            if (!('bluetooth' in navigator)) {
+                showToast('현재 브라우저에서 무선 블루투스(Web Bluetooth)를 지원하지 않습니다. (Chrome 또는 Edge 권장)', 'error');
                 return;
             }
+
+            let isBleAvailable = true;
+            if (typeof navigator.bluetooth.getAvailability === 'function') {
+                try {
+                    isBleAvailable = await navigator.bluetooth.getAvailability();
+                } catch (availErr) {
+                    console.warn('블루투스 가용성 확인 실패:', availErr);
+                }
+            }
+
+            if (!isBleAvailable) {
+                showToast('이 컴퓨터에서 블루투스가 꺼져 있거나 어댑터를 찾을 수 없습니다. 윈도우 블루투스를 켜주세요.', 'error');
+                return;
+            }
+
             try {
-                serialPort = await navigator.serial.requestPort();
-                await serialPort.open({ baudRate: 115200 });
+                // AlignCare 서비스 UUID 또는 기기명('AlignCare_Neck')으로 정확히 필터링하여 즉시 표출
+                bleDevice = await navigator.bluetooth.requestDevice({
+                    filters: [
+                        { services: [BLE_SERVICE_UUID] },
+                        { namePrefix: 'AlignCare' }
+                    ],
+                    optionalServices: [BLE_SERVICE_UUID]
+                });
 
-                setBluetoothConnectedUI(true, 'USB/Serial');
-                showToast('블루투스/시리얼 기기에 성공적으로 연결되었습니다!');
+                bleDevice.removeEventListener('gattserverdisconnected', onBleDisconnected);
+                bleDevice.addEventListener('gattserverdisconnected', onBleDisconnected);
+                bleServer = await bleDevice.gatt.connect();
 
-                readSerialStream();
-                updateBatteryUI(100, true);
-            } catch (err) {
-                if (err.name !== 'NotFoundError' && err.name !== 'SecurityError') {
-                    console.error('포트 연결 오류:', err);
-                    showToast('기기 연결 실패: ' + err.message, 'error');
+                let service = null;
+                try {
+                    service = await bleServer.getPrimaryService(BLE_SERVICE_UUID);
+                } catch (sErr) {
+                    console.error('AlignCare 서비스 UUID 검색 실패:', sErr);
+                    showToast('선택한 기기에 AlignCare 서비스가 없습니다. AlignCare_Neck 기기를 선택해주세요.', 'error');
+                    await disconnectBluetoothSerial(true);
+                    return;
+                }
+
+                bleNotifyChar = await service.getCharacteristic(BLE_NOTIFY_UUID);
+                await bleNotifyChar.startNotifications();
+                bleNotifyChar.addEventListener('characteristicvaluechanged', onBleNotificationReceived);
+
+                try {
+                    bleCommandChar = await service.getCharacteristic(BLE_COMMAND_UUID);
+                } catch (cmdErr) {
+                    console.warn('BLE 명령 Characteristic 연결 참고:', cmdErr);
+                }
+
+                setBluetoothConnectedUI(true, bleDevice.name || 'AlignCare_Neck');
+                updateBatteryUI('PENDING', true);
+                showToast(`무선 블루투스(${bleDevice.name || 'AlignCare_Neck'})에 연결되었습니다!`);
+
+                // 연결 직후 현재 설정된 진동 세기 동기화
+                const initVibLevel = appliedUserConfig.defaultVibrationLevel;
+                setTimeout(() => sendSerialCommand(`SET:LVL:${initVibLevel}`), 300);
+            } catch (bleErr) {
+                if (bleErr && bleErr.name !== 'NotFoundError' && bleErr.name !== 'SecurityError') {
+                    console.error('BLE 연결 오류:', bleErr);
+                    showToast('블루투스 연결 실패: ' + bleErr.message, 'error');
                 }
             }
         }
@@ -2408,17 +2412,19 @@
                 showToast('현재 브라우저에서 USB 시리얼(Web Serial)을 지원하지 않습니다. (Chrome/Edge 권장)', 'error');
                 return;
             }
+            if (isBleConnected()) {
+                await disconnectBluetoothSerial(true);
+            }
             try {
                 serialPort = await navigator.serial.requestPort();
                 await serialPort.open({ baudRate: 115200 });
-                setBluetoothConnectedUI(true, 'USB (COM)');
                 const usbBtn = document.getElementById('usbToggleBtn');
                 const usbBtnText = document.getElementById('usbBtnText');
                 if (usbBtn) usbBtn.className = 'px-3.5 py-1.5 text-xs font-medium rounded-lg border border-emerald-500 bg-emerald-600/30 text-emerald-300 transition-colors flex items-center gap-1.5 shadow-sm';
                 if (usbBtnText) usbBtnText.innerText = 'USB 연결됨 (해제)';
                 showToast('USB 포트에 성공적으로 연결되었습니다!');
                 readSerialStream();
-                updateBatteryUI(100, true);
+                updateBatteryUI('PENDING', true);
                 const initVibLevel = appliedUserConfig.defaultVibrationLevel;
                 setTimeout(() => sendSerialCommand(`SET:LVL:${initVibLevel}`), 300);
             } catch (err) {
@@ -2554,6 +2560,10 @@
         async function handleIncomingSensorData(data) {
             if (data.sensorAngle !== undefined && data.sensorAngle !== null) {
                 currentSensorAngle = parseFloat(data.sensorAngle);
+                if (isCalibMeasuringSensor && !isNaN(currentSensorAngle)) {
+                    calibSensorAngleSum += currentSensorAngle;
+                    calibSensorAngleCount++;
+                }
             }
             if (data.visionAngle !== undefined && data.visionAngle !== null) {
                 currentVisionAngle = parseFloat(data.visionAngle);
@@ -2721,6 +2731,9 @@
         function calibrateZeroPoint() {
             if (isCalibrating) return;
             isCalibrating = true;
+            isCalibMeasuringSensor = false;
+            calibSensorAngleSum = 0.0;
+            calibSensorAngleCount = 0;
 
             // 파이썬 비전 엔진(analyzer.py) 및 ESP32 하드웨어에 즉시 영점 캘리브레이션 요청 전송
             sendVisionControl({ action: 'calibrate' });
@@ -2746,7 +2759,10 @@
             showToast('바른 자세를 잡아주세요. 1.5초 후 5초간 영점 측정을 시작합니다.');
 
             setTimeout(() => {
-                // 2단계: 5초간 영점 측정 카운트다운
+                // 2단계: 5초간 영점 측정 카운트다운 (수신 센서 각도 누적 평균)
+                isCalibMeasuringSensor = true;
+                calibSensorAngleSum = 0.0;
+                calibSensorAngleCount = 0;
                 let remaining = 5;
                 if (countdownNum) {
                     countdownNum.className = 'text-3xl font-extrabold text-white select-none';
@@ -2765,8 +2781,13 @@
                         if (countdownNum) countdownNum.innerText = 'OK';
                         if (btnText) btnText.innerText = '영점 보정 완료';
 
-                        // # 기준 자세 0도 보정 (현재 앉아있는 자세를 0.0도로 설정)
-                        zeroOffsetAngle = (currentSensorAngle !== null && currentSensorAngle !== undefined) ? currentSensorAngle : 0.0;
+                        // # 기준 자세 0도 보정 (5초 측정 구간 평균 각도를 기준 0.0도로 설정)
+                        isCalibMeasuringSensor = false;
+                        if (calibSensorAngleCount > 0) {
+                            zeroOffsetAngle = calibSensorAngleSum / calibSensorAngleCount;
+                        } else {
+                            zeroOffsetAngle = (currentSensorAngle !== null && currentSensorAngle !== undefined) ? currentSensorAngle : 0.0;
+                        }
                         isSensorCalibrated = true;
                         badPostureDurationCount = 0;
                         badPostureStartTime = 0;
