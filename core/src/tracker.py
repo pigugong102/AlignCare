@@ -33,8 +33,9 @@ class HybridTracker:
             min_tracking_confidence=0.5,
         )
         
+        # 다중 인물 진입 시에도 주 사용자의 얼굴을 놓치지 않도록 max_num_faces=3 설정
         self.face_mesh = self.mp_face_mesh.FaceMesh(
-            max_num_faces=1,
+            max_num_faces=3,
             refine_landmarks=False,
             min_detection_confidence=0.5,
             min_tracking_confidence=0.5,
@@ -48,13 +49,66 @@ class HybridTracker:
             beta=ONE_EURO_BETA,
             d_cutoff=ONE_EURO_D_CUTOFF
         )
+
+        # 주 사용자 공간 락온(Spatial Lock) 및 타인 진입 시 관절점 점프 방지 상태
+        self.prev_neck_anchor = None
+        self.prev_nose = None
+        self.prev_sh_dist = None
+        self.calib_anchor = None
+        self.calib_sh_dist = None
+        self.last_valid_output = None
+        self.last_valid_time = 0.0
+        self.intruder_reject_count = 0
         
     def reset_filter(self):
         """필터 버퍼 초기화"""
         self.landmark_filter.reset()
+
+    def reset_person_lock(self):
+        """주 사용자 공간 락온 및 필터 전체 초기화 (영점 초기화 또는 카메라 변경 시 호출)"""
+        self.landmark_filter.reset()
+        self.prev_neck_anchor = None
+        self.prev_nose = None
+        self.prev_sh_dist = None
+        self.calib_anchor = None
+        self.calib_sh_dist = None
+        self.last_valid_output = None
+        self.last_valid_time = 0.0
+        self.intruder_reject_count = 0
+
+    def lock_calibrated_user(self, neck_anchor, sh_dist):
+        """영점 캘리브레이션 완료 시 주 사용자의 기준 위치 및 어깨 스케일 고정"""
+        if neck_anchor is not None and sh_dist is not None and sh_dist > 10.0:
+            self.calib_anchor = (float(neck_anchor[0]), float(neck_anchor[1]))
+            self.calib_sh_dist = float(sh_dist)
+
+    def _hold_or_reject_on_intruder(self, curr_time):
+        """
+        타인이 카메라 화각에 들어와 관절점이 급격히 튀거나 랜드마크가 불일치할 때
+        관절점이 다른 사람에게 옮겨가지 않도록 직전 유효 좌표를 유지(Hold)
+        """
+        self.intruder_reject_count += 1
+        if (
+            self.last_valid_output is not None
+            and (curr_time - self.last_valid_time) < 2.0
+            and self.intruder_reject_count <= 45
+        ):
+            held = dict(self.last_valid_output)
+            held['is_intruder_rejected'] = True
+            return held
+
+        # 장시간(1.5초 이상) 주 사용자가 사라진 경우: 영점 미설정 시에만 락 해제
+        if self.calib_anchor is None and self.intruder_reject_count > 45:
+            self.prev_neck_anchor = None
+            self.prev_nose = None
+            self.prev_sh_dist = None
+            self.landmark_filter.reset()
+        return {'is_tracking_ok': False}
         
     def process(self, frame):
         h, w, c = frame.shape
+        curr_time = time.time()
+
         # MediaPipe 추론 최적화
         frame.flags.writeable = False
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -66,10 +120,12 @@ class HybridTracker:
         # 1. 사람 감지 실패 시 필터 리셋 및 None 반환
         if not results_pose.pose_landmarks or not results_face.multi_face_landmarks:
             self.landmark_filter.reset()
+            self.prev_neck_anchor = None
+            self.prev_nose = None
+            self.prev_sh_dist = None
             return None
             
         pose_lms = results_pose.pose_landmarks.landmark
-        face_lms = results_face.multi_face_landmarks[0].landmark
         
         req_pose_lms = [
             pose_lms[self.mp_pose.PoseLandmark.LEFT_SHOULDER.value],
@@ -84,18 +140,86 @@ class HybridTracker:
             lm = pose_lms[landmark_id.value]
             return float(lm.x * w), float(lm.y * h), float(lm.z * w)
             
+        raw_pt11 = get_pose_coords(self.mp_pose.PoseLandmark.LEFT_SHOULDER)   # Pose 좌측 어깨
+        raw_pt12 = get_pose_coords(self.mp_pose.PoseLandmark.RIGHT_SHOULDER)  # Pose 우측 어깨
+        raw_pose_nose = get_pose_coords(self.mp_pose.PoseLandmark.NOSE)       # Pose 코
+
+        raw_neck_anchor = (
+            (raw_pt11[0] + raw_pt12[0]) / 2.0,
+            (raw_pt11[1] + raw_pt12[1]) / 2.0,
+            (raw_pt11[2] + raw_pt12[2]) / 2.0,
+        )
+        raw_sh_dist = math.hypot(raw_pt11[0] - raw_pt12[0], raw_pt11[1] - raw_pt12[1])
+        if raw_sh_dist < 20.0:
+            return {'is_tracking_ok': False}
+
+        # 2. 다중 얼굴 중 주 사용자(Pose 코 및 이전 추적 위치)와 가장 일치하는 얼굴 선택
+        best_face_lms = None
+        best_face_score = float('inf')
+        for candidate_face in results_face.multi_face_landmarks:
+            c_nose_x = float(candidate_face.landmark[1].x * w)
+            c_nose_y = float(candidate_face.landmark[1].y * h)
+            dist_to_pose = math.hypot(c_nose_x - raw_pose_nose[0], c_nose_y - raw_pose_nose[1])
+            if self.prev_nose is not None:
+                dist_to_prev = math.hypot(c_nose_x - self.prev_nose[0], c_nose_y - self.prev_nose[1])
+                score = dist_to_pose * 0.5 + dist_to_prev * 0.5
+            else:
+                score = dist_to_pose
+            if score < best_face_score:
+                best_face_score = score
+                best_face_lms = candidate_face.landmark
+
+        if best_face_lms is None:
+            return None
+
         def get_face_coords(pt_idx):
-            lm = face_lms[pt_idx]
+            lm = best_face_lms[pt_idx]
             return float(lm.x * w), float(lm.y * h), float(lm.z * w)
             
         # 원시(raw) 3D 좌표 추출 (핵심 사용 랜드마크만 추출)
         raw_pt1 = get_face_coords(1)      # FaceMesh 코끝
         raw_pt234 = get_face_coords(234)  # FaceMesh 좌측 귀/볼
         raw_pt454 = get_face_coords(454)  # FaceMesh 우측 귀/볼
-        
-        raw_pt11 = get_pose_coords(self.mp_pose.PoseLandmark.LEFT_SHOULDER)   # Pose 좌측 어깨
-        raw_pt12 = get_pose_coords(self.mp_pose.PoseLandmark.RIGHT_SHOULDER)  # Pose 우측 어깨
-        raw_pose_nose = get_pose_coords(self.mp_pose.PoseLandmark.NOSE)       # Pose 코
+
+        # 3. [타인 진입 방어 1단계] FaceMesh 얼굴과 Pose 상체의 동일 인물 정합성 검증
+        # 다른 사람이 앵글에 들어와 FaceMesh와 Pose가 서로 다른 사람을 잡은 경우 즉시 차단
+        face_pose_nose_dist = math.hypot(raw_pt1[0] - raw_pose_nose[0], raw_pt1[1] - raw_pose_nose[1])
+        min_sh_x = min(raw_pt11[0], raw_pt12[0]) - raw_sh_dist * 0.30
+        max_sh_x = max(raw_pt11[0], raw_pt12[0]) + raw_sh_dist * 0.30
+        raw_face_cx = (raw_pt234[0] + raw_pt454[0]) / 2.0
+        is_face_aligned_with_body = (
+            face_pose_nose_dist <= max(42.0, raw_sh_dist * 0.48)
+            and (min_sh_x <= raw_face_cx <= max_sh_x)
+            and (raw_pt1[1] < raw_neck_anchor[1])
+        )
+        if not is_face_aligned_with_body:
+            return self._hold_or_reject_on_intruder(curr_time)
+
+        # 4. [타인 진입 방어 2단계] 프레임 간 공간 연속성 및 영점 사용자 영역 이탈(점프) 검증
+        if self.prev_neck_anchor is not None and self.prev_nose is not None and self.prev_sh_dist is not None:
+            anchor_jump = math.hypot(
+                raw_neck_anchor[0] - self.prev_neck_anchor[0],
+                raw_neck_anchor[1] - self.prev_neck_anchor[1]
+            )
+            nose_jump = math.hypot(
+                raw_pt1[0] - self.prev_nose[0],
+                raw_pt1[1] - self.prev_nose[1]
+            )
+            sh_scale_jump = abs(raw_sh_dist - self.prev_sh_dist) / max(1e-5, self.prev_sh_dist)
+            max_allowed_jump = max(w * 0.16, self.prev_sh_dist * 0.60)
+
+            if anchor_jump > max_allowed_jump or nose_jump > (max_allowed_jump * 1.25) or sh_scale_jump > 0.42:
+                return self._hold_or_reject_on_intruder(curr_time)
+
+        if self.calib_anchor is not None and self.calib_sh_dist is not None:
+            dist_from_calib = math.hypot(
+                raw_neck_anchor[0] - self.calib_anchor[0],
+                raw_neck_anchor[1] - self.calib_anchor[1]
+            )
+            calib_scale_diff = abs(raw_sh_dist - self.calib_sh_dist) / max(1e-5, self.calib_sh_dist)
+            # 영점 보정된 주 사용자의 좌석 영역을 크게 벗어난 다른 사람의 관절점은 무시
+            if dist_from_calib > max(w * 0.30, self.calib_sh_dist * 1.15) or calib_scale_diff > 0.55:
+                return self._hold_or_reject_on_intruder(curr_time)
         
         # 화면 이탈 판정 (원시 좌표 기준 마진 체크)
         margin_x, margin_y = int(w * 0.05), int(h * 0.05)
@@ -110,8 +234,12 @@ class HybridTracker:
             self.landmark_filter.reset()
             return {'is_tracking_ok': True, 'is_out_of_bounds': True}
             
-        # 2. 좌표 스무딩 필터 적용 (Jitter 및 픽셀 노이즈 제거)
-        curr_time = time.time()
+        # 5. 정상 주 사용자 확인 완료 -> 공간 락온 상태 갱신 및 스무딩 필터 적용
+        self.intruder_reject_count = 0
+        self.prev_neck_anchor = (raw_neck_anchor[0], raw_neck_anchor[1])
+        self.prev_nose = (raw_pt1[0], raw_pt1[1])
+        self.prev_sh_dist = raw_sh_dist
+
         sm_pt1 = self.landmark_filter.filter_point('pt1', raw_pt1, curr_time)
         sm_pt234 = self.landmark_filter.filter_point('pt234', raw_pt234, curr_time)
         sm_pt454 = self.landmark_filter.filter_point('pt454', raw_pt454, curr_time)
@@ -126,9 +254,10 @@ class HybridTracker:
             (sm_pt11[2] + sm_pt12[2]) / 2.0,
         )
         
-        return {
+        output = {
             'is_tracking_ok': True,
             'is_out_of_bounds': False,
+            'is_intruder_rejected': False,
             # 렌더링용 정수형 2D 좌표
             'points': {
                 'pt1': (int(round(sm_pt1[0])), int(round(sm_pt1[1]))),
@@ -167,8 +296,11 @@ class HybridTracker:
                 'neck_z_forward': sm_neck_anchor[2] - sm_pose_nose[2],
             }
         }
+        self.last_valid_output = output
+        self.last_valid_time = curr_time
+        return output
         
     def close(self):
         self.pose.close()
         self.face_mesh.close()
-        self.landmark_filter.reset()
+        self.reset_person_lock()

@@ -677,6 +677,13 @@
                                 <span id="liveSensorAngleText" class="inline-block min-w-[3.25rem] text-right font-bold font-mono tabular-nums text-zinc-400">--°</span>
                             </div>
 
+                            <!-- # 카메라 선택 드롭다운 (카메라가 1개면 자동 탐색/선택, 여러 개면 직접 선택 가능) -->
+                            <div class="relative flex items-center">
+                                <select id="cameraSelectDropdown" onchange="handleCameraSelectChange(this.value)" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 transition-colors shadow-sm focus:outline-none focus:border-blue-500 cursor-pointer" title="카메라 선택 (하나밖에 없으면 자동 탐색)">
+                                    <option value="0">카메라 1 (자동 탐색)</option>
+                                </select>
+                            </div>
+
                             <button id="webcamToggleBtn" onclick="toggleWebcam()" class="px-3.5 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95">
                                 <i class="fa-solid fa-video text-xs"></i>
                                 <span id="webcamBtnText">카메라 켜기</span>
@@ -1916,9 +1923,140 @@
         let isVisionEngineRunning = false;
         let isWebcamStarting = false;
         let isLandmarksVisible = true;
+        let selectedCameraIndex = 0;
+        let availableCameraList = [{ index: 0, name: '카메라 1 (자동 탐색)' }];
         const PYTHON_STREAM_URL = 'http://localhost:28080/video_feed';
         const PYTHON_CONTROL_URL = 'http://localhost:28080/api/control';
         const PYTHON_STATE_URL = 'http://localhost:28080/api/state';
+
+        // # 카메라 목록 자동 탐색 및 드롭다운 UI 갱신 (카메라가 1개면 자동 선택, 여러 개면 선택 지원)
+        function renderCameraSelectDropdown(cameras, activeIdx = selectedCameraIndex) {
+            const selectEl = document.getElementById('cameraSelectDropdown');
+            if (!selectEl) return;
+
+            const list = (Array.isArray(cameras) && cameras.length > 0)
+                ? cameras
+                : [{ index: 0, name: '카메라 1 (자동 탐색)' }];
+
+            availableCameraList = list;
+            selectEl.innerHTML = '';
+
+            if (list.length === 1) {
+                const onlyCam = list[0];
+                const opt = document.createElement('option');
+                opt.value = String(onlyCam.index ?? 0);
+                const cleanName = (onlyCam.name || '카메라 1').replace(/\s*\(자동 탐색\)\s*$/, '');
+                opt.textContent = `${cleanName} (자동 탐색)`;
+                selectEl.appendChild(opt);
+                selectedCameraIndex = Number(onlyCam.index ?? 0);
+                selectEl.value = String(selectedCameraIndex);
+            } else {
+                list.forEach((cam, idx) => {
+                    const opt = document.createElement('option');
+                    const cIdx = (cam.index !== undefined && cam.index !== null) ? Number(cam.index) : idx;
+                    opt.value = String(cIdx);
+                    opt.textContent = cam.name || `카메라 ${cIdx + 1}`;
+                    selectEl.appendChild(opt);
+                });
+                const exists = list.some(c => Number(c.index) === Number(activeIdx));
+                selectedCameraIndex = exists ? Number(activeIdx) : Number(list[0].index ?? 0);
+                selectEl.value = String(selectedCameraIndex);
+            }
+        }
+
+        async function detectAndPopulateCameras(pythonState = null) {
+            let pyCameras = [];
+            let pyActiveIdx = selectedCameraIndex;
+
+            if (pythonState && Array.isArray(pythonState.availableCameras) && pythonState.availableCameras.length > 0) {
+                pyCameras = pythonState.availableCameras;
+                if (typeof pythonState.cameraIndex === 'number') {
+                    pyActiveIdx = pythonState.cameraIndex;
+                }
+            } else if (isWebcamStreaming || isVisionEngineRunning) {
+                try {
+                    const stRes = await fetch(PYTHON_STATE_URL);
+                    if (stRes.ok) {
+                        const st = await stRes.json();
+                        if (st && Array.isArray(st.availableCameras) && st.availableCameras.length > 0) {
+                            pyCameras = st.availableCameras;
+                        }
+                        if (st && typeof st.cameraIndex === 'number') {
+                            pyActiveIdx = st.cameraIndex;
+                        }
+                    }
+                } catch (e) {}
+            }
+
+            let browserVideoDevices = [];
+            if (navigator.mediaDevices && typeof navigator.mediaDevices.enumerateDevices === 'function') {
+                try {
+                    const devices = await navigator.mediaDevices.enumerateDevices();
+                    browserVideoDevices = devices.filter(d => d.kind === 'videoinput');
+                } catch (e) {}
+            }
+
+            let mergedCameras = [];
+            const count = Math.max(pyCameras.length, browserVideoDevices.length);
+            if (count > 0) {
+                for (let i = 0; i < count; i++) {
+                    const pyCam = pyCameras.find(c => Number(c.index) === i) || pyCameras[i];
+                    const bCam = browserVideoDevices[i];
+                    const camIdx = (pyCam && pyCam.index !== undefined) ? Number(pyCam.index) : i;
+                    const rawLabel = (bCam && bCam.label && bCam.label.trim()) ? bCam.label.trim() : null;
+                    const displayName = rawLabel
+                        ? `카메라 ${camIdx + 1}: ${rawLabel}`
+                        : ((pyCam && pyCam.name) ? pyCam.name : `카메라 ${camIdx + 1}`);
+                    mergedCameras.push({ index: camIdx, name: displayName });
+                }
+            } else {
+                mergedCameras = [{ index: 0, name: '카메라 1 (자동 탐색)' }];
+            }
+
+            renderCameraSelectDropdown(mergedCameras, pyActiveIdx);
+
+            // 카메라가 1개뿐이면 해당 카메라로 자동 선택 동기화
+            if (mergedCameras.length === 1 && (isWebcamStreaming || isVisionEngineRunning)) {
+                const autoIdx = Number(mergedCameras[0].index ?? 0);
+                if (autoIdx !== pyActiveIdx) {
+                    sendVisionControl({ action: 'select_camera', cameraIndex: autoIdx });
+                }
+            }
+        }
+
+        async function handleCameraSelectChange(camIdxVal) {
+            const nextIdx = parseInt(camIdxVal, 10);
+            if (isNaN(nextIdx) || nextIdx < 0) return;
+            selectedCameraIndex = nextIdx;
+
+            if (isWebcamStreaming || isVisionEngineRunning) {
+                showToast(`카메라 #${nextIdx + 1}(으)로 전환 중입니다...`, 'info');
+                const st = await sendVisionControl({
+                    action: 'select_camera',
+                    cameraIndex: nextIdx
+                });
+                if (st) {
+                    detectAndPopulateCameras(st);
+                }
+                if (isWebcamStreaming) {
+                    const img = document.getElementById('webcamStreamImg');
+                    if (img) {
+                        setTimeout(() => {
+                            img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
+                        }, 350);
+                    }
+                }
+                showToast(`카메라 #${nextIdx + 1}(으)로 전환되었습니다.`);
+            } else {
+                showToast(`카메라 #${nextIdx + 1}이(가) 선택되었습니다. '카메라 켜기'를 누르면 해당 카메라로 시작됩니다.`, 'info');
+            }
+        }
+
+        if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function') {
+            navigator.mediaDevices.addEventListener('devicechange', () => {
+                detectAndPopulateCameras();
+            });
+        }
 
         async function sendVisionControl(payload) {
             try {
@@ -2112,6 +2250,14 @@
                     img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
                     syncVisionConfigToPython();
                     sendVisionControl({ action: 'toggle_landmarks', showLandmarks: isLandmarksVisible });
+                    fetch(PYTHON_STATE_URL).then(r => r.json()).then(st => {
+                        if (st) {
+                            detectAndPopulateCameras(st);
+                            if (typeof st.cameraIndex === 'number' && st.cameraIndex !== selectedCameraIndex) {
+                                sendVisionControl({ action: 'select_camera', cameraIndex: selectedCameraIndex });
+                            }
+                        }
+                    }).catch(() => {});
                     showToast(alreadyReady ? '카메라 화면이 다시 표시됩니다.' : '카메라가 연결되어 자세 모니터링을 시작합니다!');
 
                 } catch (err) {
@@ -2150,8 +2296,11 @@
                         if (placeholder) placeholder.classList.add('hidden');
                         syncVisionConfigToPython();
                         fetch(PYTHON_STATE_URL).then(r => r.json()).then(st => {
-                            if (st && typeof st.showLandmarks === 'boolean') {
-                                updateLandmarkToggleUI(st.showLandmarks);
+                            if (st) {
+                                if (typeof st.showLandmarks === 'boolean') {
+                                    updateLandmarkToggleUI(st.showLandmarks);
+                                }
+                                detectAndPopulateCameras(st);
                             }
                         }).catch(() => {});
                     }
@@ -2159,8 +2308,32 @@
             } catch (e) {}
         }
 
-        // 앱 완전 종료 시에만 파이썬 카메라 엔진 종료 (단순 화면 숨김이나 탭 이동 시에는 백그라운드 유지)
+        // 페이지 새로고침/초기화/종료 시 진동 즉시 차단 및 BLE GATT 연결 해제로 ESP 보드 리셋 없이 재탐색 보장
+        function emergencyStopAndReleaseBle() {
+            try {
+                if (bleCommandChar && bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
+                    const offBytes = new TextEncoder().encode('VIB:OFF');
+                    if (typeof bleCommandChar.writeValueWithoutResponse === 'function') {
+                        bleCommandChar.writeValueWithoutResponse(offBytes).catch(() => {});
+                    } else if (typeof bleCommandChar.writeValue === 'function') {
+                        bleCommandChar.writeValue(offBytes).catch(() => {});
+                    }
+                }
+            } catch (e) {}
+            try {
+                if (bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
+                    bleDevice.gatt.disconnect();
+                }
+            } catch (e) {}
+        }
+
+        window.addEventListener('pagehide', () => {
+            emergencyStopAndReleaseBle();
+        });
+
+        // 앱 완전 종료 또는 페이지 언로드 시 진동 정지, BLE 연결 해제 및 파이썬 카메라 엔진 종료
         window.addEventListener('beforeunload', () => {
+            emergencyStopAndReleaseBle();
             if (isExitingApp && isVisionEngineRunning) {
                 navigator.sendBeacon('/api/vision/stop');
             }
@@ -2291,6 +2464,22 @@
             }
 
             try {
+                // 이전 세션/초기화 직후 브라우저가 잡고 있는 잔여 GATT 연결이 있으면 먼저 해제하여 ESP32 광고(Advertising) 즉시 복구
+                if (bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
+                    try { bleDevice.gatt.disconnect(); } catch (e) {}
+                    await new Promise(r => setTimeout(r, 150));
+                }
+                if (typeof navigator.bluetooth.getDevices === 'function') {
+                    try {
+                        const prevDevices = await navigator.bluetooth.getDevices();
+                        for (const d of prevDevices) {
+                            if (d && d.gatt && d.gatt.connected) {
+                                try { d.gatt.disconnect(); } catch (e) {}
+                            }
+                        }
+                    } catch (e) {}
+                }
+
                 // AlignCare 서비스 UUID 또는 기기명('AlignCare_Neck')으로 정확히 필터링하여 즉시 표출
                 bleDevice = await navigator.bluetooth.requestDevice({
                     filters: [
@@ -2439,6 +2628,12 @@
         async function disconnectBluetoothSerial(silentToast = false) {
             isSerialReading = false;
             try {
+                // 연결 해제 전 진동 모터가 켜져 있을 수 있으므로 반드시 VIB:OFF 우선 전송
+                if (isBleConnected() || serialPort) {
+                    currentVibration = false;
+                    try { await sendSerialCommand('VIB:OFF'); } catch (e) {}
+                    await new Promise(r => setTimeout(r, 60));
+                }
                 if (bleNotifyChar) {
                     try { await bleNotifyChar.stopNotifications(); } catch (e) {}
                     bleNotifyChar = null;
@@ -2579,7 +2774,7 @@
             // 영점 보정 적용 각도
             const calibratedAngle = (currentSensorAngle !== null) ? (currentSensorAngle - zeroOffsetAngle) : 0.0;
 
-            // 파이썬 비전 엔진(포트 28080)과 실시간 센서 Pitch 동기화 및 비전 전방 돌출 상태 조회 (화면이 꺼져 있어도 백그라운드 엔진이 켜져 있으면 동작)
+            // 파이썬 비전 엔진(포트 28080)과 실시간 센서 Pitch 동기화 및 비전-센서 교차검증 상태 조회
             if (isWebcamStreaming || isVisionEngineRunning) {
                 sendVisionControl({
                     action: 'sensor_update',
@@ -2587,8 +2782,9 @@
                     pitchThreshold: threshold
                 }).then(visionState => {
                     if (visionState) {
-                        const hasConfirmedVisionIssue = Array.isArray(visionState.confirmedIssues) && visionState.confirmedIssues.length > 0;
-                        latestVisionProtruded = Boolean(visionState.visionProtruded) || hasConfirmedVisionIssue;
+                        isVisionCalibrated = Boolean(visionState.isCalibrated);
+                        latestVisionProtruded = Boolean(visionState.visionProtruded);
+                        latestCrossVerifiedPosture = visionState.crossVerifiedPosture || 'NORMAL';
                         if (typeof visionState.visionAngle === 'number') {
                             currentVisionAngle = visionState.visionAngle;
                         }
@@ -2596,22 +2792,29 @@
                 }).catch(() => {});
             }
 
-            // [비전-센서 교차검증 판정 로직 + 진동 중 경계값 흔들림(채터링) 방지 히스테리시스]
-            // - 진입 시: threshold 이상에서 불량 판정
-            // - 진동 중 해제 시: threshold - 2.5° 미만으로 확실히 자세를 폈을 때만 해제하여 끊김 방지
+            // [비전-센서 교차검증 판정 로직 수정: 센서 0도일 때 무조건 거북목으로 확인되는 현상 해결]
+            // 1. 영점 보정(isSensorCalibrated) 전이거나 캘리브레이션 진행 중에는 항상 정상(GOOD) 대기 상태 유지
+            // 2. 센서가 정상 각도 범위(|calibratedAngle| < activeThreshold, 예: 0도)일 때는
+            //    목/척추 각도가 정상이므로 카메라 노이즈로 인해 거북목(TURTLE_NECK)으로 오판정하지 않음!
+            // 3. 센서 각도가 임계치 이상(|calibratedAngle| >= activeThreshold)일 때 불량(BAD)으로 판정하며,
+            //    카메라 교차검증 결과(latestCrossVerifiedPosture)가 'BENT_BACK'이면 허리/등 굽힘, 아니면 거북목으로 분류
             const activeThreshold = currentVibration ? Math.max(2.0, threshold - 2.5) : threshold;
-            const isBackBent = Math.abs(calibratedAngle) >= activeThreshold;
-            const isVisionForward = (isWebcamStreaming || isVisionEngineRunning) && latestVisionProtruded;
+            const isSensorBent = Math.abs(calibratedAngle) >= activeThreshold;
             const nowEvalMs = Date.now();
 
-            if (isCalibrating) {
+            if (isCalibrating || !isSensorCalibrated) {
                 currentPostureType = 'NORMAL';
                 currentStatus = 'GOOD';
                 badPostureDurationCount = 0;
                 badPostureStartTime = 0;
                 goodPostureStreakCount = 0;
-            } else if (isVisionForward || isBackBent) {
-                currentPostureType = isBackBent ? 'BENT_BACK' : 'TURTLE_NECK';
+            } else if (isSensorBent) {
+                const isCameraActive = (isWebcamStreaming || isVisionEngineRunning) && isVisionCalibrated;
+                if (isCameraActive && latestCrossVerifiedPosture === 'BENT_BACK') {
+                    currentPostureType = 'BENT_BACK';
+                } else {
+                    currentPostureType = 'TURTLE_NECK';
+                }
                 currentStatus = 'BAD';
                 goodPostureStreakCount = 0;
                 badPostureDurationCount++;
@@ -2630,23 +2833,22 @@
 
             const prevVibration = currentVibration;
             const elapsedBadMs = (badPostureStartTime > 0) ? (nowEvalMs - badPostureStartTime) : 0;
-            currentVibration = (badPostureStartTime > 0) && (elapsedBadMs >= (durationSec * 1000));
+            currentVibration = isSensorCalibrated && (badPostureStartTime > 0) && (elapsedBadMs >= (durationSec * 1000));
 
-            // 실제 하드웨어(ESP32) 진동 모터 On/Off 무선 블루투스 명령 전송 (엣지 트리거 + 유실 자동 복구)
+            // 실제 하드웨어(ESP32) 진동 모터 On/Off 무선 블루투스 명령 전송 (엣지 트리거 + 1초 주기 워치독 Keep-Alive)
+            // -> 앱이 진동 도중 종료되거나 연결이 끊기면 ESP32의 2.8초 워치독이 즉시 모터를 멈춤!
             if (currentVibration && !prevVibration) {
                 lastVibCmdSentTime = nowEvalMs;
                 sendSerialCommand(`VIB:ON:${vibLevel}`);
             } else if (!currentVibration && prevVibration) {
                 lastVibCmdSentTime = nowEvalMs;
                 sendSerialCommand('VIB:OFF');
-            } else if (typeof data.vibrating === 'boolean' && (nowEvalMs - lastVibCmdSentTime) >= 1200) {
-                if (currentVibration && !data.vibrating) {
-                    lastVibCmdSentTime = nowEvalMs;
-                    sendSerialCommand(`VIB:ON:${vibLevel}`);
-                } else if (!currentVibration && data.vibrating) {
-                    lastVibCmdSentTime = nowEvalMs;
-                    sendSerialCommand('VIB:OFF');
-                }
+            } else if (currentVibration && (nowEvalMs - lastVibCmdSentTime) >= 1000) {
+                lastVibCmdSentTime = nowEvalMs;
+                sendSerialCommand(`VIB:ON:${vibLevel}`);
+            } else if (!currentVibration && typeof data.vibrating === 'boolean' && data.vibrating && (nowEvalMs - lastVibCmdSentTime) >= 800) {
+                lastVibCmdSentTime = nowEvalMs;
+                sendSerialCommand('VIB:OFF');
             }
 
             // 실시간 모니터링 헤더 배지에만 현재 각도 즉시 반영 (통계 대시보드는 3초 주기 평균 각도만 표시)
@@ -2724,6 +2926,7 @@
         let currentStatus = 'GOOD';
         let currentPostureType = 'NORMAL'; // 'NORMAL' | 'TURTLE_NECK' | 'BENT_BACK'
         let latestVisionProtruded = false;
+        let latestCrossVerifiedPosture = 'NORMAL';
         let currentVibration = false;
         let lastPostureLogPostTime = 0;
 
@@ -2816,18 +3019,25 @@
             zeroOffsetAngle = 0.0;
             isSensorCalibrated = false;
             isVisionCalibrated = false;
+            latestVisionProtruded = false;
+            latestCrossVerifiedPosture = 'NORMAL';
+            currentStatus = 'GOOD';
+            currentPostureType = 'NORMAL';
             badPostureDurationCount = 0;
             badPostureStartTime = 0;
             goodPostureStreakCount = 0;
-            if (currentVibration) {
-                currentVibration = false;
+            currentVibration = false;
+            // 블루투스/USB 연결 상태에서 초기화 시 무조건 진동 정지 및 보드 상태 리셋(BLE 광고 갱신 포함) 전송
+            if (isDeviceConnected()) {
                 sendSerialCommand('VIB:OFF');
+                setTimeout(() => sendSerialCommand('RESET'), 60);
             }
             sendVisionControl({ action: 'reset_calibration' });
             const valZeroElem = document.getElementById('valZeroAngle');
             if (valZeroElem) valZeroElem.innerText = `0.0°`;
             syncAnglesToOverlay();
-            showToast('영점 기준이 초기화되었습니다.');
+            syncStatusToOverlay();
+            showToast('영점 기준 및 자세 판정 상태가 초기화되었습니다.');
         }
 
         function syncAnglesToOverlay() {
@@ -2870,7 +3080,7 @@
             }
         }
 
-        // 카메라 단독 구동 시에도 실시간 각도 배지가 갱신되도록 비전 상태 주기 동기화
+        // 카메라 단독 구동 시에도 실시간 각도 배지 및 상태가 갱신되도록 비전 상태 주기 동기화
         setInterval(async () => {
             if (!(isWebcamStreaming || isVisionEngineRunning) || isDeviceConnected() || document.hidden) return;
             try {
@@ -2879,10 +3089,24 @@
                     const st = await res.json();
                     if (st) {
                         isVisionCalibrated = Boolean(st.isCalibrated);
+                        latestVisionProtruded = Boolean(st.visionProtruded);
+                        latestCrossVerifiedPosture = st.crossVerifiedPosture || 'NORMAL';
                         if (typeof st.visionAngle === 'number') {
                             currentVisionAngle = st.visionAngle;
                         }
+                        const hasConfirmedBad = Array.isArray(st.confirmedIssues) && st.confirmedIssues.length > 0;
+                        if (!isVisionCalibrated) {
+                            currentStatus = 'GOOD';
+                            currentPostureType = 'NORMAL';
+                        } else if (hasConfirmedBad) {
+                            currentStatus = 'BAD';
+                            currentPostureType = (latestCrossVerifiedPosture === 'BENT_BACK') ? 'BENT_BACK' : 'TURTLE_NECK';
+                        } else {
+                            currentStatus = 'GOOD';
+                            currentPostureType = 'NORMAL';
+                        }
                         syncAnglesToOverlay();
+                        syncStatusToOverlay();
                     }
                 }
             } catch (e) {}
@@ -4121,17 +4345,13 @@
             isExitingApp = true;
             try {
                 showToast('프로그램을 완전히 종료합니다...');
-                if (serialPort) {
-                    try {
-                        if (serialReader) {
-                            await serialReader.cancel();
-                            serialReader.releaseLock();
-                            serialReader = null;
-                        }
-                        await serialPort.close();
-                        serialPort = null;
-                    } catch (e) {}
+                // 종료 시 진동 상태에서 종료하더라도 진동이 유지되지 않도록 VIB:OFF 전송 후 BLE/USB 즉시 해제
+                currentVibration = false;
+                if (isDeviceConnected()) {
+                    try { await sendSerialCommand('VIB:OFF'); } catch (e) {}
+                    await new Promise(r => setTimeout(r, 80));
                 }
+                await disconnectBluetoothSerial(true);
                 await fetch('/api/app/exit', { method: 'POST' });
             } catch (e) {}
             setTimeout(() => {
@@ -4866,6 +5086,7 @@
             initTheme();
             initCloseActionPref();
             detectEnvironment();
+            detectAndPopulateCameras();
             await initAuth();
             loadStats();
             loadUserConfig();

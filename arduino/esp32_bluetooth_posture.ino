@@ -17,19 +17,10 @@
  *    - 안정화 대기 구간 (350ms): "쉬고" (모터 OFF, 회전 관성 및 잔여 진동 완전 감쇄)
  *    - 센서 샘플링 구간 (즉시) : 모터 OFF 상태에서 다중 클린 샘플 평균 계측 및 전송 (0.0° 글리치 방어)
  *    - 20kHz 비가청 초음파 PWM 적용으로 5kHz 대역 코일 "삐삐" 소음 완전 제거
+ *    - 워치독 안전 보호 (2.8초): 앱 종료/초기화/단선 시 진동 상태가 유지되지 않고 즉시 모터 정지
  * 4. [배터리 보호] Li-Po 분압 계측 + 10% 이하 과방전 보호
- * 5. [양방향 통신] BLE(Notify/Write) 100% 무선 블루투스 연결 (기기명: AlignCare_Neck)
- * 
- * [배선 가이드 (XIAO ESP32-C3 회로 명세 v2.1 기준)]
- * - 전원       : 배터리(+) -> 슬라이드 스위치 -> ① BAT+ 패드, ② 모터(+), ③ R1(100kΩ) 상단
- *                배터리(-) -> BAT- 패드 직결 (공통 GND)
- * - 배터리 ADC : XIAO D1 (GPIO 3) <- 100kΩ + 100kΩ 1:1 분압 노드 (D0 아님 주의)
- * - BNO055 VCC : 3.3V / GND : G
- * - BNO055 SDA : XIAO D4 (GPIO 6)
- * - BNO055 SCL : XIAO D5 (GPIO 7)
- * - BNO055 RST : XIAO D2 (GPIO 4, 센서 멈춤 시 하드웨어 강제 리셋)
- * - 진동 모터  : XIAO D3 (GPIO 5) -> 1kΩ 저항 -> S8050 트랜지스터 B (PWM 제어, 1N4148 역전압 보호)
- * - 외장 안테나: 보드 우측 U.FL 커넥터에 외장 안테나 필수 연결
+ * 5. [양방향 통신 및 무중단 재검색] BLE(Notify/Write) 100% 무선 블루투스 연결 (기기명: AlignCare_Neck)
+ *    - 시스템 초기화/종료 후 보드 리셋 버튼을 누르지 않아도 즉시 BLE 재검색(Advertising) 복구
  * ===================================================================================
  */
 
@@ -49,7 +40,8 @@
 #define VIB_ON_DURATION_MS      700   // 1구간: 진동 출력 구간 (0.7초 "징—", 모터 ON / 센서 Hold)
 #define VIB_STABILIZE_MS        350   // 2구간: 안정화 휴지 구간 (0.35초 "쉬고", 모터 OFF / 잔진동 완전 감쇄)
 #define VIB_KICKSTART_MS        60    // 초기 기동 부스트 (첫 60ms 동안 최대 출력 255로 모터 정지 마찰력 극복)
-#define MAX_VIB_SAFETY_MS       30000 // 비정상 연결 끊김 대비 최대 진동 안전 타이머 (30초)
+#define MAX_VIB_SAFETY_MS       30000 // 최대 진동 안전 타이머 (30초)
+#define VIB_WATCHDOG_TIMEOUT_MS 2800  // 웹앱 종료/단선 시 진동 유지 방지를 위한 명령 워치독 타이머 (2.8초)
 
 #define CALIB_PREPARE_MS        1500  // 영점 보정 준비 대기 시간 (1.5초)
 #define CALIB_DURATION_MS       5000  // 영점 보정 실제 측정 시간 (5초)
@@ -85,6 +77,7 @@ BLECharacteristic* pNotifyCharacteristic = nullptr;
 BLECharacteristic* pCommandCharacteristic = nullptr;
 bool deviceConnected = false;
 bool oldDeviceConnected = false;
+unsigned long lastAdvRestartTime = 0;
 
 // 각도 필터 및 영점 보정 변수
 float pitchBuffer[FILTER_WINDOW_SIZE] = {0};
@@ -107,7 +100,6 @@ float calibAccumulatedAngle = 0.0f;
 int calibSampleCount = 0;
 
 // 시분할(Time-Division) 진동-센싱 상태 머신
-// [700ms 진동 ON ("징—", 센서 Hold)] -> [350ms 모터 OFF ("쉬고", 안정화 대기)] -> [즉시 클린 샘플링 & 전송]
 enum VibCyclePhase {
     VIB_CYCLE_IDLE,       // 평상시 (모터 OFF, 100ms 주기 연속 센싱)
     VIB_CYCLE_OUTPUT,     // 진동 출력 구간 (700ms: 모터 ON, IMU 수집 중지/Hold)
@@ -117,9 +109,10 @@ enum VibCyclePhase {
 VibCyclePhase vibCyclePhase = VIB_CYCLE_IDLE;
 unsigned long vibPhaseStartTime = 0;
 unsigned long vibrationAlertStartTime = 0;
-int currentVibrationLevel = 3;   // 진동 세기 (1~5단계)
-bool isVibrating = false;        // 진동 피드백 시퀀스 활성 여부 (PC에서 VIB:ON ~ VIB:OFF 사이)
-bool kickstartDone = false;      // 매 진동 펄스 시작 시 60ms 최대 출력 기동 부스트 완료 여부
+unsigned long lastVibCommandTime = 0; // PC 웹앱으로부터 마지막 VIB:ON 명령을 수신한 시각
+int currentVibrationLevel = 3;        // 진동 세기 (1~5단계)
+bool isVibrating = false;             // 진동 피드백 시퀀스 활성 여부 (PC에서 VIB:ON ~ VIB:OFF 사이)
+bool kickstartDone = false;           // 매 진동 펄스 시작 시 60ms 최대 출력 기동 부스트 완료 여부
 unsigned long lastSendTime = 0;
 
 // 함수 선언
@@ -145,7 +138,6 @@ void applyMotorPwm(int duty) {
 
 int getDutyForLevel(int level) {
     int lv = constrain(level, 1, 5);
-    // 소형 진동 모터가 멈추지 않고 확실하게 회전할 수 있는 실효 구동 영역 (1~5단계)
     const int dutyTable[6] = {0, 160, 185, 210, 235, 255};
     return dutyTable[lv];
 }
@@ -154,10 +146,10 @@ int getDutyForLevel(int level) {
 void startVibration(int level) {
     currentVibrationLevel = constrain(level, 1, 5);
     unsigned long now = millis();
+    lastVibCommandTime = now;
 
-    // 이미 진동 시퀀스가 돌고 있는 경우 리듬이 끊기지 않도록 단계와 안전 타이머만 갱신
+    // 이미 진동 시퀀스가 돌고 있는 경우 리듬이 끊기지 않도록 단계와 워치독 타이머만 갱신
     if (isVibrating) {
-        vibrationAlertStartTime = now;
         if (vibCyclePhase == VIB_CYCLE_OUTPUT && kickstartDone) {
             applyMotorPwm(getDutyForLevel(currentVibrationLevel));
         }
@@ -177,20 +169,37 @@ void startVibration(int level) {
     Serial.printf("[모터] 알람 진동 시작: %d단계 (출력값 %d) - 0.7초 울림 / 0.35초 멈춤 반복\n", currentVibrationLevel, targetDuty);
 }
 
-// 진동 피드백 즉시 완전 정지 (자세 교정 완료 시)
+// 진동 피드백 즉시 완전 정지 (자세 교정 완료, 초기화, 또는 연결 종료 시)
 void stopVibration() {
     applyMotorPwm(0);
+    digitalWrite(PIN_MOTOR_PWM, LOW);
     isVibrating = false;
     kickstartDone = false;
     vibCyclePhase = VIB_CYCLE_IDLE;
     vibPhaseStartTime = 0;
     vibrationAlertStartTime = 0;
+    lastVibCommandTime = 0;
     lastSendTime = millis(); // 평상시 100ms 센싱 타이머 리셋
     Serial.println("[모터] 진동 정지 -> 평상시 연속 측정 복귀");
 }
 
 void checkVibrationSafety() {
-    if (isVibrating && (millis() - vibrationAlertStartTime >= MAX_VIB_SAFETY_MS)) {
+    if (!isVibrating) return;
+    unsigned long now = millis();
+    // 1. 연결 해제 시 즉시 차단
+    if (!deviceConnected && lastVibCommandTime > 0 && (now - lastVibCommandTime >= 1500)) {
+        Serial.println("[안전보호] 블루투스 연결 해제로 진동을 즉시 종료합니다.");
+        stopVibration();
+        return;
+    }
+    // 2. 웹앱 종료/초기화 시 워치독 타이머(2.8초) 만료로 즉시 차단 (진동 상태에서 종료 시 계속 울리는 현상 방지)
+    if (lastVibCommandTime > 0 && (now - lastVibCommandTime >= VIB_WATCHDOG_TIMEOUT_MS)) {
+        Serial.println("[안전보호] 진동 유지 명령 수신 중단(앱 종료/초기화) 감지 -> 진동을 즉시 정지합니다.");
+        stopVibration();
+        return;
+    }
+    // 3. 최대 연속 진동 안전 타이머 (30초)
+    if (now - vibrationAlertStartTime >= MAX_VIB_SAFETY_MS) {
         Serial.println("[안전보호] 진동 최대 안전 타이머(30초) 만료로 자동 차단되었습니다.");
         stopVibration();
     }
@@ -250,7 +259,6 @@ void initBatteryAdc() {
 
 int readBatteryPercentage() {
 #if HAS_BATTERY_ADC
-    // 100kΩ + 100kΩ 분압 회로(등가 임피던스 50kΩ) 안정화를 위한 더미 리드 + 8회 평균 계측
     (void)analogReadMilliVolts(PIN_BATTERY_ADC);
     uint32_t sumMv = 0;
     const int sampleCount = 8;
@@ -261,13 +269,11 @@ int readBatteryPercentage() {
     float pinVoltage = (sumMv / (float)sampleCount) / 1000.0f;
     float batVoltage = pinVoltage * BATTERY_DIVIDER_RATIO;
 
-    // 분압 노드 미연결/비정상 저전압 방어
     if (batVoltage < 1.0f) {
         lastBatteryVoltage = batVoltage;
         return -1;
     }
 
-    // 모터 구동 직후 일시적 전압 강하 및 ADC 미세 흔들림 완화를 위한 지수이동평균(EMA) 필터
     if (!batteryFilterInitialized) {
         smoothedBatteryVoltage = batVoltage;
         batteryFilterInitialized = true;
@@ -280,7 +286,7 @@ int readBatteryPercentage() {
                                   (BATTERY_MAX_VOLTAGE - BATTERY_MIN_VOLTAGE)) * 100.0f);
     return constrain(percentage, 0, 100);
 #else
-    return -1; // 배터리 ADC 분압 회로 미사용
+    return -1;
 #endif
 }
 
@@ -310,16 +316,30 @@ void triggerZeroCalibration() {
 }
 
 // ===================================================================================
-// 5. BLE 통신 콜백 및 명령 처리
+// 5. BLE 통신 콜백 및 명령 처리 (보드 리셋 없이도 언제든 재탐색 가능하도록 개선)
 // ===================================================================================
+void restartBleAdvertisingSafely() {
+    BLEAdvertising *pAdv = BLEDevice::getAdvertising();
+    if (pAdv != nullptr) {
+        pAdv->start();
+    }
+    BLEDevice::startAdvertising();
+    lastAdvRestartTime = millis();
+}
+
 class ServerCallbacks: public BLEServerCallbacks {
     void onConnect(BLEServer* pServer) override {
         deviceConnected = true;
+        // 윈도우 OS에서 이전 탭의 유령 GATT 핸들을 잡고 있는 상태에서도 새 탭에서 검색 가능하도록 광고 유지
+        restartBleAdvertisingSafely();
         Serial.println("[블루투스] PC 앱과 무선 연결 성공!");
     }
     void onDisconnect(BLEServer* pServer) override {
         deviceConnected = false;
-        Serial.println("[블루투스] 무선 연결 해제 감지");
+        // 연결 해제 즉시 진동 모터를 끄고 즉시 BLE 광고(Advertising)를 재시작하여 리셋 버튼 없이 재탐색 보장
+        stopVibration();
+        restartBleAdvertisingSafely();
+        Serial.println("[블루투스] 무선 연결 해제 감지 -> 모터 즉시 정지 및 재검색 광고 시작");
     }
 };
 
@@ -335,6 +355,12 @@ void parseCommand(String cmd) {
         startVibration(level);
     } else if (cmd.startsWith("VIB:OFF")) {
         stopVibration();
+    } else if (cmd == "RESET" || cmd.startsWith("RESET")) {
+        stopVibration();
+        calibPhase = CALIB_IDLE;
+        zeroOffsetAngle = 0.0f;
+        restartBleAdvertisingSafely();
+        Serial.println("[시스템초기화] 진동 정지, 영점 초기화 및 BLE 광고 갱신 완료");
     } else if (cmd.startsWith("SET:LVL:")) {
         currentVibrationLevel = constrain(cmd.substring(8).toInt(), 1, 5);
         if (isVibrating && vibCyclePhase == VIB_CYCLE_OUTPUT && kickstartDone) {
@@ -384,7 +410,6 @@ void sampleAndSendCleanPosture(unsigned long currentMillis) {
             filteredPitch = avgCleanPitch;
             lastCleanFilteredPitch = filteredPitch;
         } else {
-            // 일시적 I2C 글리치 발생 시 0.0°를 잘못 보내 진동이 꺼지지 않도록 직전 유효 각도 유지
             bnoZeroFreezeCount++;
             if (bnoZeroFreezeCount >= 10) {
                 bnoZeroFreezeCount = 0;
@@ -478,7 +503,7 @@ void sampleAndSendCleanPosture(unsigned long currentMillis) {
         pNotifyCharacteristic->notify();
     }
 
-    // USB 시리얼 한글 로그 출력 (시리얼 모니터 가독성 및 웹앱 USB 연동 동시 지원)
+    // USB 시리얼 한글 로그 출력
     const char* calibKor = "대기중";
     if (calibStatusStr == "WAITING") calibKor = "준비중";
     else if (calibStatusStr == "MEASURING") calibKor = "측정중";
@@ -557,7 +582,7 @@ void setup() {
     pAdv->setScanResponse(true);
     pAdv->setMinPreferred(0x06);
     pAdv->setMaxPreferred(0x12);
-    BLEDevice::startAdvertising();
+    restartBleAdvertisingSafely();
 
     Serial.println("[블루투스] 'AlignCare_Neck' 무선 연결 대기 중...");
     lastSendTime = millis();
@@ -569,7 +594,7 @@ void setup() {
 void loop() {
     unsigned long currentMillis = millis();
 
-    // 1. 진동 모터 안전 타이머 검사
+    // 1. 진동 모터 안전 타이머 및 워치독 검사
     checkVibrationSafety();
 
     // 2. 시분할(Time-Division) 진동-센싱 제어 루틴 ("징— 0.7초 / 쉬고 0.35초")
@@ -585,7 +610,6 @@ void loop() {
 
             // [구간 1] 진동 출력 구간 (700ms): 모터 ON, 센서(IMU) 수집 중지 (Pause/Hold)
             if (phaseElapsed >= VIB_ON_DURATION_MS) {
-                // 700ms 경과 -> 모터 즉시 차단 후 안정화 대기 구간(350ms) 진입
                 applyMotorPwm(0);
                 vibCyclePhase = VIB_CYCLE_STABILIZE;
                 vibPhaseStartTime = currentMillis;
@@ -596,8 +620,6 @@ void loop() {
                 // [구간 3] 센서 샘플링 구간 (즉시): 노이즈 없는 클린 데이터 다중 계측 및 전송
                 sampleAndSendCleanPosture(currentMillis);
 
-                // 샘플링 직후 아직 진동 상태가 유지 중이면 다시 700ms 진동 출력 구간 시작 (첫 60ms 기동 부스트 포함)
-                // (만약 자세가 고쳐졌다면 PC에서 패킷 수신 즉시 VIB:OFF를 보내 stopVibration()이 호출됨)
                 if (isVibrating) {
                     int targetDuty = getDutyForLevel(currentVibrationLevel);
                     kickstartDone = (targetDuty >= 255);
@@ -615,21 +637,25 @@ void loop() {
         }
     }
 
-    // 3. BLE 재연결 관리 (단일 루프 문맥에서 안전하게 모터 정지 및 광고 재개)
+    // 3. BLE 재연결 및 광고 유지 관리 (보드 리셋 없이도 언제든 블루투스 재탐색 가능하도록 주기적 광고 보장)
     if (!deviceConnected && oldDeviceConnected) {
         if (isVibrating) {
             stopVibration();
         }
-        delay(150);
-        BLEDevice::startAdvertising();
+        delay(80);
+        restartBleAdvertisingSafely();
         Serial.println("[블루투스] 연결 해제 -> 무선 검색 대기 재시작");
         oldDeviceConnected = deviceConnected;
     }
     if (deviceConnected && !oldDeviceConnected) {
         oldDeviceConnected = deviceConnected;
     }
+    // 미연결 상태에서 광고가 중단되는 경우를 방지하기 위해 3초마다 광고 상태 보강
+    if (!deviceConnected && (currentMillis - lastAdvRestartTime >= 3000)) {
+        restartBleAdvertisingSafely();
+    }
 
-    // 4. USB 시리얼 수동 테스트 (VIB:ON, VIB:OFF, TARE, CALIB)
+    // 4. USB 시리얼 수동 테스트 (VIB:ON, VIB:OFF, RESET, TARE, CALIB)
     if (Serial.available()) {
         String cmd = Serial.readStringUntil('\n');
         parseCommand(cmd);
