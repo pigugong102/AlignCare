@@ -264,6 +264,7 @@ class HybridTracker:
             # 렌더링용 정수형 2D 좌표
             'points': {
                 'pt1': (int(round(sm_pt1[0])), int(round(sm_pt1[1]))),
+                'pt2': (int(round(sm_neck_anchor[0])), int(round(sm_neck_anchor[1]))),
                 'pt234': (int(round(sm_pt234[0])), int(round(sm_pt234[1]))),
                 'pt454': (int(round(sm_pt454[0])), int(round(sm_pt454[1]))),
                 'pt11': (int(round(sm_pt11[0])), int(round(sm_pt11[1]))),
