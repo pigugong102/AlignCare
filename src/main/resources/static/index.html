@@ -247,17 +247,18 @@
         /* 카메라 뷰포트 내부 유지 */
         html:not(.dark) #videoContainer {
             border-color: #cbd5e1 !important;
+            background-color: #f1f5f9 !important;
         }
         html:not(.dark) #cameraPlaceholder p {
-            color: #cbd5e1 !important;
+            color: #475569 !important;
         }
         html:not(.dark) #cameraPlaceholder span {
-            color: #ffffff !important;
+            color: #0f172a !important;
         }
         html:not(.dark) #cameraPlaceholder div {
-            background-color: #1e293b !important;
-            border-color: #334155 !important;
-            color: #94a3b8 !important;
+            background-color: #e2e8f0 !important;
+            border-color: #cbd5e1 !important;
+            color: #64748b !important;
         }
         /* 모달 창 라이트 스타일 */
         html:not(.dark) #settingsModalOverlay .bg-\[\#13161f\],
@@ -707,9 +708,9 @@
                         </div>
                     </div>
 
-                    <!-- # 카메라 뷰포트 (카메라 4:3 비율보다 아주 조금 큰 1.38:1 비율로 좌우 여백 최소화) -->
-                    <div id="videoContainer" style="aspect-ratio: 1.38 / 1;" class="relative w-full max-w-[856px] max-h-[620px] mx-auto bg-black rounded-xl overflow-hidden flex items-center justify-center border border-zinc-800 transition-all shadow-inner">
-                        <img id="webcamStreamImg" class="w-full h-full object-contain hidden" alt="실시간 카메라 스트림">
+                    <!-- # 카메라 뷰포트 (웹캠 원본 해상도 640x480 4:3 비율 동기화 및 object-cover 적용으로 레터박스/필러박스 완전 제거) -->
+                    <div id="videoContainer" style="aspect-ratio: 4 / 3;" class="relative w-full max-w-[800px] mx-auto bg-[#0f1117] p-0 rounded-xl overflow-hidden flex items-center justify-center border border-zinc-800 transition-all">
+                        <img id="webcamStreamImg" style="object-fit: cover;" class="block w-full h-full object-cover hidden" alt="실시간 카메라 스트림">
 
                         <!-- # 카메라 꺼짐 안내 -->
                         <div id="cameraPlaceholder" class="flex flex-col items-center justify-center text-center p-8 text-zinc-500">
