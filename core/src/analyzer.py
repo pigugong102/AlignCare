@@ -152,11 +152,11 @@ class PostureAnalyzer:
         now_t = time.time() if curr_time is None else curr_time
         return (
             self.external_sensor_pitch is not None
-            and (now_t - self.external_sensor_updated_at) < 5.0
+            and (now_t - self.external_sensor_updated_at) < 15.0
         )
 
     def _get_sensor_angle_hud_text(self, curr_time: float, allow_vision_fallback: bool = True) -> str:
-        """HUD 내 Sensor Angle 실시간 각도 문자열 반환 (블루투스 센서 연결 시에만 실시간 각도 표출, 해제 시 즉시 --.- deg)"""
+        """HUD 내 Sensor Angle 실시간 각도 문자열 반환 (블루투스 센서 연결 시 실시간 각도 표출)"""
         if self.is_external_sensor_active(curr_time):
             return f"Sensor Angle: {self.external_sensor_pitch:.1f} deg"
         return "Sensor Angle: --.- deg"

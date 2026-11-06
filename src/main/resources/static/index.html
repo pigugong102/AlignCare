@@ -1960,16 +1960,41 @@
         const PYTHON_STATE_URL = 'http://localhost:28080/api/state';
 
         async function sendVisionControl(payload) {
+            const bodyStr = JSON.stringify(payload);
+            // 1차: 파이썬 스트리밍 서버(28080) 직접 호출 (CORS OPTIONS 프리플라이트 생략을 위해 text/plain 사용 + 1.2초 타임아웃)
             try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 1200);
                 const res = await fetch(PYTHON_CONTROL_URL, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
+                    headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                    body: bodyStr,
+                    signal: ctrl.signal
                 });
+                clearTimeout(timer);
                 if (res.ok) {
                     return await res.json();
                 }
-            } catch (e) {
+            } catch (e) {}
+
+            // 2차 폴백: 동일 출처 Spring Boot 백엔드 프록시(/api/vision/control) 경유
+            try {
+                const ctrl2 = new AbortController();
+                const timer2 = setTimeout(() => ctrl2.abort(), 1200);
+                const proxyRes = await fetch('/api/vision/control', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: bodyStr,
+                    signal: ctrl2.signal
+                });
+                clearTimeout(timer2);
+                if (proxyRes.ok) {
+                    const data = await proxyRes.json();
+                    if (data && data.success !== false) {
+                        return data;
+                    }
+                }
+            } catch (e2) {
                 console.debug('[Vision Control]: 파이썬 스트리밍 서버 미연결 또는 대기 중');
             }
             return null;
@@ -2623,8 +2648,6 @@
         }
 
         function pushSensorAngleToVision(calibratedAngleOrNull) {
-            if (!(isWebcamStreaming || isVisionEngineRunning)) return;
-
             if (!isBleConnected() || calibratedAngleOrNull === null || calibratedAngleOrNull === undefined || isNaN(calibratedAngleOrNull)) {
                 pendingSensorSyncPayload = { action: 'sensor_clear' };
             } else {
@@ -2638,6 +2661,13 @@
             if (isSensorSyncInFlight) return;
             flushSensorAngleToVision();
         }
+
+        // 카메라를 나중에 켜거나 비전 엔진이 재시작된 경우에도 센서 각도가 HUD에 즉시 표시되도록 1초 주기 동기화
+        setInterval(() => {
+            if (isBleConnected() && currentSensorAngle !== null && !isNaN(currentSensorAngle)) {
+                pushSensorAngleToVision(currentSensorAngle - zeroOffsetAngle);
+            }
+        }, 1000);
 
         async function flushSensorAngleToVision() {
             if (isSensorSyncInFlight || !pendingSensorSyncPayload) return;
@@ -2681,14 +2711,34 @@
 
         function parseRawSensorPacketString(rawStr) {
             const trimmed = (rawStr || '').trim();
-            if (!trimmed) return;
+            if (!trimmed) return false;
             try {
                 if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
                     const data = JSON.parse(trimmed);
                     handleIncomingSensorData(data);
-                    return;
+                    return true;
                 }
             } catch (e) {}
+
+            // BLE MTU(20바이트) 제한으로 패킷 뒷부분('}')이 잘려서 도착한 JSON 조각에서도 각도·배터리 즉시 추출
+            if (trimmed.includes('{') || trimmed.includes('sensorAngle') || trimmed.includes('"p"')) {
+                const angleMatch = trimmed.match(/"(?:sensorAngle|p|pitch|angle)"\s*:\s*([-+]?\d+(?:\.\d+)?)/i);
+                if (angleMatch) {
+                    const rawMatch = trimmed.match(/"rawAngle"\s*:\s*([-+]?\d+(?:\.\d+)?)/i);
+                    const battMatch = trimmed.match(/"(?:battery|b)"\s*:\s*([-+]?\d+)/i);
+                    const voltMatch = trimmed.match(/"volt"\s*:\s*([-+]?\d+(?:\.\d+)?)/i);
+                    const vibMatch = trimmed.match(/"(?:vibrating|v)"\s*:\s*(true|false|1|0)/i);
+                    const parsedObj = {
+                        sensorAngle: parseFloat(angleMatch[1]),
+                        rawAngle: rawMatch ? parseFloat(rawMatch[1]) : parseFloat(angleMatch[1])
+                    };
+                    if (battMatch) parsedObj.battery = parseInt(battMatch[1], 10);
+                    if (voltMatch) parsedObj.volt = parseFloat(voltMatch[1]);
+                    if (vibMatch) parsedObj.vibrating = (vibMatch[1] === 'true' || vibMatch[1] === '1');
+                    handleIncomingSensorData(parsedObj);
+                    return true;
+                }
+            }
 
             // 한글 로그 규격 지원: [센서] 측정각도: 1.4° | 원본각도: 1.4° | 배터리: 연결됨 | 진동: 꺼짐 | 영점상태: 대기중
             if (trimmed.includes('측정각도:')) {
@@ -2703,7 +2753,7 @@
                         battery: battMatch ? parseInt(battMatch[1], 10) : -1,
                         vibrating: isVib
                     });
-                    return;
+                    return true;
                 }
             }
 
@@ -2716,7 +2766,7 @@
                         const pitchVal = parseFloat(v);
                         if (!isNaN(pitchVal)) {
                             handleIncomingSensorData({ sensorAngle: pitchVal });
-                            return;
+                            return true;
                         }
                     }
                 }
@@ -2724,7 +2774,9 @@
 
             if (/^[-+]?\d+(?:\.\d+)?$/.test(trimmed)) {
                 handleIncomingSensorData({ sensorAngle: parseFloat(trimmed) });
+                return true;
             }
+            return false;
         }
 
         async function toggleBluetoothSerial() {
@@ -2891,13 +2943,25 @@
             const chunk = new TextDecoder('utf-8').decode(value);
             const trimmedChunk = chunk.trim();
 
-            // 단일 패킷으로 완전한 JSON이 들어온 경우 즉시 파싱
+            // 1. 단일 패킷으로 완전한 JSON이 들어온 경우 즉시 파싱
             if (trimmedChunk.startsWith('{') && trimmedChunk.endsWith('}')) {
                 parseRawSensorPacketString(trimmedChunk);
                 return;
             }
 
-            // 분할 패킷 또는 줄바꿈 구분 스트림 처리
+            // 2. BLE MTU(20바이트) 제한으로 인해 이전 패킷이 '}' 없이 잘린 상태에서 새 '{' 패킷이 도착한 경우
+            if (trimmedChunk.startsWith('{') && bleRxBuffer.includes('{')) {
+                parseRawSensorPacketString(bleRxBuffer);
+                bleRxBuffer = '';
+            }
+
+            // 3. 현재 청크 자체에 이미 sensorAngle 수치가 포함되어 있고 '}'가 없는 경우 즉시 파싱 시도
+            if (trimmedChunk.startsWith('{') && !trimmedChunk.includes('}') && /"(?:sensorAngle|p|pitch|angle)"\s*:\s*[-+]?\d+(?:\.\d+)?/i.test(trimmedChunk)) {
+                parseRawSensorPacketString(trimmedChunk);
+                return;
+            }
+
+            // 4. 분할 패킷 또는 줄바꿈 구분 스트림 처리
             bleRxBuffer += chunk;
             if (bleRxBuffer.includes('}')) {
                 const endIdx = bleRxBuffer.lastIndexOf('}');
@@ -2915,6 +2979,10 @@
                 for (const line of lines) {
                     parseRawSensorPacketString(line);
                 }
+            }
+            if (bleRxBuffer.length > 256) {
+                parseRawSensorPacketString(bleRxBuffer);
+                bleRxBuffer = '';
             }
         }
 
@@ -3044,8 +3112,11 @@
             // 블루투스 연결 해제 직후 이벤트 큐에 남아있던 잔여 패킷 즉시 폐기 (해제 후 각도 잔류 버그 차단)
             if (!isBleConnected()) return;
 
-            if (data.sensorAngle !== undefined && data.sensorAngle !== null) {
-                currentSensorAngle = parseFloat(data.sensorAngle);
+            const rawSensorVal = (data.sensorAngle !== undefined && data.sensorAngle !== null)
+                ? data.sensorAngle
+                : ((data.p !== undefined && data.p !== null) ? data.p : ((data.pitch !== undefined && data.pitch !== null) ? data.pitch : data.angle));
+            if (rawSensorVal !== undefined && rawSensorVal !== null) {
+                currentSensorAngle = parseFloat(rawSensorVal);
                 if (isCalibMeasuringSensor && !isNaN(currentSensorAngle)) {
                     calibSensorAngleSum += currentSensorAngle;
                     calibSensorAngleCount++;
@@ -3054,8 +3125,10 @@
             if (data.visionAngle !== undefined && data.visionAngle !== null) {
                 currentVisionAngle = parseFloat(data.visionAngle);
             }
-            if (data.battery !== undefined && data.battery !== null) {
-                const stabilizedBattery = stabilizeIncomingBattery(data.battery, Boolean(data.vibrating));
+            const rawBattVal = (data.battery !== undefined && data.battery !== null) ? data.battery : data.b;
+            const rawVibVal = (data.vibrating !== undefined && data.vibrating !== null) ? Boolean(data.vibrating) : Boolean(data.v);
+            if (rawBattVal !== undefined && rawBattVal !== null) {
+                const stabilizedBattery = stabilizeIncomingBattery(rawBattVal, rawVibVal);
                 if (stabilizedBattery !== null && stabilizedBattery !== undefined) {
                     updateBatteryUI(stabilizedBattery, true, data.volt);
                 }
