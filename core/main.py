@@ -241,7 +241,8 @@ def main():
             "crossVerifiedPosture": analyzer.latest_cross_verified_posture,
             "rawDetectedIssues": list(analyzer.latest_raw_detected),
             "detailedIssues": list(analyzer.latest_detailed_confirmed),
-            "confirmedIssues": analyzer.buffer.get_confirmed_bad_issues()
+            "confirmedIssues": analyzer.buffer.get_confirmed_bad_issues(),
+            "isUserAway": bool(analyzer.buffer.is_user_away)
         }
 
     def handle_web_control(data: dict):
