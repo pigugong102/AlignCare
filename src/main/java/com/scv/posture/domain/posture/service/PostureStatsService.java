@@ -9,6 +9,7 @@ import com.scv.posture.domain.posture.repository.PostureStatsProjection;
 import com.scv.posture.global.exception.CustomException;
 import com.scv.posture.global.exception.ErrorCode;
 import com.scv.posture.global.firebase.FirebaseFirestoreService;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -300,6 +301,34 @@ public class PostureStatsService {
         }
 
         return response;
+    }
+
+    // # 로그아웃 또는 종료 시 특정 사용자의 오늘자 최신 통계 리포트를 Firestore에 즉시 동기화
+    @Transactional
+    public void forceSyncDashboardStats(String userId) {
+        if (!firebaseFirestoreService.isFirebaseEnabled() || userId == null || userId.isBlank()) return;
+        try {
+            PostureStatsResponseDto stats = getPostureStats("day", userId);
+            if (stats != null && stats.getTotalCount() != null && stats.getTotalCount() > 0L) {
+                lastDashboardStatsSyncMap.put(userId.trim(), System.currentTimeMillis());
+                firebaseFirestoreService.syncDashboardStats(userId.trim(), "day", stats);
+                log.info("[PostureStatsService] Force-synced today's dashboard stats for '{}' on logout/shutdown.", userId);
+            }
+        } catch (Exception e) {
+            log.warn("[PostureStatsService] Failed to force-sync stats for '{}': {}", userId, e.getMessage());
+        }
+    }
+
+    @PreDestroy
+    public void onShutdown() {
+        try {
+            String currentUserId = authService.getActiveUserId();
+            if (currentUserId != null && !currentUserId.isBlank()) {
+                forceSyncDashboardStats(currentUserId);
+            }
+        } catch (Exception e) {
+            log.debug("[PostureStatsService] Shutdown sync skipped: {}", e.getMessage());
+        }
     }
 
     // # 비동기 클라우드 동기화 스레드 풀 (UI 응답 속도 최적화: 대시보드 조회 즉시 반환)

@@ -262,9 +262,17 @@ public class AuthService {
         );
     }
 
-    // # 로그아웃
+    // # 로그아웃 (로그아웃 직전까지 측정한 오늘 통계 리포트를 클라우드에 최종 즉시 동기화)
     public void logout() {
-        log.info("[AuthService] Logging out user: {}", activeUserId);
+        String oldUserId = this.activeUserId;
+        log.info("[AuthService] Logging out user: {}", oldUserId);
+        try {
+            if (oldUserId != null && !oldUserId.isBlank()) {
+                postureStatsService.forceSyncDashboardStats(oldUserId);
+            }
+        } catch (Exception e) {
+            log.warn("[AuthService] Failed to sync stats on logout for '{}': {}", oldUserId, e.getMessage());
+        }
         this.activeUserId = "user1";
     }
 
