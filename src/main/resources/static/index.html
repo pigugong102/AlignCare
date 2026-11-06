@@ -696,10 +696,6 @@
                                 <i class="fa-solid fa-video text-xs"></i>
                                 <span id="webcamBtnText">카메라 켜기</span>
                             </button>
-                            <button id="cameraChangeBtn" type="button" onclick="openCameraSelectModal()" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95" title="연결할 카메라 장치 선택/변경">
-                                <i class="fa-solid fa-camera-rotate text-emerald-400 text-xs"></i>
-                                <span>카메라 선택</span>
-                            </button>
                             <button id="btToggleBtn" onclick="toggleBluetoothSerial()" class="px-3.5 py-1.5 text-xs font-medium rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 transition-colors flex items-center gap-1.5 shadow-sm active:scale-95" title="블루투스 기기 연결">
                                 <i class="fa-brands fa-bluetooth-b text-blue-400"></i>
                                 <span id="btBtnText">블루투스 기기 연결</span>
@@ -2255,29 +2251,31 @@
                     }
                 } catch (e) {}
 
-                // 3) 앱을 새로 켜서 이번 세션에서 아직 한 번도 카메라를 고르지 않은 첫 켜기일 때:
-                //    연결된 카메라가 1개뿐이면 모달 없이 자동 탐색하여 즉시 시작하고, 2개 이상이면 선택 모달 표출
+                // 3) 선택 창 없이 기본(또는 이전 저장된) 카메라로 즉시 시작
+                let targetCamIdx = 0;
+                let targetCamName = '';
+                const savedCam = localStorage.getItem('aligncare-selected-camera');
+                if (savedCam !== null && !isNaN(parseInt(savedCam, 10))) {
+                    targetCamIdx = parseInt(savedCam, 10);
+                }
                 try {
                     const camRes = await fetch('/api/vision/cameras', { cache: 'no-store' });
                     if (camRes.ok) {
                         const camData = await camRes.json();
                         const cams = Array.isArray(camData.cameras) ? camData.cameras : [];
                         availableCameraDevices = cams;
-                        if (cams.length === 1) {
-                            const singleCam = cams[0];
-                            selectedCameraIndex = singleCam.index;
-                            hasUserChosenCameraInSession = true;
-                            sessionChosenCameraIndex = singleCam.index;
-                            sessionChosenCameraName = singleCam.name || `Camera #${singleCam.index}`;
-                            localStorage.setItem('aligncare-selected-camera', String(singleCam.index));
-                            showToast(`단일 카메라(${sessionChosenCameraName})가 자동 탐색되어 바로 시작합니다.`, 'info');
-                            await startWebcamWithCamera(singleCam.index, sessionChosenCameraName);
-                            return;
+                        if (cams.length > 0) {
+                            const matched = cams.find(c => c.index === targetCamIdx) || cams[0];
+                            targetCamIdx = matched.index;
+                            targetCamName = matched.name || `Camera #${matched.index}`;
                         }
                     }
                 } catch (e) {}
 
-                openCameraSelectModal();
+                hasUserChosenCameraInSession = true;
+                sessionChosenCameraIndex = targetCamIdx;
+                sessionChosenCameraName = targetCamName;
+                await startWebcamWithCamera(targetCamIdx, targetCamName);
             }
         }
 
