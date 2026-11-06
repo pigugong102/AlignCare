@@ -19,9 +19,9 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -46,7 +46,17 @@ public class PostureStatsService {
         return getPostureStats(period, null);
     }
 
-    // # [사용자별] 기간별 자세 통계 산출 (클라우드 데이터 자동 병합 지원)
+    private Map<String, Long> createEmptyPartMap() {
+        Map<String, Long> map = new LinkedHashMap<>();
+        map.put("turtleNeck", 0L);
+        map.put("trunkFlexion", 0L);
+        map.put("roundShoulder", 0L);
+        map.put("leftShoulder", 0L);
+        map.put("rightShoulder", 0L);
+        return map;
+    }
+
+    // # [사용자별] 기간별 자세 통계 산출 (클라우드 데이터 자동 병합 및 취약 부위·진동 원인 부위 집계 지원)
     @Transactional
     public PostureStatsResponseDto getPostureStats(String period, String userId) {
         String normalizedPeriod = (period == null || period.isBlank()) ? "day" : period.trim().toLowerCase();
@@ -85,6 +95,9 @@ public class PostureStatsService {
 
         List<PostureStatsResponseDto.TrendPointDto> trendPoints = buildTrendPoints(normalizedPeriod, targetUserId);
 
+        Map<String, Long> badPartCounts = createEmptyPartMap();
+        Map<String, Long> vibrationPartCounts = createEmptyPartMap();
+
         // # 0건일 때 실제 로그 기준(0건)으로 반환 및 오늘자 클라우드 요약 통계도 실제 건수로 동기화
         if (totalCount == 0L) {
             PostureStatsResponseDto zeroRes = PostureStatsResponseDto.builder()
@@ -102,6 +115,11 @@ public class PostureStatsService {
                     .badCount(0L)
                     .undetectedCount(0L)
                     .trendPoints(trendPoints)
+                    .badPartCounts(badPartCounts)
+                    .vibrationPartCounts(vibrationPartCounts)
+                    .morningGoodRate(0.0)
+                    .afternoonGoodRate(0.0)
+                    .eveningGoodRate(0.0)
                     .build();
             if ("day".equalsIgnoreCase(normalizedPeriod)) {
                 firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, zeroRes);
@@ -114,13 +132,93 @@ public class PostureStatsService {
         long undetectedCount = projection.getUndetectedCount() != null ? projection.getUndetectedCount() : 0L;
         long vibrationCount = projection.getVibrationCount() != null ? projection.getVibrationCount() : 0L;
 
+        // # 세부 취약 부위(거북목·허리굽힘·라운드숄더·왼쪽어깨·오른쪽어깨) 및 진동 원인 부위, 시간대 구간 유지율 정밀 집계
+        List<PostureLog> periodLogs = postureLogRepository.findLogsByUserIdAndPeriod(targetUserId, startTime, endTime);
+        long mGood = 0, mValid = 0;
+        long aGood = 0, aValid = 0;
+        long eGood = 0, eValid = 0;
+
+        for (PostureLog pl : periodLogs) {
+            String st = pl.getPostureStatus() != null ? pl.getPostureStatus().toUpperCase().trim() : "";
+            boolean isGood = "GOOD".equals(st);
+            boolean isBad = "BAD".equals(st);
+            boolean isVib = Boolean.TRUE.equals(pl.getVibrationTriggered());
+
+            if (pl.getTimestamp() != null && (isGood || isBad)) {
+                int hr = pl.getTimestamp().getHour();
+                if (hr < 12) {
+                    mValid++;
+                    if (isGood) mGood++;
+                } else if (hr < 18) {
+                    aValid++;
+                    if (isGood) aGood++;
+                } else {
+                    eValid++;
+                    if (isGood) eGood++;
+                }
+            }
+
+            if (isBad || isVib) {
+                String rawTypes = pl.getPostureTypes();
+                boolean matchedAny = false;
+
+                if (rawTypes != null && !rawTypes.isBlank()) {
+                    String[] tokens = rawTypes.split(",");
+                    for (String rawTok : tokens) {
+                        String tok = rawTok.trim().toUpperCase();
+                        String mappedKey = null;
+                        if (tok.contains("TURTLE")) {
+                            mappedKey = "turtleNeck";
+                        } else if (tok.contains("TRUNK") || tok.contains("FLEXION") || tok.contains("BENT_BACK")) {
+                            mappedKey = "trunkFlexion";
+                        } else if (tok.contains("ROUND")) {
+                            mappedKey = "roundShoulder";
+                        } else if (tok.contains("LEFT_SHOULDER") || tok.contains("LEFT")) {
+                            mappedKey = "leftShoulder";
+                        } else if (tok.contains("RIGHT_SHOULDER") || tok.contains("RIGHT")) {
+                            mappedKey = "rightShoulder";
+                        } else if (tok.contains("ASYMMETRY") || tok.contains("SHOULDER")) {
+                            mappedKey = "leftShoulder";
+                        }
+
+                        if (mappedKey != null) {
+                            matchedAny = true;
+                            if (isBad) {
+                                badPartCounts.put(mappedKey, badPartCounts.get(mappedKey) + 1L);
+                            }
+                            if (isVib) {
+                                vibrationPartCounts.put(mappedKey, vibrationPartCounts.get(mappedKey) + 1L);
+                            }
+                        }
+                    }
+                }
+
+                // 기존 누적 로그(postureTypes 컬럼 도입 이전 기록) 호환 추정
+                if (!matchedAny) {
+                    double sAngle = pl.getSensorAngle() != null ? Math.abs(pl.getSensorAngle()) : 0.0;
+                    double vAngle = pl.getVisionAngle() != null ? Math.abs(pl.getVisionAngle()) : 0.0;
+                    String fallbackKey = (sAngle >= 12.0 && sAngle >= vAngle) ? "trunkFlexion" : "turtleNeck";
+                    if (isBad) {
+                        badPartCounts.put(fallbackKey, badPartCounts.get(fallbackKey) + 1L);
+                    }
+                    if (isVib) {
+                        vibrationPartCounts.put(fallbackKey, vibrationPartCounts.get(fallbackKey) + 1L);
+                    }
+                }
+            }
+        }
+
+        double morningRate = mValid > 0 ? Math.round((mGood * 100.0 / mValid) * 10.0) / 10.0 : 0.0;
+        double afternoonRate = aValid > 0 ? Math.round((aGood * 100.0 / aValid) * 10.0) / 10.0 : 0.0;
+        double eveningRate = eValid > 0 ? Math.round((eGood * 100.0 / eValid) * 10.0) / 10.0 : 0.0;
+
         // # 바른 자세 유지율 계산
         double goodRate = Math.round((goodCount * 100.0 / totalCount) * 10.0) / 10.0;
 
         // # 평균 각도 계산
-        double avgVisionAngle = projection.getAvgVisionAngle() != null 
+        double avgVisionAngle = projection.getAvgVisionAngle() != null
                 ? Math.round(projection.getAvgVisionAngle() * 10.0) / 10.0 : 0.0;
-        double avgSensorAngle = projection.getAvgSensorAngle() != null 
+        double avgSensorAngle = projection.getAvgSensorAngle() != null
                 ? Math.round(projection.getAvgSensorAngle() * 10.0) / 10.0 : 0.0;
 
         // # 1초 주기 데이터 건수 기준 측정 시간 계산
@@ -142,6 +240,11 @@ public class PostureStatsService {
                 .badCount(badCount)
                 .undetectedCount(undetectedCount)
                 .trendPoints(trendPoints)
+                .badPartCounts(badPartCounts)
+                .vibrationPartCounts(vibrationPartCounts)
+                .morningGoodRate(morningRate)
+                .afternoonGoodRate(afternoonRate)
+                .eveningGoodRate(eveningRate)
                 .build();
 
         // Firebase Cloud Firestore에 일별/실시간 요약 통계 동기화 (실제 측정 데이터가 있을 때만 반영)
@@ -168,63 +271,67 @@ public class PostureStatsService {
             }
             lastCloudSyncTimeMap.put(targetUserId, nowMs);
 
-        try {
-            LocalDateTime rangeStart = LocalDateTime.now().minusDays(35);
-            LocalDateTime rangeEnd = LocalDateTime.now().plusDays(1);
+            try {
+                LocalDateTime rangeStart = LocalDateTime.now().minusDays(35);
+                LocalDateTime rangeEnd = LocalDateTime.now().plusDays(1);
 
-            List<LocalDateTime> existingTimestamps = postureLogRepository.findTimestampsByUserIdAndPeriod(
-                    targetUserId, rangeStart, rangeEnd);
-            Set<LocalDateTime> existingSecondSet = new HashSet<>();
-            for (LocalDateTime ts : existingTimestamps) {
-                if (ts != null) {
-                    existingSecondSet.add(ts.withNano(0));
-                }
-            }
-
-            // 1. Firestore posture_logs 컬렉션에서 개별 로그 병합
-            List<Map<String, Object>> cloudLogs = firebaseFirestoreService.fetchPostureLogsByUserId(targetUserId);
-            List<PostureLog> toSave = new ArrayList<>();
-
-            for (Map<String, Object> data : cloudLogs) {
-                try {
-                    Object tsObj = data.get("timestamp");
-                    if (tsObj == null) continue;
-                    LocalDateTime ts = LocalDateTime.parse(tsObj.toString()).withNano(0);
-                    if (ts.isBefore(rangeStart) || existingSecondSet.contains(ts)) {
-                        continue;
+                List<LocalDateTime> existingTimestamps = postureLogRepository.findTimestampsByUserIdAndPeriod(
+                        targetUserId, rangeStart, rangeEnd);
+                Set<LocalDateTime> existingSecondSet = new HashSet<>();
+                for (LocalDateTime ts : existingTimestamps) {
+                    if (ts != null) {
+                        existingSecondSet.add(ts.withNano(0));
                     }
-
-                    String status = data.get("postureStatus") != null
-                            ? data.get("postureStatus").toString().toUpperCase().trim()
-                            : "GOOD";
-                    Double visionAngle = toDouble(data.get("visionAngle"));
-                    Double sensorAngle = toDouble(data.get("sensorAngle"));
-                    Boolean vibTriggered = data.get("vibrationTriggered") instanceof Boolean
-                            ? (Boolean) data.get("vibrationTriggered")
-                            : Boolean.parseBoolean(String.valueOf(data.getOrDefault("vibrationTriggered", "false")));
-                    Integer vibLevel = toInt(data.get("vibrationLevel"), 0);
-
-                    toSave.add(PostureLog.builder()
-                            .userId(targetUserId)
-                            .timestamp(ts)
-                            .visionAngle(visionAngle)
-                            .sensorAngle(sensorAngle)
-                            .postureStatus(status)
-                            .vibrationTriggered(vibTriggered)
-                            .vibrationLevel(vibLevel)
-                            .build());
-                    existingSecondSet.add(ts);
-                } catch (Exception ignored) {
                 }
-            }
 
-            if (!toSave.isEmpty()) {
-                postureLogRepository.saveAllAndFlush(toSave);
-                log.info("[PostureStatsService] Synced {} posture logs from Firestore for user '{}'.", toSave.size(), targetUserId);
+                // 1. Firestore posture_logs 컬렉션에서 개별 로그 병합
+                List<Map<String, Object>> cloudLogs = firebaseFirestoreService.fetchPostureLogsByUserId(targetUserId);
+                List<PostureLog> toSave = new ArrayList<>();
+
+                for (Map<String, Object> data : cloudLogs) {
+                    try {
+                        Object tsObj = data.get("timestamp");
+                        if (tsObj == null) continue;
+                        LocalDateTime ts = LocalDateTime.parse(tsObj.toString()).withNano(0);
+                        if (ts.isBefore(rangeStart) || existingSecondSet.contains(ts)) {
+                            continue;
+                        }
+
+                        String status = data.get("postureStatus") != null
+                                ? data.get("postureStatus").toString().toUpperCase().trim()
+                                : "GOOD";
+                        String postureTypes = data.get("postureTypes") != null
+                                ? data.get("postureTypes").toString().toUpperCase().trim()
+                                : null;
+                        Double visionAngle = toDouble(data.get("visionAngle"));
+                        Double sensorAngle = toDouble(data.get("sensorAngle"));
+                        Boolean vibTriggered = data.get("vibrationTriggered") instanceof Boolean
+                                ? (Boolean) data.get("vibrationTriggered")
+                                : Boolean.parseBoolean(String.valueOf(data.getOrDefault("vibrationTriggered", "false")));
+                        Integer vibLevel = toInt(data.get("vibrationLevel"), 0);
+
+                        toSave.add(PostureLog.builder()
+                                .userId(targetUserId)
+                                .timestamp(ts)
+                                .visionAngle(visionAngle)
+                                .sensorAngle(sensorAngle)
+                                .postureStatus(status)
+                                .postureTypes(postureTypes)
+                                .vibrationTriggered(vibTriggered)
+                                .vibrationLevel(vibLevel)
+                                .build());
+                        existingSecondSet.add(ts);
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                if (!toSave.isEmpty()) {
+                    postureLogRepository.saveAllAndFlush(toSave);
+                    log.info("[PostureStatsService] Synced {} posture logs from Firestore for user '{}'.", toSave.size(), targetUserId);
+                }
+            } catch (Exception e) {
+                log.warn("[PostureStatsService] Cloud log sync skipped or partially failed for '{}': {}", targetUserId, e.getMessage());
             }
-        } catch (Exception e) {
-            log.warn("[PostureStatsService] Cloud log sync skipped or partially failed for '{}': {}", targetUserId, e.getMessage());
-        }
         }
     }
 
@@ -243,16 +350,6 @@ public class PostureStatsService {
         if (val instanceof Number) return ((Number) val).intValue();
         try {
             return Integer.parseInt(val.toString());
-        } catch (Exception e) {
-            return defaultVal;
-        }
-    }
-
-    private long toLong(Object val, long defaultVal) {
-        if (val == null) return defaultVal;
-        if (val instanceof Number) return ((Number) val).longValue();
-        try {
-            return Long.parseLong(val.toString());
         } catch (Exception e) {
             return defaultVal;
         }
@@ -368,7 +465,6 @@ public class PostureStatsService {
         sb.append(remainingSeconds).append("초");
         return sb.toString();
     }
-
 
     // # 기간별(일간, 주간, 월간) 시계열 추이 데이터 생성 (DB 실제 데이터 기반 정밀 집계)
     private List<PostureStatsResponseDto.TrendPointDto> buildTrendPoints(String normalizedPeriod, String targetUserId) {

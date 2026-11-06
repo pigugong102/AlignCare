@@ -19,6 +19,12 @@ public interface PostureLogRepository extends JpaRepository<PostureLog, Long> {
                                                         @Param("start") LocalDateTime start,
                                                         @Param("end") LocalDateTime end);
 
+    // # [사용자별] 특정 기간 내 전체 로그 조회 (취약 부위·진동 원인 부위 및 시간대별 구간 유지율 정밀 산출용)
+    @Query("SELECT p FROM PostureLog p WHERE p.userId = :userId AND p.timestamp >= :start AND p.timestamp <= :end")
+    List<PostureLog> findLogsByUserIdAndPeriod(@Param("userId") String userId,
+                                               @Param("start") LocalDateTime start,
+                                               @Param("end") LocalDateTime end);
+
     // # [사용자별] 특정 기간 자세 측정 로그 벌크 삭제
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("DELETE FROM PostureLog p WHERE p.userId = :userId AND p.timestamp >= :start AND p.timestamp <= :end")

@@ -31,6 +31,9 @@ public class PostureLogRequestDto {
     @NotBlank(message = "자세 상태(postureStatus)는 필수입니다. (GOOD, BAD, UNDETECTED)")
     private String postureStatus;
 
+    // # 불량 자세 세부 부위 코드 목록 (콤마 구분: TURTLE_NECK, TRUNK_FLEXION, ROUND_SHOULDER, LEFT_SHOULDER, RIGHT_SHOULDER)
+    private String postureTypes;
+
     // # 진동 발생 여부
     @NotNull(message = "진동 발생 여부(vibrationTriggered)는 필수입니다.")
     private Boolean vibrationTriggered;

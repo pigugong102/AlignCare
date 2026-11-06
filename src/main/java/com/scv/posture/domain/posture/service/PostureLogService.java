@@ -28,7 +28,7 @@ public class PostureLogService {
     private static final double MIN_ANGLE = -180.0;
     private static final double MAX_ANGLE = 180.0;
 
-    // # 1초 주기 자세 측정 로그 적재 (사용자 분리 및 Firebase Cloud 동기화 지원)
+    // # 1초 주기 자세 측정 로그 적재 (사용자 분리, 세부 불량 부위 및 Firebase Cloud 동기화 지원)
     @Transactional
     public PostureLogResponseDto savePostureLog(PostureLogRequestDto requestDto) {
         validatePostureLog(requestDto);
@@ -37,9 +37,13 @@ public class PostureLogService {
                 ? requestDto.getUserId().trim()
                 : authService.getActiveUserId();
 
-        LocalDateTime recordTime = requestDto.getTimestamp() != null 
-                ? requestDto.getTimestamp() 
+        LocalDateTime recordTime = requestDto.getTimestamp() != null
+                ? requestDto.getTimestamp()
                 : LocalDateTime.now();
+
+        String normalizedTypes = (requestDto.getPostureTypes() != null && !requestDto.getPostureTypes().isBlank())
+                ? requestDto.getPostureTypes().trim().toUpperCase()
+                : null;
 
         PostureLog postureLog = PostureLog.builder()
                 .userId(targetUserId)
@@ -47,13 +51,15 @@ public class PostureLogService {
                 .visionAngle(requestDto.getVisionAngle())
                 .sensorAngle(requestDto.getSensorAngle())
                 .postureStatus(requestDto.getPostureStatus().toUpperCase().trim())
+                .postureTypes(normalizedTypes)
                 .vibrationTriggered(requestDto.getVibrationTriggered())
                 .vibrationLevel(requestDto.getVibrationLevel())
                 .build();
 
         PostureLog saved = postureLogRepository.save(postureLog);
-        log.debug("Posture log saved: id={}, userId={}, status={}, vision={}, sensor={}, vib={}",
-                saved.getId(), saved.getUserId(), saved.getPostureStatus(), saved.getVisionAngle(), saved.getSensorAngle(), saved.getVibrationTriggered());
+        log.debug("Posture log saved: id={}, userId={}, status={}, types={}, vision={}, sensor={}, vib={}",
+                saved.getId(), saved.getUserId(), saved.getPostureStatus(), saved.getPostureTypes(),
+                saved.getVisionAngle(), saved.getSensorAngle(), saved.getVibrationTriggered());
 
         // Firebase Cloud DB Firestore 비동기 저장
         firebaseFirestoreService.syncPostureLog(saved);

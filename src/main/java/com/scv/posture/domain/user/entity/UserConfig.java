@@ -40,8 +40,17 @@ public class UserConfig {
     @Builder.Default
     private Double visionConfidenceThreshold = 0.6;
 
+    @Column(name = "sensitivity", length = 20)
+    @Builder.Default
+    private String sensitivity = "medium";
+
     public void update(Double pitchThreshold, Integer badPostureDurationSec,
                        Integer defaultVibrationLevel, Double visionConfidenceThreshold) {
+        update(pitchThreshold, badPostureDurationSec, defaultVibrationLevel, visionConfidenceThreshold, null);
+    }
+
+    public void update(Double pitchThreshold, Integer badPostureDurationSec,
+                       Integer defaultVibrationLevel, Double visionConfidenceThreshold, String sensitivity) {
         if (pitchThreshold != null) {
             this.pitchThreshold = pitchThreshold;
         }
@@ -53,6 +62,9 @@ public class UserConfig {
         }
         if (visionConfidenceThreshold != null) {
             this.visionConfidenceThreshold = visionConfidenceThreshold;
+        }
+        if (sensitivity != null && !sensitivity.isBlank()) {
+            this.sensitivity = sensitivity.trim().toLowerCase();
         }
     }
 
@@ -69,6 +81,7 @@ public class UserConfig {
                 .badPostureDurationSec(3)
                 .defaultVibrationLevel(3)
                 .visionConfidenceThreshold(0.6)
+                .sensitivity("medium")
                 .build();
     }
 
@@ -79,6 +92,7 @@ public class UserConfig {
         map.put("badPostureDurationSec", this.badPostureDurationSec);
         map.put("defaultVibrationLevel", this.defaultVibrationLevel);
         map.put("visionConfidenceThreshold", this.visionConfidenceThreshold);
+        map.put("sensitivity", this.sensitivity != null ? this.sensitivity : "medium");
         return map;
     }
 }
