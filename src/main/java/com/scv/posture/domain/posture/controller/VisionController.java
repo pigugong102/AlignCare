@@ -8,7 +8,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.Socket;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -95,5 +99,30 @@ public class VisionController {
                 "cameraIndex", visionProcessManager.getActiveCameraIndex(),
                 "streamPort", 28080
         ));
+    }
+
+    @PostMapping("/control")
+    public ResponseEntity<String> proxyVisionControl(@RequestBody String rawJsonBody) {
+        try {
+            HttpURLConnection conn = (HttpURLConnection) URI.create("http://127.0.0.1:28080/api/control").toURL().openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(800);
+            conn.setReadTimeout(1500);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            byte[] payload = (rawJsonBody != null ? rawJsonBody : "{}").getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+            }
+            int code = conn.getResponseCode();
+            if (code == 200) {
+                String resp = new String(conn.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                conn.disconnect();
+                return ResponseEntity.ok(resp);
+            }
+            conn.disconnect();
+        } catch (Exception ignored) {
+        }
+        return ResponseEntity.ok("{\"success\":false}");
     }
 }

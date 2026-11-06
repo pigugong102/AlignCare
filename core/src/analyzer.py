@@ -152,11 +152,11 @@ class PostureAnalyzer:
         now_t = time.time() if curr_time is None else curr_time
         return (
             self.external_sensor_pitch is not None
-            and (now_t - self.external_sensor_updated_at) < 5.0
+            and (now_t - self.external_sensor_updated_at) < 15.0
         )
 
     def _get_sensor_angle_hud_text(self, curr_time: float, allow_vision_fallback: bool = True) -> str:
-        """HUD 내 Sensor Angle 실시간 각도 문자열 반환 (블루투스 센서 연결 시에만 실시간 각도 표출, 해제 시 즉시 --.- deg)"""
+        """HUD 내 Sensor Angle 실시간 각도 문자열 반환 (블루투스 센서 연결 시 실시간 각도 표출)"""
         if self.is_external_sensor_active(curr_time):
             return f"Sensor Angle: {self.external_sensor_pitch:.1f} deg"
         return "Sensor Angle: --.- deg"
@@ -201,47 +201,77 @@ class PostureAnalyzer:
         
         # 1. 화면 미인식(UNDETECTED) 안전 처리: 사람 미감지, 가시성 저하, 화면 이탈
         if not landmarks_data:
+            self._abort_calibration_on_undetected(curr_time)
+            self.buffer.reset_on_undetected(is_body_present=False, curr_time=curr_time)
+            self.scorer.reset()
+
+            # 불량 자세 상태에서 몸통이 사라진 직후 5초 이내에는 BAD 유지, 5초 경과 시 자리비움(AWAY)으로 불량 해제
+            if self.buffer.was_bad_before_undetected and not self.buffer.is_user_away:
+                absent_elapsed = (curr_time - self.buffer.body_absent_since) if self.buffer.body_absent_since else 0.0
+                rem_away = max(0.0, self.buffer.ABSENCE_RESET_TIMEOUT - absent_elapsed)
+                confirmed_now = self.buffer.get_confirmed_bad_issues()
+                status_texts = [
+                    "SCORE: --.- pt (Undetected)",
+                    f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
+                    f"STATUS: BAD (Away in {rem_away:.1f}s)",
+                    "Body Lost: Checking Seat Empty...",
+                    self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False)
+                ]
+                if self.calib_banner_msg and curr_time < self.calib_banner_expire:
+                    status_texts.append(self.calib_banner_msg)
+                return confirmed_now, None, False, status_texts, (0, 0, 255)
+
             self.latest_vision_protruded = False
             self.latest_raw_detected = []
             self.latest_detailed_confirmed = []
-            self._abort_calibration_on_undetected(curr_time)
-            self.buffer.reset_on_undetected()
-            self.scorer.reset()
+            self.latest_cross_verified_posture = 'NORMAL'
+            away_status = "STATUS: AWAY (Seat Empty)" if self.buffer.is_user_away else "STATUS: UNDETECTED"
             status_texts = [
-                "SCORE: --.- pt (Undetected)",
+                "SCORE: --.- pt (Away)" if self.buffer.is_user_away else "SCORE: --.- pt (Undetected)",
                 f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
-                "STATUS: UNDETECTED",
-                "No Person Detected",
+                away_status,
+                "No Person Detected (Standby)",
                 self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False)
             ]
             if self.calib_banner_msg and curr_time < self.calib_banner_expire:
                 status_texts.append(self.calib_banner_msg)
-            return None, None, False, status_texts, (0, 0, 255)
+            return None, None, False, status_texts, (0, 165, 255)
             
         if not landmarks_data.get('is_tracking_ok'):
-            self.latest_vision_protruded = False
-            self.latest_raw_detected = []
-            self.latest_detailed_confirmed = []
+            is_body_present = bool(landmarks_data.get('is_body_present', False))
+            is_head_bowed = bool(landmarks_data.get('is_head_bowed_down', False))
             self._abort_calibration_on_undetected(curr_time)
-            self.buffer.reset_on_undetected()
+            self.buffer.reset_on_undetected(is_body_present=is_body_present, curr_time=curr_time)
+            if not self.buffer.was_bad_before_undetected:
+                self.latest_vision_protruded = False
+                self.latest_raw_detected = []
+                self.latest_detailed_confirmed = []
+            confirmed_now = self.buffer.get_confirmed_bad_issues() if self.buffer.was_bad_before_undetected else None
             undet_color = (0, 0, 255) if self.buffer.was_bad_before_undetected else (0, 165, 255)
+            if self.buffer.was_bad_before_undetected:
+                status_line = "STATUS: BAD (Head Bowed Down)" if is_head_bowed else "STATUS: BAD (Out of Frame)"
+            else:
+                status_line = "STATUS: UNDETECTED (Head Down)" if is_head_bowed else "STATUS: UNDETECTED"
             status_texts = [
                 "SCORE: --.- pt (Undetected)",
                 f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
-                "STATUS: BAD (Out of Frame)" if self.buffer.was_bad_before_undetected else "STATUS: UNDETECTED",
-                "Adjust Body: Tracking Low",
+                status_line,
+                "Body Present (Face Hidden)" if is_head_bowed else "Adjust Body: Tracking Low",
                 self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False)
             ]
             if self.calib_banner_msg and curr_time < self.calib_banner_expire:
                 status_texts.append(self.calib_banner_msg)
-            return None, None, False, status_texts, undet_color
+            return confirmed_now, None, False, status_texts, undet_color
             
         if landmarks_data.get('is_out_of_bounds'):
-            self.latest_vision_protruded = False
-            self.latest_raw_detected = []
-            self.latest_detailed_confirmed = []
+            is_body_present = bool(landmarks_data.get('is_body_present', True))
             self._abort_calibration_on_undetected(curr_time)
-            self.buffer.reset_on_undetected()
+            self.buffer.reset_on_undetected(is_body_present=is_body_present, curr_time=curr_time)
+            if not self.buffer.was_bad_before_undetected:
+                self.latest_vision_protruded = False
+                self.latest_raw_detected = []
+                self.latest_detailed_confirmed = []
+            confirmed_now = self.buffer.get_confirmed_bad_issues() if self.buffer.was_bad_before_undetected else None
             undet_color = (0, 0, 255) if self.buffer.was_bad_before_undetected else (0, 165, 255)
             status_texts = [
                 "SCORE: --.- pt (Undetected)",
@@ -252,7 +282,7 @@ class PostureAnalyzer:
             ]
             if self.calib_banner_msg and curr_time < self.calib_banner_expire:
                 status_texts.append(self.calib_banner_msg)
-            return None, None, False, status_texts, undet_color
+            return confirmed_now, None, False, status_texts, undet_color
             
         raw = landmarks_data['metrics_raw']
         

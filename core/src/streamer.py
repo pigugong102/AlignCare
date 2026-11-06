@@ -71,7 +71,7 @@ class VideoStreamServer:
             if request.method == 'OPTIONS':
                 return jsonify({"success": True})
 
-            data = request.get_json(silent=True) or {}
+            data = request.get_json(force=True, silent=True) or {}
             if callable(self.control_handler):
                 result = self.control_handler(data)
                 if isinstance(result, dict):

@@ -117,8 +117,8 @@ class HybridTracker:
         results_face = self.face_mesh.process(frame_rgb)
         frame.flags.writeable = True
         
-        # 1. 사람 감지 실패 시 필터 리셋 및 None 반환
-        if not results_pose.pose_landmarks or not results_face.multi_face_landmarks:
+        # 1. 몸통(Pose) 감지 실패 시: 카메라 화각에 사람 몸통 자체가 완전히 사라진 상태 -> None 반환
+        if not results_pose.pose_landmarks:
             self.landmark_filter.reset()
             self.prev_neck_anchor = None
             self.prev_nose = None
@@ -131,10 +131,23 @@ class HybridTracker:
             pose_lms[self.mp_pose.PoseLandmark.LEFT_SHOULDER.value],
             pose_lms[self.mp_pose.PoseLandmark.RIGHT_SHOULDER.value],
         ]
+        # 양쪽 어깨의 가시성 및 화면 내 존재 여부 확인 (몸통 완전 이탈 vs 착석 중 고개 숙임 구분)
+        shoulders_in_frame = all(
+            (lm.visibility > 0.35 and -0.1 <= lm.x <= 1.1 and -0.1 <= lm.y <= 1.15)
+            for lm in req_pose_lms
+        )
+        if not shoulders_in_frame:
+            # 어깨/몸통까지 화면에서 완전히 벗어난 경우 -> 자리 비움 카운트를 위해 None 반환
+            self.landmark_filter.reset()
+            self.prev_neck_anchor = None
+            self.prev_nose = None
+            self.prev_sh_dist = None
+            return None
+
         is_tracking_ok = all(lm.visibility > 0.5 for lm in req_pose_lms)
         if not is_tracking_ok:
             self.landmark_filter.reset()
-            return {'is_tracking_ok': False}
+            return {'is_tracking_ok': False, 'is_body_present': True}
             
         def get_pose_coords(landmark_id):
             lm = pose_lms[landmark_id.value]
@@ -151,7 +164,17 @@ class HybridTracker:
         )
         raw_sh_dist = math.hypot(raw_pt11[0] - raw_pt12[0], raw_pt11[1] - raw_pt12[1])
         if raw_sh_dist < 20.0:
-            return {'is_tracking_ok': False}
+            return None
+
+        # 어깨(몸통)는 정상 감지되었으나 고개를 푹 숙여 얼굴(FaceMesh)만 가려진 경우:
+        # 자리를 비운 것이 아니라 착석 상태에서 고개를 숙인 것이므로 is_body_present=True 반환
+        if not results_face.multi_face_landmarks:
+            self.landmark_filter.reset()
+            return {
+                'is_tracking_ok': False,
+                'is_body_present': True,
+                'is_head_bowed_down': True
+            }
 
         # 2. 다중 얼굴 중 주 사용자(Pose 코 및 이전 추적 위치)와 가장 일치하는 얼굴 선택
         best_face_lms = None
@@ -232,7 +255,7 @@ class HybridTracker:
         )
         if is_out_of_bounds:
             self.landmark_filter.reset()
-            return {'is_tracking_ok': True, 'is_out_of_bounds': True}
+            return {'is_tracking_ok': True, 'is_out_of_bounds': True, 'is_body_present': True}
             
         # 5. 정상 주 사용자 확인 완료 -> 공간 락온 상태 갱신 및 스무딩 필터 적용
         self.intruder_reject_count = 0
