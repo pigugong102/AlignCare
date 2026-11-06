@@ -65,8 +65,8 @@ public class PostureStatsService {
         String normalizedPeriod = (period == null || period.isBlank()) ? "day" : period.trim().toLowerCase();
         String targetUserId = (userId != null && !userId.isBlank()) ? userId.trim() : authService.getActiveUserId();
 
-        // 다른 기기/환경에서 적재된 Firestore 데이터를 로컬 DB로 동기화
-        syncLogsFromCloud(targetUserId, false);
+        // 다른 기기/환경에서 적재된 Firestore 데이터를 백그라운드 비동기로 동기화 (UI 블로킹 방지 및 즉각 응답)
+        syncLogsFromCloudAsync(targetUserId, false);
 
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime startTime;
@@ -260,6 +260,22 @@ public class PostureStatsService {
         }
 
         return response;
+    }
+
+    // # 비동기 클라우드 동기화 스레드 풀 (UI 응답 속도 최적화: 대시보드 조회 즉시 반환)
+    private final java.util.concurrent.ExecutorService cloudSyncExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    public void syncLogsFromCloudAsync(String userId, boolean force) {
+        if (!firebaseFirestoreService.isFirebaseEnabled() || userId == null || userId.isBlank()) {
+            return;
+        }
+        cloudSyncExecutor.submit(() -> {
+            try {
+                syncLogsFromCloud(userId, force);
+            } catch (Exception e) {
+                log.debug("[PostureStatsService] Cloud background sync error: {}", e.getMessage());
+            }
+        });
     }
 
     // # 다른 기기/환경에서 쌓은 Firestore 자세 로그 및 일별 통계를 로컬 DB로 동기화 (동시 호출 중복 적재 방지)
