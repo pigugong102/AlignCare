@@ -18,6 +18,7 @@ class PostureAnalyzer:
         self.base_neck_drop = None
         self.base_sh_tilt = None
         self.base_sh_tilt_signed = None
+        self.base_neck_anchor = None
         
         # 1. 민감도 프리셋 관리 (high / medium / low)
         self.config = PostureConfig(
@@ -169,6 +170,7 @@ class PostureAnalyzer:
         self.base_neck_drop = None
         self.base_sh_tilt = None
         self.base_sh_tilt_signed = None
+        self.base_neck_anchor = None
         self.latest_vision_angle = 0.0
         self.latest_vision_protruded = False
         self.latest_cross_verified_posture = 'NORMAL'
@@ -285,6 +287,7 @@ class PostureAnalyzer:
             
             # 랜드마크 프레임 샘플 수집
             pt1 = landmarks_data['points']['pt1']
+            neck_anchor_pt = landmarks_data['points'].get('neck_anchor', landmarks_data['points']['pt2'])
             self.calib_samples.append({
                 'face_width': float(raw['curr_face_width']),
                 'sh_dist': float(raw['curr_sh_dist']),
@@ -293,6 +296,7 @@ class PostureAnalyzer:
                 'sh_tilt_signed': float(raw.get('curr_sh_tilt_signed', raw['curr_sh_tilt'])),
                 'nose_x': float(raw['nose_x']),
                 'nose_y': float(pt1[1]),
+                'sh_x': float(raw.get('neck_anchor_x', neck_anchor_pt[0])),
                 'sh_y': float(raw['neck_anchor_y'])
             })
             
@@ -325,6 +329,9 @@ class PostureAnalyzer:
                     self.base_neck_drop = sum(s['neck_drop'] for s in self.calib_samples) / n_samples
                     self.base_sh_tilt = sum(s['sh_tilt'] for s in self.calib_samples) / n_samples
                     self.base_sh_tilt_signed = sum(s['sh_tilt_signed'] for s in self.calib_samples) / n_samples
+                    avg_sh_x = sum(s['sh_x'] for s in self.calib_samples) / n_samples
+                    avg_sh_y = sum(s['sh_y'] for s in self.calib_samples) / n_samples
+                    self.base_neck_anchor = (int(avg_sh_x), int(avg_sh_y))
                     self.calib_samples.clear()
                     
                     self.calib_banner_msg = f"Zero Point Set OK (Std: {final_std:.1f}px)"
@@ -352,8 +359,9 @@ class PostureAnalyzer:
         # 3. 실시간 자세 분석 및 평가 단계 (DONE)
         elif self.calib_state == 'DONE':
             # 상체 전방 숙임(카메라 근접) 시 픽셀 스케일 확대에 따른 거북목(neck_drop) 왜곡 보정
+            # (과보정으로 인해 얼굴이 조금만 커져도 무조건 거북목으로 오판되는 현상 방지를 위해 45% 완만 보정 적용)
             face_scale_ratio = raw['curr_face_width'] / max(1e-5, self.base_face_width)
-            scale_comp = max(1.0, face_scale_ratio)  # 상체를 앞으로 숙여 가까워진 경우에만 스케일 확대분 정규화
+            scale_comp = 1.0 + max(0.0, face_scale_ratio - 1.0) * 0.45
             corrected_neck_drop = raw['curr_neck_drop'] / scale_comp
             neck_diff = ((corrected_neck_drop / max(1e-5, self.base_neck_drop)) - 1.0) * 100
             
@@ -422,38 +430,39 @@ class PostureAnalyzer:
                 
                 # 민감도 프리셋 임계치를 기준으로 순수 감지 여부 판정
                 raw_detected = []
-                is_vision_protruded = (
-                    scale_diff > self.config.get_threshold('trunk_flexion')
-                    or neck_diff < self.config.get_threshold('turtle_neck')
-                )
-                self.latest_vision_protruded = bool(is_vision_protruded)
+                th_trunk = self.config.get_threshold('trunk_flexion')
+                th_neck = self.config.get_threshold('turtle_neck')
+                is_vision_trunk = scale_diff > th_trunk
+                is_vision_neck = neck_diff < th_neck
+                is_vision_protruded = is_vision_trunk or is_vision_neck
                 self.latest_vision_angle = max(0.0, float(scale_diff) * 0.8 + max(0.0, -float(neck_diff)) * 0.5)
 
                 sensor_active = self.is_external_sensor_active(curr_time)
 
                 if sensor_active:
-                    # [비전-센서 교차검증(Cross-Verification) 적용]
-                    is_back_bent = abs(self.external_sensor_pitch) >= self.back_pitch_threshold
-                    if is_vision_protruded:
-                        if not is_back_bent:
-                            # 등 각도는 정상이므로 순수 거북목(TURTLE_NECK)으로 판정
+                    # [비전-센서 교차검증(Cross-Verification) 수정]
+                    # 웨어러블 센서는 목/상부 흉추에 부착되어 실제 경추·상체 굴곡 각도를 계측함.
+                    # 센서 각도가 정상(예: 0° 부근, 임계치 미만)일 때 카메라 2D 노이즈만으로 무조건 거북목이 뜨지 않도록 교차검증!
+                    is_sensor_bent = abs(self.external_sensor_pitch) >= self.back_pitch_threshold
+                    if not is_sensor_bent:
+                        # 센서가 정상 범위(0도 부근)이면 목/허리 굽힘 오판 차단 (정상 판정)
+                        self.latest_vision_protruded = False
+                        self.latest_cross_verified_posture = 'NORMAL'
+                    else:
+                        # 센서에서 전방 굴곡(임계치 이상)이 감지된 경우, 카메라 지표와 교차검증하여 거북목 vs 상체(허리) 굽힘 분리
+                        self.latest_vision_protruded = bool(is_vision_protruded)
+                        if is_vision_trunk and not (is_vision_neck and abs(neck_diff) > scale_diff * 1.1):
+                            raw_detected.append('trunk_flexion')
+                            self.latest_cross_verified_posture = 'BENT_BACK'
+                        else:
                             raw_detected.append('turtle_neck')
                             self.latest_cross_verified_posture = 'TURTLE_NECK'
-                        else:
-                            # 등/척추 자체가 앞으로 기울어진 것이므로 허리/등 굽힘(BENT_BACK)으로 분리 판정
-                            raw_detected.append('trunk_flexion')
-                            self.latest_cross_verified_posture = 'BENT_BACK'
-                    else:
-                        if is_back_bent:
-                            raw_detected.append('trunk_flexion')
-                            self.latest_cross_verified_posture = 'BENT_BACK'
-                        else:
-                            self.latest_cross_verified_posture = 'NORMAL'
                 else:
-                    # 센서 미연결 시 기존 비전 단독 4대 지표 판정 수행
-                    if scale_diff > self.config.get_threshold('trunk_flexion'):
+                    # 센서 미연결 시 비전 단독 4대 지표 판정 수행 (미세 노이즈 오판 방지를 위해 거북목 단독 임계치 마진 보강)
+                    self.latest_vision_protruded = bool(is_vision_protruded)
+                    if is_vision_trunk:
                         raw_detected.append('trunk_flexion')
-                    if neck_diff < self.config.get_threshold('turtle_neck'):
+                    if neck_diff < (th_neck * 1.35):
                         raw_detected.append('turtle_neck')
                     if 'turtle_neck' in raw_detected:
                         self.latest_cross_verified_posture = 'TURTLE_NECK'

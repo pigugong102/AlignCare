@@ -247,8 +247,10 @@ def main():
     def handle_web_control(data: dict):
         action = data.get("action", "")
         if action == "calibrate":
+            tracker.reset_person_lock()
             analyzer.request_calibration()
         elif action == "reset_calibration":
+            tracker.reset_person_lock()
             analyzer.reset_calibration()
         elif action == "toggle_landmarks":
             if "showLandmarks" in data and data["showLandmarks"] is not None:
@@ -282,7 +284,7 @@ def main():
                 )
         elif action == "sensor_clear":
             analyzer.clear_external_sensor()
-        elif action == "switch_camera":
+        elif action in ("switch_camera", "select_camera"):
             try:
                 target_cam = max(0, int(data.get("cameraIndex", 0)))
                 with cam_switch_lock:
@@ -319,6 +321,7 @@ def main():
     
     consecutive_failures = 0
     max_consecutive_failures = 60  # 약 2초간 프레임 수신 실패 시 재연결
+    prev_calib_state = analyzer.calib_state
 
     try:
         while True:
@@ -339,7 +342,7 @@ def main():
                 time.sleep(0.15)
                 state["camera_index"] = switch_target
                 cap = open_camera_device(state["camera_index"])
-                tracker.reset_filter()
+                tracker.reset_person_lock()
                 consecutive_failures = 0
                 continue
 
@@ -377,6 +380,13 @@ def main():
                 
                 # 2. Analyzer 연산 (3초 시간 버퍼 판정 및 100점 스코어러 연동)
                 issues, metrics, is_facing_side, status_texts, status_color = analyzer.evaluate(landmarks_data)
+
+                # 영점 완료(DONE) 진입 시 측정 대상자의 위치 및 어깨 스케일을 Tracker에 고정하여 타인 난입에 의한 관절 점프 방지
+                if analyzer.calib_state == 'DONE' and prev_calib_state != 'DONE':
+                    tracker.lock_calibrated_user(analyzer.base_neck_anchor, analyzer.base_sh_dist)
+                elif analyzer.calib_state != 'DONE' and prev_calib_state == 'DONE':
+                    tracker.reset_person_lock()
+                prev_calib_state = analyzer.calib_state
                 
                 # 3. Renderer 렌더링 (단일 CAM 뷰 + 관절 포인트 On/Off + 실시간 각도 HUD)
                 output_frame = renderer.render(
@@ -424,6 +434,7 @@ def main():
                 if key == ord('q'):
                     break
                 elif key == ord('c'):
+                    tracker.reset_person_lock()
                     analyzer.request_calibration()
                 elif key == ord('s'):
                     state["show_landmarks"] = not state["show_landmarks"]

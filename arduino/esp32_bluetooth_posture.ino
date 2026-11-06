@@ -53,6 +53,7 @@
 #define VIB_STABILIZE_MS        350   // 2구간: 안정화 휴지 구간 (0.35초 "쉬고", 모터 OFF / 잔진동 완전 감쇄)
 #define VIB_KICKSTART_MS        60    // 초기 기동 부스트 (첫 60ms 동안 최대 출력 255로 모터 정지 마찰력 극복)
 #define MAX_VIB_SAFETY_MS       30000 // 비정상 연결 끊김 대비 최대 진동 안전 타이머 (30초)
+#define VIB_WATCHDOG_TIMEOUT_MS 2800  // 진동 중 PC 앱 강제 종료/워치독 타임아웃 (2.8초간 VIB:ON 갱신 없으면 즉시 정지)
 
 #define CALIB_PREPARE_MS        1500  // 영점 보정 준비 대기 시간 (1.5초)
 #define CALIB_DURATION_MS       5000  // 영점 보정 실제 측정 시간 (5초)
@@ -123,6 +124,8 @@ enum VibCyclePhase {
 VibCyclePhase vibCyclePhase = VIB_CYCLE_IDLE;
 unsigned long vibPhaseStartTime = 0;
 unsigned long vibrationAlertStartTime = 0;
+unsigned long lastVibCommandTime = 0;
+unsigned long lastAdvRestartTime = 0;
 int currentVibrationLevel = 3;   // 진동 세기 (1~5단계)
 bool isVibrating = false;        // 진동 피드백 시퀀스 활성 여부 (PC에서 VIB:ON ~ VIB:OFF 사이)
 bool kickstartDone = false;      // 매 진동 펄스 시작 시 60ms 최대 출력 기동 부스트 완료 여부
@@ -133,6 +136,7 @@ void startVibration(int level);
 void stopVibration();
 void triggerZeroCalibration();
 void sampleAndSendCleanPosture(unsigned long currentMillis);
+void restartBleAdvertisingSafely();
 
 // ===================================================================================
 // 3. 진동 모터 제어 및 시분할 상태 머신
@@ -160,6 +164,7 @@ int getDutyForLevel(int level) {
 void startVibration(int level) {
     currentVibrationLevel = constrain(level, 1, 5);
     unsigned long now = millis();
+    lastVibCommandTime = now;
 
     // 이미 진동 시퀀스가 돌고 있는 경우 리듬이 끊기지 않도록 단계와 안전 타이머만 갱신
     if (isVibrating) {
@@ -193,14 +198,22 @@ void stopVibration() {
     vibCyclePhase = VIB_CYCLE_IDLE;
     vibPhaseStartTime = 0;
     vibrationAlertStartTime = 0;
+    lastVibCommandTime = 0;
     lastMotorOffTime = millis();
     lastSendTime = lastMotorOffTime; // 평상시 100ms 센싱 타이머 리셋
     Serial.println("[모터] 진동 정지 -> 평상시 연속 측정 복귀");
 }
 
 void checkVibrationSafety() {
-    if (isVibrating && (millis() - vibrationAlertStartTime >= MAX_VIB_SAFETY_MS)) {
-        Serial.println("[안전보호] 진동 최대 안전 타이머(30초) 만료로 자동 차단되었습니다.");
+    if (!isVibrating) return;
+    unsigned long now = millis();
+    // 1. 블루투스 연결이 끊어졌거나
+    // 2. PC 앱 종료/초기화로 인해 VIB:ON keepalive가 2.8초 이상 끊긴 경우 즉시 진동 차단
+    // 3. 최대 안전 타이머(30초) 만료 시 차단
+    if (!deviceConnected ||
+        (lastVibCommandTime > 0 && (now - lastVibCommandTime >= VIB_WATCHDOG_TIMEOUT_MS)) ||
+        (now - vibrationAlertStartTime >= MAX_VIB_SAFETY_MS)) {
+        Serial.println("[안전보호] 연결 해제 또는 워치독/안전 타이머 만료로 진동을 즉시 정지합니다.");
         stopVibration();
     }
 }
@@ -467,14 +480,38 @@ void triggerZeroCalibration() {
 // ===================================================================================
 // 5. BLE 통신 콜백 및 명령 처리
 // ===================================================================================
+void restartBleAdvertisingSafely() {
+    BLEAdvertising *pAdv = BLEDevice::getAdvertising();
+    if (pAdv != nullptr) {
+        pAdv->stop();
+        delay(20);
+        pAdv->addServiceUUID(SERVICE_UUID);
+        pAdv->setScanResponse(true);
+        pAdv->setMinPreferred(0x06);
+        pAdv->setMaxPreferred(0x12);
+        pAdv->start();
+    }
+    if (pServer != nullptr) {
+        pServer->startAdvertising();
+    }
+    BLEDevice::startAdvertising();
+    lastAdvRestartTime = millis();
+}
+
 class ServerCallbacks: public BLEServerCallbacks {
     void onConnect(BLEServer* pServer) override {
         deviceConnected = true;
         Serial.println("[블루투스] PC 앱과 무선 연결 성공!");
+        // 윈도우 OS가 백그라운드 GATT 핸들을 점유한 상태에서도 브라우저 재탐색이 가능하도록 광고 유지
+        restartBleAdvertisingSafely();
     }
     void onDisconnect(BLEServer* pServer) override {
         deviceConnected = false;
-        Serial.println("[블루투스] 무선 연결 해제 감지");
+        // 연결 해제 즉시 진동 정지 및 영점 측정 상태 초기화
+        stopVibration();
+        calibPhase = CALIB_IDLE;
+        Serial.println("[블루투스] 무선 연결 해제 감지 -> 진동 즉시 정지 및 재탐색 광고 가동");
+        restartBleAdvertisingSafely();
     }
 };
 
@@ -504,7 +541,8 @@ void parseCommand(String cmd) {
         calibAccumulatedAngle = 0.0f;
         calibSampleCount = 0;
         zeroOffsetAngle = 0.0f;
-        Serial.println("[영점초기화] 측정 중지 및 영점 초기화 완료 (진동 즉시 정지)");
+        restartBleAdvertisingSafely();
+        Serial.println("[영점초기화] 측정 중지 및 영점 초기화 완료 (진동 즉시 정지 및 BLE 광고 갱신)");
     }
 }
 
@@ -797,13 +835,16 @@ void loop() {
             stopVibration();
         }
         delay(60);
-        pServer->startAdvertising();
-        BLEDevice::startAdvertising();
+        restartBleAdvertisingSafely();
         Serial.println("[블루투스] 연결 해제 -> 무선 검색 대기 재시작");
         oldDeviceConnected = deviceConnected;
     }
     if (deviceConnected && !oldDeviceConnected) {
         oldDeviceConnected = deviceConnected;
+    }
+    // 미연결 상태에서 광고가 중단되지 않도록 3초마다 주기적 광고 갱신 (리셋 버튼 없이 상시 검색 보장)
+    if (!deviceConnected && (currentMillis - lastAdvRestartTime >= 3000)) {
+        restartBleAdvertisingSafely();
     }
 
     // 4. USB 시리얼 수동 테스트 (VIB:ON, VIB:OFF, TARE, CALIB)
