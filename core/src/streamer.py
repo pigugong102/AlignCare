@@ -9,14 +9,16 @@ class VideoStreamServer:
     OpenCV에서 분석/렌더링된 프레임을 앱(HTML index.html)으로
     실시간 MJPEG 스트리밍(포트 28080)해주고 웹 UI 제어 명령을 수신하는 초경량 Flask 서버
     """
-    def __init__(self, host='0.0.0.0', port=28080, control_handler=None, state_provider=None):
+    def __init__(self, host='0.0.0.0', port=28080, control_handler=None, state_provider=None, cameras_provider=None):
         self.host = host
         self.port = port
         self.control_handler = control_handler
         self.state_provider = state_provider
+        self.cameras_provider = cameras_provider
         self.app = Flask("SCV-CORE-Streamer")
         self.latest_frame_bytes = None
         self.frame_id = 0
+        self.active_clients = 0
         self.condition = threading.Condition()
         self.running = False
         self.server_thread = None
@@ -54,6 +56,16 @@ class VideoStreamServer:
             state = self.state_provider() if callable(self.state_provider) else {}
             return jsonify({"success": True, **state})
 
+        @self.app.route('/api/cameras', methods=['GET'])
+        def get_cameras():
+            cams = self.cameras_provider() if callable(self.cameras_provider) else []
+            state = self.state_provider() if callable(self.state_provider) else {}
+            return jsonify({
+                "success": True,
+                "cameras": cams,
+                "activeCameraIndex": state.get("cameraIndex", 0)
+            })
+
         @self.app.route('/api/control', methods=['POST', 'OPTIONS'])
         def control():
             if request.method == 'OPTIONS':
@@ -74,6 +86,11 @@ class VideoStreamServer:
         if frame is None:
             return
 
+        with self.condition:
+            # 활성 스트리밍 클라이언트가 없으면 무거운 JPEG 인코딩 생략 (CPU 사용량 최적화)
+            if self.active_clients <= 0:
+                return
+
         # 퀄리티 80으로 가볍고 빠르게 JPEG 압축 (네트워크 지연 최소화)
         ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
         if ret:
@@ -87,23 +104,30 @@ class VideoStreamServer:
         웹 클라이언트(HTML <img id="webcamStreamImg">)에게 MJPEG 바이트 스트림 지속 전송
         (새 프레임이 렌더링되었을 때만 전송하여 불필요한 중복 패킷 및 CPU 소모 방지)
         """
-        last_sent_id = -1
-        while self.running:
-            with self.condition:
-                if self.frame_id == last_sent_id:
-                    self.condition.wait(timeout=0.05)
-                frame_bytes = self.latest_frame_bytes
-                curr_id = self.frame_id
+        with self.condition:
+            self.active_clients += 1
 
-            if frame_bytes is not None and curr_id != last_sent_id:
-                last_sent_id = curr_id
-                try:
-                    yield (b'--frame\r\n'
-                           b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
-                except (GeneratorExit, ConnectionResetError, BrokenPipeError):
-                    break
-                except Exception:
-                    break
+        last_sent_id = -1
+        try:
+            while self.running:
+                with self.condition:
+                    if self.frame_id == last_sent_id:
+                        self.condition.wait(timeout=0.05)
+                    frame_bytes = self.latest_frame_bytes
+                    curr_id = self.frame_id
+
+                if frame_bytes is not None and curr_id != last_sent_id:
+                    last_sent_id = curr_id
+                    try:
+                        yield (b'--frame\r\n'
+                               b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+                    except (GeneratorExit, ConnectionResetError, BrokenPipeError):
+                        break
+                    except Exception:
+                        break
+        finally:
+            with self.condition:
+                self.active_clients = max(0, self.active_clients - 1)
 
     def start(self):
         """

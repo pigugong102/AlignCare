@@ -39,6 +39,9 @@ public class PostureLog {
     @Column(name = "posture_status", nullable = false, length = 20)
     private String postureStatus;
 
+    @Column(name = "posture_types", length = 160)
+    private String postureTypes;
+
     @Column(name = "vibration_triggered", nullable = false)
     @Builder.Default
     private Boolean vibrationTriggered = false;
@@ -70,6 +73,9 @@ public class PostureLog {
         map.put("visionAngle", this.visionAngle);
         map.put("sensorAngle", this.sensorAngle);
         map.put("postureStatus", this.postureStatus);
+        if (this.postureTypes != null && !this.postureTypes.isBlank()) {
+            map.put("postureTypes", this.postureTypes);
+        }
         map.put("vibrationTriggered", this.vibrationTriggered);
         map.put("vibrationLevel", this.vibrationLevel);
         return map;

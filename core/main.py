@@ -1,13 +1,169 @@
 import os
 import sys
+import json
+import threading
 
 # Windows 콘솔 UTF-8 입출력 인코딩 보장 (cp949 문자 깨짐 및 인코딩 오류 방지)
 if sys.platform.startswith('win'):
     import io
-    if hasattr(sys.stdout, 'buffer'):
+    if hasattr(sys.stdout, 'buffer') and sys.stdout is not None and getattr(sys.stdout, 'buffer', None) is not None:
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace', line_buffering=True)
-    if hasattr(sys.stderr, 'buffer'):
+    if hasattr(sys.stderr, 'buffer') and sys.stderr is not None and getattr(sys.stderr, 'buffer', None) is not None:
         sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace', line_buffering=True)
+
+
+def enumerate_cameras():
+    """
+    Windows DirectShow(ICreateDevEnum)를 통해 OpenCV CAP_DSHOW 인덱스와 100% 동일한 순서로
+    연결된 카메라 목록([{index, name}, ...])을 카메라 LED 점등 없이 즉시 조회합니다.
+    """
+    cameras = []
+    if sys.platform.startswith('win'):
+        try:
+            import ctypes
+
+            class GUID(ctypes.Structure):
+                _fields_ = [
+                    ('Data1', ctypes.c_uint32),
+                    ('Data2', ctypes.c_uint16),
+                    ('Data3', ctypes.c_uint16),
+                    ('Data4', ctypes.c_ubyte * 8)
+                ]
+
+            class VARIANT_U(ctypes.Union):
+                _fields_ = [
+                    ('bstrVal', ctypes.c_void_p),
+                    ('llVal', ctypes.c_int64),
+                    ('pad', ctypes.c_ubyte * 16)
+                ]
+
+            class VARIANT(ctypes.Structure):
+                _fields_ = [
+                    ('vt', ctypes.c_uint16),
+                    ('r1', ctypes.c_uint16),
+                    ('r2', ctypes.c_uint16),
+                    ('r3', ctypes.c_uint16),
+                    ('u', VARIANT_U)
+                ]
+
+            CLSID_SystemDeviceEnum = GUID(
+                0x62BE5D10, 0x60EB, 0x11D0,
+                (ctypes.c_ubyte * 8)(0xBD, 0x3B, 0x00, 0xA0, 0xC9, 0x11, 0xCE, 0x86)
+            )
+            IID_ICreateDevEnum = GUID(
+                0x29840822, 0x5B84, 0x11D0,
+                (ctypes.c_ubyte * 8)(0xBD, 0x3B, 0x00, 0xA0, 0xC9, 0x11, 0xCE, 0x86)
+            )
+            CLSID_VideoInputDeviceCategory = GUID(
+                0x860BB310, 0x5D01, 0x11D0,
+                (ctypes.c_ubyte * 8)(0xBD, 0x3B, 0x00, 0xA0, 0xC9, 0x11, 0xCE, 0x86)
+            )
+            IID_IPropertyBag = GUID(
+                0x55272A00, 0x42CB, 0x11CE,
+                (ctypes.c_ubyte * 8)(0x81, 0x35, 0x00, 0xAA, 0x00, 0x4B, 0xB8, 0x51)
+            )
+
+            ole32 = ctypes.windll.ole32
+            oleaut32 = ctypes.windll.oleaut32
+            hr_init = ole32.CoInitializeEx(None, 0)
+            need_uninit = hr_init in (0, 1)
+
+            try:
+                pDevEnum = ctypes.c_void_p()
+                hr = ole32.CoCreateInstance(
+                    ctypes.byref(CLSID_SystemDeviceEnum),
+                    None,
+                    1,
+                    ctypes.byref(IID_ICreateDevEnum),
+                    ctypes.byref(pDevEnum)
+                )
+                if hr == 0 and pDevEnum:
+                    vtbl = ctypes.cast(ctypes.cast(pDevEnum, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+                    CreateClassEnumerator = ctypes.WINFUNCTYPE(
+                        ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p), ctypes.c_uint32
+                    )(vtbl[3])
+                    ReleaseDev = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(vtbl[2])
+
+                    pEnum = ctypes.c_void_p()
+                    if CreateClassEnumerator(pDevEnum, ctypes.byref(CLSID_VideoInputDeviceCategory), ctypes.byref(pEnum), 0) == 0 and pEnum:
+                        evtbl = ctypes.cast(ctypes.cast(pEnum, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+                        Next = ctypes.WINFUNCTYPE(
+                            ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint32)
+                        )(evtbl[3])
+                        ReleaseEnum = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(evtbl[2])
+
+                        pMoniker = ctypes.c_void_p()
+                        fetched = ctypes.c_uint32()
+                        idx = 0
+                        while Next(pEnum, 1, ctypes.byref(pMoniker), ctypes.byref(fetched)) == 0 and pMoniker:
+                            mvtbl = ctypes.cast(ctypes.cast(pMoniker, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+                            BindToStorage = ctypes.WINFUNCTYPE(
+                                ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)
+                            )(mvtbl[9])
+                            ReleaseM = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(mvtbl[2])
+
+                            cam_name = f"카메라 {idx}"
+                            pBag = ctypes.c_void_p()
+                            if BindToStorage(pMoniker, None, None, ctypes.byref(IID_IPropertyBag), ctypes.byref(pBag)) == 0 and pBag:
+                                bvtbl = ctypes.cast(ctypes.cast(pBag, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+                                Read = ctypes.WINFUNCTYPE(
+                                    ctypes.c_int32, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.POINTER(VARIANT), ctypes.c_void_p
+                                )(bvtbl[3])
+                                ReleaseB = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(bvtbl[2])
+
+                                var = VARIANT()
+                                var.vt = 8  # VT_BSTR
+                                if Read(pBag, 'FriendlyName', ctypes.byref(var), None) == 0 and var.u.bstrVal:
+                                    cam_name = ctypes.wstring_at(var.u.bstrVal).strip() or cam_name
+                                    oleaut32.SysFreeString(ctypes.c_void_p(var.u.bstrVal))
+                                ReleaseB(pBag)
+
+                            cameras.append({"index": idx, "name": cam_name})
+                            idx += 1
+                            ReleaseM(pMoniker)
+                            pMoniker = ctypes.c_void_p()
+                        ReleaseEnum(pEnum)
+                    ReleaseDev(pDevEnum)
+            finally:
+                if need_uninit:
+                    ole32.CoUninitialize()
+        except Exception:
+            pass
+
+    if not cameras:
+        try:
+            import cv2 as _cv2
+            for idx in range(4):
+                cap = _cv2.VideoCapture(idx, _cv2.CAP_DSHOW) if sys.platform.startswith('win') else _cv2.VideoCapture(idx)
+                if cap is not None and cap.isOpened():
+                    cameras.append({"index": idx, "name": f"Camera {idx}"})
+                    cap.release()
+                elif cap is not None:
+                    cap.release()
+        except Exception:
+            pass
+
+    return cameras
+
+
+# MediaPipe/OpenCV 무거운 모듈 로드 전 초고속 카메라 목록 조회 CLI 처리 (--windowed exe 호환 포함)
+if "--list-cameras" in sys.argv or "--list-cameras-out" in sys.argv:
+    cam_result = {"cameras": enumerate_cameras()}
+    if "--list-cameras-out" in sys.argv:
+        try:
+            out_idx = sys.argv.index("--list-cameras-out") + 1
+            if out_idx < len(sys.argv):
+                with open(sys.argv[out_idx], "w", encoding="utf-8") as f_out:
+                    json.dump(cam_result, f_out, ensure_ascii=False)
+        except Exception:
+            pass
+    try:
+        if sys.stdout is not None:
+            print(json.dumps(cam_result, ensure_ascii=False))
+    except Exception:
+        pass
+    sys.exit(0)
+
 
 # TensorFlow Lite 및 MediaPipe / absl C++ 불필요 콘솔 경고 음소거
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
@@ -27,73 +183,43 @@ from src.renderer import DualViewRenderer
 from src.sender import PostureLogSender
 from src.streamer import VideoStreamServer
 
+
 def parse_args():
     parser = argparse.ArgumentParser(description="SCV-CORE 실시간 자세 모니터링 엔진")
     parser.add_argument("--port", type=int, default=18080, help="Spring Boot 백엔드 서버 포트 (기본값: 18080)")
     parser.add_argument("--stream-port", type=int, default=28080, help="Flask MJPEG 스트리밍 서버 포트 (기본값: 28080)")
-    parser.add_argument("--camera", type=int, default=-1, help="카메라 장치 인덱스 (기본값: -1 자동 탐색)")
+    parser.add_argument("--camera", type=int, default=0, help="초기 연결할 카메라 디바이스 인덱스 (기본값: 0)")
     parser.add_argument("--user-id", type=str, default=None, help="측정 대상 사용자 식별자 (미지정 시 활성 세션 자동 연동)")
     parser.add_argument("--no-sender", action="store_true", help="백엔드 API 로그 전송 비활성화")
     parser.add_argument("--no-stream", action="store_true", help="Flask MJPEG 스트리밍 비활성화")
     parser.add_argument("--headless", action="store_true", help="OpenCV 자체 창(imshow) 비활성화 (HTML 웹 스트리밍 전용)")
     return parser.parse_args()
 
-def open_camera_device(cam_idx: int):
-    """지정된 인덱스의 카메라 장치를 열고 해상도/FPS 설정"""
-    cap = cv2.VideoCapture(cam_idx, cv2.CAP_DSHOW)
+
+def open_camera_device(cam_index: int):
+    cap = cv2.VideoCapture(cam_index, cv2.CAP_DSHOW) if sys.platform.startswith('win') else cv2.VideoCapture(cam_index)
     if not cap.isOpened():
-        cap = cv2.VideoCapture(cam_idx)
+        cap = cv2.VideoCapture(cam_index)
     if cap.isOpened():
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAM_WIDTH)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAM_HEIGHT)
         cap.set(cv2.CAP_PROP_FPS, CAM_FPS)
     return cap
 
-def scan_available_cameras(max_check: int = 4, active_idx: int = None, active_cap=None):
-    """시스템에 연결된 사용 가능한 카메라 목록 탐색 (1개일 경우 자동 선택 지원)"""
-    available = []
-    for idx in range(max_check):
-        if active_idx is not None and idx == active_idx and active_cap is not None and active_cap.isOpened():
-            available.append({"index": idx, "name": f"카메라 {idx + 1} (장치 #{idx})"})
-            continue
-        test_cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
-        is_ok = False
-        if test_cap.isOpened():
-            ret, _ = test_cap.read()
-            if ret:
-                is_ok = True
-            test_cap.release()
-        if is_ok:
-            available.append({"index": idx, "name": f"카메라 {idx + 1} (장치 #{idx})"})
-    return available
 
 def main():
     args = parse_args()
     tracker = HybridTracker()
     analyzer = PostureAnalyzer()
     renderer = DualViewRenderer()
-
-    # 초기 카메라 자동 탐색 (연결된 카메라가 1개면 자동 선택, 여러 개면 첫 번째 유효 카메라 선택 후 웹에서 전환 가능)
-    available_cameras = scan_available_cameras(max_check=4)
-    if not available_cameras:
-        available_cameras = [{"index": 0, "name": "기본 카메라 (장치 #0)"}]
-
-    if args.camera >= 0:
-        initial_cam_idx = args.camera
-    else:
-        initial_cam_idx = available_cameras[0]["index"]
-        if len(available_cameras) == 1:
-            print(f"[카메라 자동 탐색] 단일 카메라 감지됨 -> '{available_cameras[0]['name']}' 자동 선택 완료.")
-        else:
-            print(f"[카메라 탐색] 총 {len(available_cameras)}개의 카메라 감지됨 -> 기본 '{available_cameras[0]['name']}' 선택.")
-
-    # 유저 화면 모드: 단일 웹캠 뷰(CAM 뷰), 관절 포인트 On/Off 및 카메라 선택 상태
+    
+    # 유저 화면 모드: 단일 웹캠 뷰(CAM 뷰), 관절 포인트 On/Off 상태 및 선택된 카메라 인덱스
     view_mode = "CAM"
+    cam_switch_lock = threading.Lock()
     state = {
         "show_landmarks": True,
-        "current_camera_index": initial_cam_idx,
-        "requested_camera_index": None,
-        "available_cameras": available_cameras
+        "camera_index": max(0, int(args.camera)),
+        "pending_camera_index": None
     }
     
     # 1. Spring Boot 백엔드(/api/posture/log) 1초 주기 로그 전송 워커
@@ -104,6 +230,7 @@ def main():
     def get_engine_state():
         return {
             "showLandmarks": state["show_landmarks"],
+            "cameraIndex": state["camera_index"],
             "calibState": analyzer.calib_state,
             "isCalibrated": (analyzer.calib_state == 'DONE'),
             "sensitivity": analyzer.config.sensitivity,
@@ -112,36 +239,17 @@ def main():
             "visionProtruded": analyzer.latest_vision_protruded,
             "visionAngle": round(analyzer.latest_vision_angle, 1),
             "crossVerifiedPosture": analyzer.latest_cross_verified_posture,
-            "confirmedIssues": analyzer.buffer.get_confirmed_bad_issues(),
-            "cameraIndex": state["current_camera_index"],
-            "availableCameras": state["available_cameras"]
+            "rawDetectedIssues": list(analyzer.latest_raw_detected),
+            "detailedIssues": list(analyzer.latest_detailed_confirmed),
+            "confirmedIssues": analyzer.buffer.get_confirmed_bad_issues()
         }
 
     def handle_web_control(data: dict):
         action = data.get("action", "")
         if action == "calibrate":
-            tracker.reset_person_lock()
             analyzer.request_calibration()
         elif action == "reset_calibration":
-            tracker.reset_person_lock()
             analyzer.reset_calibration()
-        elif action == "select_camera":
-            if "cameraIndex" in data and data["cameraIndex"] is not None:
-                try:
-                    req_idx = int(data["cameraIndex"])
-                    if req_idx >= 0 and req_idx != state["current_camera_index"]:
-                        state["requested_camera_index"] = req_idx
-                        print(f"[카메라 선택] 웹 요청으로 카메라 #{req_idx} 전환 예약됨")
-                except (ValueError, TypeError):
-                    pass
-        elif action == "scan_cameras":
-            state["available_cameras"] = scan_available_cameras(
-                max_check=4,
-                active_idx=state["current_camera_index"],
-                active_cap=cap
-            )
-            if not state["available_cameras"]:
-                state["available_cameras"] = [{"index": state["current_camera_index"], "name": f"카메라 {state['current_camera_index'] + 1}"}]
         elif action == "toggle_landmarks":
             if "showLandmarks" in data and data["showLandmarks"] is not None:
                 state["show_landmarks"] = bool(data["showLandmarks"])
@@ -163,10 +271,26 @@ def main():
             if "userId" in data and data["userId"] and sender is not None:
                 sender.set_user_id(str(data["userId"]))
         elif action == "sensor_update":
-            analyzer.update_external_sensor(
-                data.get("sensorPitch"),
-                data.get("pitchThreshold", 15.0)
-            )
+            if "sensorPitch" in data and data.get("sensorPitch") is None:
+                analyzer.clear_external_sensor()
+                if "pitchThreshold" in data and data["pitchThreshold"] is not None:
+                    analyzer.update_external_sensor(None, data["pitchThreshold"])
+            else:
+                analyzer.update_external_sensor(
+                    data.get("sensorPitch"),
+                    data.get("pitchThreshold", 15.0)
+                )
+        elif action == "sensor_clear":
+            analyzer.clear_external_sensor()
+        elif action == "switch_camera":
+            try:
+                target_cam = max(0, int(data.get("cameraIndex", 0)))
+                with cam_switch_lock:
+                    if target_cam != state["camera_index"]:
+                        state["pending_camera_index"] = target_cam
+                print(f"[SCV-CORE] 카메라 전환 요청 수신 -> 인덱스 #{target_cam}")
+            except (ValueError, TypeError):
+                pass
         return get_engine_state()
 
     # 2. 웹 앱(index.html) 실시간 화면 표출 및 원격 제어를 위한 Flask MJPEG 스트리밍 서버 (포트 28080)
@@ -175,15 +299,16 @@ def main():
         streamer = VideoStreamServer(
             port=args.stream_port,
             control_handler=handle_web_control,
-            state_provider=get_engine_state
+            state_provider=get_engine_state,
+            cameras_provider=enumerate_cameras
         )
         streamer.start()
 
-    cap = open_camera_device(state["current_camera_index"])
+    cap = open_camera_device(state["camera_index"])
     
     print("=" * 68)
     print(" [SCV-CORE] 유저 실시간 자세 교정 모니터링 시작 (단일 CAM 뷰)")
-    print(f" - 현재 카메라  : 장치 #{state['current_camera_index']} (감지된 카메라 {len(state['available_cameras'])}개)")
+    print(f" - 선택 카메라  : #{state['camera_index']}")
     print(f" - 데이터 백엔드: http://127.0.0.1:{args.port}/api/posture/log")
     print(f" - 웹캠 스트리밍: http://localhost:{args.stream_port}/video_feed")
     print(" - 's' 키       : 관절 포인트(스켈레톤) 표시 On / Off")
@@ -194,38 +319,39 @@ def main():
     
     consecutive_failures = 0
     max_consecutive_failures = 60  # 약 2초간 프레임 수신 실패 시 재연결
-    prev_calib_state = analyzer.calib_state
 
     try:
         while True:
-            # 웹 UI에서 다른 카메라 선택 요청이 들어온 경우 즉시 장치 전환
-            if state["requested_camera_index"] is not None:
-                target_idx = state["requested_camera_index"]
-                state["requested_camera_index"] = None
-                print(f"[SCV-CORE] 카메라 장치 전환 중: #{state['current_camera_index']} -> #{target_idx}")
-                if cap is not None:
-                    cap.release()
-                time.sleep(0.25)
-                new_cap = open_camera_device(target_idx)
-                if new_cap is not None and new_cap.isOpened():
-                    cap = new_cap
-                    state["current_camera_index"] = target_idx
-                    tracker.reset_person_lock()
-                    consecutive_failures = 0
-                    print(f"[SCV-CORE] 카메라 #{target_idx} 전환 완료.")
-                else:
-                    print(f"[SCV-CORE] 카메라 #{target_idx} 열기 실패 -> 기존 카메라 #{state['current_camera_index']} 복구")
-                    cap = open_camera_device(state["current_camera_index"])
+            # 런타임 카메라 전환 요청 처리
+            switch_target = None
+            with cam_switch_lock:
+                if state["pending_camera_index"] is not None:
+                    switch_target = state["pending_camera_index"]
+                    state["pending_camera_index"] = None
+
+            if switch_target is not None:
+                print(f"[SCV-CORE] 카메라 #{state['camera_index']} -> #{switch_target} 전환 중...")
+                try:
+                    if cap is not None:
+                        cap.release()
+                except Exception:
+                    pass
+                time.sleep(0.15)
+                state["camera_index"] = switch_target
+                cap = open_camera_device(state["camera_index"])
+                tracker.reset_filter()
+                consecutive_failures = 0
+                continue
 
             if cap is None or not cap.isOpened():
-                print("[SCV-CORE] 카메라가 열려있지 않습니다. 재연결 시도 중...")
+                print(f"[SCV-CORE] 카메라 #{state['camera_index']}가 열려있지 않습니다. 재연결 시도 중...")
                 time.sleep(1.0)
-                cap = open_camera_device(state["current_camera_index"])
+                cap = open_camera_device(state["camera_index"])
                 continue
 
             try:
                 ret, frame = cap.read()
-            except Exception as read_err:
+            except Exception:
                 ret = False
                 frame = None
 
@@ -233,10 +359,10 @@ def main():
             if not ret or frame is None:
                 consecutive_failures += 1
                 if consecutive_failures >= max_consecutive_failures:
-                    print(f"[SCV-CORE] 카메라 프레임 수신 실패가 지속되었습니다 ({consecutive_failures}회). 카메라 재시작 시도 중...")
+                    print(f"[SCV-CORE] 카메라 #{state['camera_index']} 프레임 수신 실패가 지속되었습니다 ({consecutive_failures}회). 카메라 재시작 시도 중...")
                     cap.release()
                     time.sleep(0.5)
-                    cap = open_camera_device(state["current_camera_index"])
+                    cap = open_camera_device(state["camera_index"])
                     consecutive_failures = 0
                 time.sleep(0.03)
                 continue
@@ -246,27 +372,21 @@ def main():
             try:
                 frame = cv2.flip(frame, 1)
                 
-                # 1. Tracker 처리 (주 사용자 고정 및 제3자 진입 시 관절점 점프 방어 필터 포함)
+                # 1. Tracker 처리 (Jitter 스무딩 필터 적용된 랜드마크 추출)
                 landmarks_data = tracker.process(frame)
                 
                 # 2. Analyzer 연산 (3초 시간 버퍼 판정 및 100점 스코어러 연동)
                 issues, metrics, is_facing_side, status_texts, status_color = analyzer.evaluate(landmarks_data)
-
-                # 영점 캘리브레이션이 막 완료(DONE)된 순간 주 사용자의 위치/어깨폭을 Tracker에 잠금
-                if prev_calib_state != 'DONE' and analyzer.calib_state == 'DONE':
-                    tracker.lock_calibrated_user(analyzer.base_neck_anchor, analyzer.base_sh_dist)
-                elif prev_calib_state == 'DONE' and analyzer.calib_state != 'DONE':
-                    tracker.reset_person_lock()
-                prev_calib_state = analyzer.calib_state
                 
-                # 3. Renderer 렌더링 (단일 CAM 뷰 + 관절 포인트 On/Off)
+                # 3. Renderer 렌더링 (단일 CAM 뷰 + 관절 포인트 On/Off + 실시간 각도 HUD)
                 output_frame = renderer.render(
                     frame=frame,
                     view_mode=view_mode,
                     landmarks_data=landmarks_data,
                     status_texts=status_texts,
                     status_color=status_color,
-                    show_landmarks=state["show_landmarks"]
+                    show_landmarks=state["show_landmarks"],
+                    pitch_threshold=analyzer.back_pitch_threshold
                 )
                 
                 # 4. 앱(HTML <img>) 스트리밍 프레임 갱신 (포트 28080)
@@ -275,9 +395,10 @@ def main():
 
                 # 5. Spring Boot 백엔드로 1초 주기 판정 로그 전송 (포트 18080, 캘리브레이션 완료 시에만 적재)
                 if sender is not None:
+                    is_ext_active = analyzer.is_external_sensor_active()
                     active_sensor_angle = (
                         analyzer.external_sensor_pitch
-                        if (analyzer.external_sensor_pitch is not None and (time.time() - analyzer.external_sensor_updated_at) < 3.0)
+                        if is_ext_active
                         else 0.0
                     )
                     sender.send_posture_evaluation(
@@ -286,7 +407,9 @@ def main():
                         metrics,
                         is_facing_side,
                         is_calibrated=(analyzer.calib_state == 'DONE'),
-                        sensor_angle=active_sensor_angle
+                        sensor_angle=active_sensor_angle,
+                        detailed_issues=analyzer.latest_detailed_confirmed,
+                        sensor_connected=is_ext_active
                     )
 
             except Exception as proc_err:
@@ -301,7 +424,6 @@ def main():
                 if key == ord('q'):
                     break
                 elif key == ord('c'):
-                    tracker.reset_person_lock()
                     analyzer.request_calibration()
                 elif key == ord('s'):
                     state["show_landmarks"] = not state["show_landmarks"]

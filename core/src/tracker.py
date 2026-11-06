@@ -253,6 +253,9 @@ class HybridTracker:
             (sm_pt11[1] + sm_pt12[1]) / 2.0,
             (sm_pt11[2] + sm_pt12[2]) / 2.0,
         )
+        # 좌우 반전(거울 모드) 영상에서 화면 좌측(사용자 실제 왼쪽 어깨)과 화면 우측(사용자 실제 오른쪽 어깨) 분리
+        left_screen_sh = sm_pt11 if sm_pt11[0] <= sm_pt12[0] else sm_pt12
+        right_screen_sh = sm_pt12 if sm_pt11[0] <= sm_pt12[0] else sm_pt11
         
         output = {
             'is_tracking_ok': True,
@@ -284,8 +287,8 @@ class HybridTracker:
                 'curr_face_center_x': (sm_pt234[0] + sm_pt454[0]) / 2.0,
                 'curr_sh_dist': math.hypot(sm_pt11[0] - sm_pt12[0], sm_pt11[1] - sm_pt12[1]),
                 'curr_neck_drop': sm_neck_anchor[1] - sm_pose_nose[1],
-                'curr_sh_tilt': abs(sm_pt11[1] - sm_pt12[1]),
-                'curr_sh_tilt_signed': sm_pt11[1] - sm_pt12[1],
+                'curr_sh_tilt': abs(left_screen_sh[1] - right_screen_sh[1]),
+                'curr_sh_tilt_signed': left_screen_sh[1] - right_screen_sh[1],
                 'neck_anchor_x': sm_neck_anchor[0],
                 'neck_anchor_y': sm_neck_anchor[1],
                 'neck_anchor_z': sm_neck_anchor[2],

@@ -78,7 +78,7 @@ public class AuthService {
         try {
             syncUserFromFirebaseIfPresent(target);
             userConfigService.syncConfigFromCloud(target);
-            postureStatsService.syncLogsFromCloud(target, true);
+            postureStatsService.syncLogsFromCloudAsync(target, true);
         } catch (Exception e) {
             log.warn("[AuthService] Session cloud sync partially skipped for '{}': {}", target, e.getMessage());
         }

@@ -13,7 +13,7 @@ import lombok.*;
 @Builder
 public class UserConfigRequestDto {
 
-    // # 불량 자세 판정 각도 임계값
+    // # 불량 자세 판정 각도 임계값 (내부 호환용)
     @DecimalMin(value = "0.0", message = "각도 임계값은 0도 이상이어야 합니다.")
     @DecimalMax(value = "90.0", message = "각도 임계값은 90도 이하여야 합니다.")
     private Double pitchThreshold;
@@ -32,4 +32,7 @@ public class UserConfigRequestDto {
     @DecimalMin(value = "0.0", message = "비전 신뢰도 점수는 0.0 이상이어야 합니다.")
     @DecimalMax(value = "1.0", message = "비전 신뢰도 점수는 1.0 이하여야 합니다.")
     private Double visionConfidenceThreshold;
+
+    // # 비전 자세 판정 민감도 (high / medium / low)
+    private String sensitivity;
 }

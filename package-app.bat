@@ -67,12 +67,13 @@ if exist "release\AlignCare" (
 )
 
 echo Packaging AlignCare.exe with optimized custom runtime and JVM parameters...
-"%JDK_BIN%\jpackage.exe" --name "AlignCare" --icon "icon.ico" --input "build\libs" --main-jar "scvposture.jar" --type app-image --dest "release" --runtime-image "build\custom-runtime" --java-options "-Dspring.profiles.active=prod -Dapp.launch-window.enabled=true -Xms64m -Xmx256m -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -XX:+UseG1GC"
+"%JDK_BIN%\jpackage.exe" --name "AlignCare" --icon "icon.ico" --input "build\libs" --main-jar "scvposture.jar" --type app-image --dest "release" --runtime-image "build\custom-runtime" --java-options "-Dspring.profiles.active=prod -Dapp.launch-window.enabled=true -Xms128m -Xmx384m -XX:+UseParallelGC"
 if errorlevel 1 (
     echo [ERROR] jpackage packaging failed.
     pause
     exit /b 1
 )
+
 
 echo [6/6] Bundling Vision AI module (core) into release...
 if exist "core\dist\scv-core" (

@@ -49,10 +49,11 @@ public class UserConfigService {
         Integer duration = toInt(data.get("badPostureDurationSec"));
         Integer vibLevel = toInt(data.get("defaultVibrationLevel"));
         Double conf = toDouble(data.get("visionConfidenceThreshold"));
+        String sens = data.get("sensitivity") != null ? data.get("sensitivity").toString() : null;
 
         UserConfig config = userConfigRepository.findByUserId(targetUserId)
                 .orElseGet(() -> UserConfig.createDefault(targetUserId));
-        config.update(pitch, duration, vibLevel, conf);
+        config.update(pitch, duration, vibLevel, conf, sens);
         userConfigRepository.save(config);
         log.debug("[UserConfigService] Synced UserConfig from Firestore for user '{}'.", targetUserId);
     }
@@ -62,11 +63,13 @@ public class UserConfigService {
         UserConfig config = UserConfig.createDefault(targetUserId);
         if (cloudOpt.isPresent()) {
             Map<String, Object> data = cloudOpt.get();
+            String sens = data.get("sensitivity") != null ? data.get("sensitivity").toString() : null;
             config.update(
                     toDouble(data.get("pitchThreshold")),
                     toInt(data.get("badPostureDurationSec")),
                     toInt(data.get("defaultVibrationLevel")),
-                    toDouble(data.get("visionConfidenceThreshold"))
+                    toDouble(data.get("visionConfidenceThreshold")),
+                    sens
             );
             return userConfigRepository.save(config);
         }
@@ -111,13 +114,15 @@ public class UserConfigService {
                 requestDto.getPitchThreshold(),
                 requestDto.getBadPostureDurationSec(),
                 requestDto.getDefaultVibrationLevel(),
-                requestDto.getVisionConfidenceThreshold()
+                requestDto.getVisionConfidenceThreshold(),
+                requestDto.getSensitivity()
         );
 
         UserConfig updated = userConfigRepository.save(config);
         firebaseFirestoreService.syncUserConfig(updated);
-        log.info("UserConfig updated for userId={}: pitchThreshold={}, durationSec={}, vibrationLevel={}",
-                targetUserId, updated.getPitchThreshold(), updated.getBadPostureDurationSec(), updated.getDefaultVibrationLevel());
+        log.info("UserConfig updated for userId={}: pitchThreshold={}, durationSec={}, vibrationLevel={}, sensitivity={}",
+                targetUserId, updated.getPitchThreshold(), updated.getBadPostureDurationSec(),
+                updated.getDefaultVibrationLevel(), updated.getSensitivity());
 
         return UserConfigResponseDto.from(updated);
     }

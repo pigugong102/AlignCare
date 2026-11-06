@@ -18,7 +18,8 @@ class DualViewRenderer:
         landmarks_data=None,
         status_texts=None,
         status_color=(0, 255, 0),
-        show_landmarks=True
+        show_landmarks=True,
+        pitch_threshold=15.0
     ):
         h, w, c = frame.shape
         
@@ -33,13 +34,13 @@ class DualViewRenderer:
             if show_landmarks and landmarks_data and landmarks_data.get('points'):
                 self._draw_skeleton(cam_canvas, landmarks_data['points'])
                 self._draw_skeleton(skel_canvas, landmarks_data['points'])
-            self._draw_hud(skel_canvas, status_texts, status_color, show_landmarks)
+            self._draw_hud(skel_canvas, status_texts, status_color, show_landmarks, pitch_threshold)
             cv2.putText(cam_canvas, "CAM VIEW", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
             cv2.putText(skel_canvas, "SKELETON VIEW", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
             return cv2.hconcat([cam_canvas, skel_canvas])
         else:
-            # 뷰모드 2번: 단일 CAM 웹캠 뷰 (유저 친화적 기본 모드)
-            canvas = frame.copy()
+            # 뷰모드 2번: 단일 CAM 웹캠 뷰 (유저 친화적 기본 모드 - 불필요한 복사 제거로 메모리/CPU 절감)
+            canvas = frame
             title = "SCV-CORE Posture Monitor"
 
         # 상단 타이틀 표출
@@ -49,8 +50,8 @@ class DualViewRenderer:
         if show_landmarks and landmarks_data and landmarks_data.get('points'):
             self._draw_skeleton(canvas, landmarks_data['points'])
                 
-        # 2. HUD 정보창 렌더링 (자세 점수, 상태, 버퍼 카운트다운)
-        self._draw_hud(canvas, status_texts, status_color, show_landmarks)
+        # 2. HUD 정보창 렌더링 (자세 점수, 상태, 버퍼 카운트다운, 실시간 각도)
+        self._draw_hud(canvas, status_texts, status_color, show_landmarks, pitch_threshold)
 
         # 3. 영상 외곽 테두리에 현재 상태 색상(초록: 정상 / 주황: 주의 버퍼링 / 빨강: 불량 확정) 표시 (미보정 회색일 때는 생략)
         if status_color != (180, 180, 180):
@@ -77,7 +78,7 @@ class DualViewRenderer:
         for pt in [pt1, pt234, pt454, pt11, pt12]:
             cv2.circle(canvas, pt, 4, (0, 0, 255), -1)
 
-    def _draw_hud(self, canvas, status_texts, status_color, show_landmarks):
+    def _draw_hud(self, canvas, status_texts, status_color, show_landmarks, pitch_threshold=15.0):
         """HUD 정보창 렌더링"""
         text_list = [status_texts] if isinstance(status_texts, str) else (status_texts or []).copy()
         
@@ -85,7 +86,7 @@ class DualViewRenderer:
         pts_label = "ON" if show_landmarks else "OFF"
         text_list.append(f"Joint Points: {pts_label} (Toggle: 's')")
         
-        box_h = max(200, 50 + len(text_list) * 25 + 10)
+        box_h = max(200, 50 + len(text_list) * 25 + 12)
         cv2.rectangle(canvas, (10, 45), (320, box_h), (25, 25, 25), -1)
         cv2.rectangle(canvas, (10, 45), (320, box_h), status_color, 2)
         
@@ -95,6 +96,19 @@ class DualViewRenderer:
                 # 점수 대형 폰트 강조
                 cv2.putText(canvas, text, (20, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.75, status_color, 2, cv2.LINE_AA)
                 y_pos += 30
+            elif text.startswith("Sensor Angle:"):
+                # 실시간 각도(Sensor Angle) 강조 색상 표출 (정상: 에메랄드, 임계 초과: 레드, 미연결: 중립 회색)
+                angle_color = (195, 195, 195)
+                if "--.-" not in text:
+                    try:
+                        num_str = text.replace("Sensor Angle:", "").replace("deg", "").strip()
+                        angle_val = float(num_str)
+                        th = float(pitch_threshold) if pitch_threshold else 15.0
+                        angle_color = (90, 90, 255) if abs(angle_val) >= th else (110, 240, 130)
+                    except (ValueError, TypeError):
+                        angle_color = (220, 220, 220)
+                cv2.putText(canvas, text, (20, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.47, angle_color, 1, cv2.LINE_AA)
+                y_pos += 24
             elif "Joint Points:" in text:
                 # 관절 포인트 상태 표시
                 badge_color = (0, 255, 128) if show_landmarks else (180, 180, 180)

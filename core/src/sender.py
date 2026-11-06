@@ -37,7 +37,7 @@ class PostureLogSender:
         except (ValueError, TypeError):
             pass
 
-    def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side, is_calibrated=True, sensor_angle=0.0):
+    def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side, is_calibrated=True, sensor_angle=0.0, detailed_issues=None, sensor_connected=False):
         """
         Analyzer의 판정 결과를 받아 1초 주기마다 백엔드로 전송 대기열에 등록
         (영점 캘리브레이션이 완료된 상태일 때만 DB 적재 수행)
@@ -68,8 +68,10 @@ class PostureLogSender:
             vibration_level = 0
         elif issues and len(issues) > 0:
             posture_status = "BAD"
-            vibration_triggered = True
-            if self.default_vibration_level is not None:
+            vibration_triggered = bool(sensor_connected)
+            if not vibration_triggered:
+                vibration_level = 0
+            elif self.default_vibration_level is not None:
                 vibration_level = max(1, min(5, int(self.default_vibration_level)))
             else:
                 vibration_level = min(5, max(1, len(issues) * 2))
@@ -96,11 +98,31 @@ class PostureLogSender:
             if metrics and 'neck_diff' in metrics:
                 vision_angle = max(-180.0, min(180.0, float(metrics['neck_diff'])))
 
+        posture_types_str = None
+        if posture_status == "BAD":
+            if detailed_issues and len(detailed_issues) > 0:
+                posture_types_str = ",".join(str(x).strip() for x in detailed_issues if x)
+            elif issues and len(issues) > 0:
+                mapped = []
+                for item in issues:
+                    up = str(item).upper()
+                    if "TURTLE" in up:
+                        mapped.append("TURTLE_NECK")
+                    elif "TRUNK" in up or "FLEXION" in up:
+                        mapped.append("TRUNK_FLEXION")
+                    elif "ROUND" in up:
+                        mapped.append("ROUND_SHOULDER")
+                    elif "ASYMMETRY" in up or "SHOULDER" in up:
+                        mapped.append("LEFT_SHOULDER")
+                if mapped:
+                    posture_types_str = ",".join(mapped)
+
         payload = {
             "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
             "visionAngle": round(vision_angle, 2),
             "sensorAngle": round(float(sensor_angle), 2) if sensor_angle is not None else 0.0,
             "postureStatus": posture_status,
+            "postureTypes": posture_types_str,
             "vibrationTriggered": vibration_triggered,
             "vibrationLevel": vibration_level
         }
