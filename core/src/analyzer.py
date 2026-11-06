@@ -286,8 +286,9 @@ class PostureAnalyzer:
             rem = max(0.0, CALIB_DURATION - elapsed)
             
             # 랜드마크 프레임 샘플 수집
-            pt1 = landmarks_data['points']['pt1']
-            neck_anchor_pt = landmarks_data['points'].get('neck_anchor', landmarks_data['points']['pt2'])
+            pts = landmarks_data['points']
+            pt1 = pts['pt1']
+            neck_anchor_pt = pts.get('neck_anchor') or pts.get('pt2') or (0, 0)
             self.calib_samples.append({
                 'face_width': float(raw['curr_face_width']),
                 'sh_dist': float(raw['curr_sh_dist']),
