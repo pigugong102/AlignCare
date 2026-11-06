@@ -17,7 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -81,9 +84,9 @@ public class PostureStatsService {
                 endTime = LocalDate.now().atTime(LocalTime.MAX);
                 break;
             case "month":
-                // # 최근 30일
-                startTime = now.minusDays(30);
-                endTime = now.plusMinutes(1);
+                // # 이번달 (해당 월 1일 00:00:00부터 오늘 23:59:59까지)
+                startTime = LocalDate.now().withDayOfMonth(1).atStartOfDay();
+                endTime = LocalDate.now().atTime(LocalTime.MAX);
                 break;
             default:
                 throw new CustomException(ErrorCode.INVALID_PERIOD_TYPE,
@@ -93,7 +96,12 @@ public class PostureStatsService {
         PostureStatsProjection projection = postureLogRepository.getStatsByUserIdAndPeriod(targetUserId, startTime, endTime);
         long totalCount = (projection != null && projection.getTotalCount() != null) ? projection.getTotalCount() : 0L;
 
-        List<PostureStatsResponseDto.TrendPointDto> trendPoints = buildTrendPoints(normalizedPeriod, targetUserId);
+        // # 세부 취약 부위 및 시간 단위 시계열 추이 산출용 전체 로그 조회
+        List<PostureLog> periodLogs = (totalCount > 0L)
+                ? postureLogRepository.findLogsByUserIdAndPeriod(targetUserId, startTime, endTime)
+                : Collections.emptyList();
+
+        List<PostureStatsResponseDto.TrendPointDto> trendPoints = buildTrendPoints(normalizedPeriod, targetUserId, startTime, endTime, periodLogs);
 
         Map<String, Long> badPartCounts = createEmptyPartMap();
         Map<String, Long> vibrationPartCounts = createEmptyPartMap();
@@ -133,7 +141,6 @@ public class PostureStatsService {
         long vibrationCount = projection.getVibrationCount() != null ? projection.getVibrationCount() : 0L;
 
         // # 세부 취약 부위(거북목·허리굽힘·라운드숄더·왼쪽어깨·오른쪽어깨) 및 진동 원인 부위, 시간대 구간 유지율 정밀 집계
-        List<PostureLog> periodLogs = postureLogRepository.findLogsByUserIdAndPeriod(targetUserId, startTime, endTime);
         long mGood = 0, mValid = 0;
         long aGood = 0, aValid = 0;
         long eGood = 0, eValid = 0;
@@ -466,32 +473,50 @@ public class PostureStatsService {
         return sb.toString();
     }
 
-    // # 기간별(일간, 주간, 월간) 시계열 추이 데이터 생성 (DB 실제 데이터 기반 정밀 집계)
-    private List<PostureStatsResponseDto.TrendPointDto> buildTrendPoints(String normalizedPeriod, String targetUserId) {
+    // # 기간별(일간, 주간, 월간) 시계열 추이 데이터 생성 (DB 실제 데이터 기반 시간 단위 정밀 집계)
+    private List<PostureStatsResponseDto.TrendPointDto> buildTrendPoints(String normalizedPeriod,
+                                                                         String targetUserId,
+                                                                         LocalDateTime startTime,
+                                                                         LocalDateTime endTime,
+                                                                         List<PostureLog> periodLogs) {
         List<PostureStatsResponseDto.TrendPointDto> points = new ArrayList<>();
+        if (periodLogs == null) periodLogs = Collections.emptyList();
+
+        // 1. 기간 내 로그를 시간대(시간 단위)별로 메모리 인덱싱 (성능 최적화: O(N))
+        Map<String, int[]> hourlyStats = new HashMap<>(); // key: "yyyyMMdd-HH" -> [goodCount, badCount]
+        for (PostureLog pl : periodLogs) {
+            if (pl.getTimestamp() == null) continue;
+            String st = pl.getPostureStatus() != null ? pl.getPostureStatus().toUpperCase().trim() : "";
+            if (!"GOOD".equals(st) && !"BAD".equals(st)) continue;
+            String key = pl.getTimestamp().format(DateTimeFormatter.ofPattern("yyyyMMdd-HH"));
+            hourlyStats.computeIfAbsent(key, k -> new int[2]);
+            if ("GOOD".equals(st)) hourlyStats.get(key)[0]++;
+            else hourlyStats.get(key)[1]++;
+        }
 
         if ("day".equalsIgnoreCase(normalizedPeriod)) {
+            // 오늘 00시부터 23시까지 24시간 전체 (00시 ~ 23시)
             LocalDate today = LocalDate.now();
 
-            // 09시부터 18시까지 각 시간대별 집계 (실제 측정 데이터가 존재하는 시간은 표시하고 없는 시간은 null 처리)
-            for (int h = 9; h <= 18; h++) {
+            for (int h = 0; h < 24; h++) {
                 String label = String.format("%02d시", h);
-                LocalDateTime hStart = today.atTime(h, 0, 0);
-                LocalDateTime hEnd = today.atTime(h, 59, 59);
-                PostureStatsProjection proj = postureLogRepository.getStatsByUserIdAndPeriod(targetUserId, hStart, hEnd);
+                String detailTime = String.format("%d월 %d일 %02d시", today.getMonthValue(), today.getDayOfMonth(), h);
+                String key = String.format("%s-%02d", today.format(DateTimeFormatter.ofPattern("yyyyMMdd")), h);
+                int[] stats = hourlyStats.get(key);
 
-                long tot = (proj != null && proj.getTotalCount() != null) ? proj.getTotalCount() : 0L;
-                if (tot > 0) {
-                    long good = proj.getGoodCount() != null ? proj.getGoodCount() : 0L;
-                    long bad = proj.getBadCount() != null ? proj.getBadCount() : 0L;
+                if (stats != null && (stats[0] + stats[1]) > 0) {
+                    long good = stats[0];
+                    long bad = stats[1];
                     long valid = good + bad;
-                    double goodRate = valid > 0 ? Math.round((good * 100.0 / valid) * 10.0) / 10.0 : 0.0;
-                    double badRate = valid > 0 ? Math.round((bad * 100.0 / valid) * 10.0) / 10.0 : 0.0;
+                    double goodRate = Math.round((good * 100.0 / valid) * 10.0) / 10.0;
+                    double badRate = Math.round((bad * 100.0 / valid) * 10.0) / 10.0;
                     points.add(PostureStatsResponseDto.TrendPointDto.builder()
                             .label(label)
                             .goodRate(goodRate)
                             .badRate(badRate)
                             .badCount(bad)
+                            .detailTime(detailTime)
+                            .isMajorPoint(true)
                             .build());
                 } else {
                     points.add(PostureStatsResponseDto.TrendPointDto.builder()
@@ -499,6 +524,8 @@ public class PostureStatsService {
                             .goodRate(null)
                             .badRate(null)
                             .badCount(null)
+                            .detailTime(detailTime)
+                            .isMajorPoint(false)
                             .build());
                 }
             }
@@ -506,76 +533,176 @@ public class PostureStatsService {
         } else if ("week".equalsIgnoreCase(normalizedPeriod)) {
             // 최근 7일 (오늘 포함 7일 전부터 오늘까지 순서대로)
             LocalDate today = LocalDate.now();
+
             for (int i = 6; i >= 0; i--) {
                 LocalDate targetDate = today.minusDays(i);
-                String label = targetDate.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.KOREAN);
-                LocalDateTime dStart = targetDate.atStartOfDay();
-                LocalDateTime dEnd = targetDate.atTime(LocalTime.MAX);
-                PostureStatsProjection proj = postureLogRepository.getStatsByUserIdAndPeriod(targetUserId, dStart, dEnd);
+                String dayDisplayName = targetDate.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.KOREAN);
+                String dayShortName = targetDate.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.KOREAN);
 
-                long tot = (proj != null && proj.getTotalCount() != null) ? proj.getTotalCount() : 0L;
-                if (tot > 0) {
-                    long good = proj.getGoodCount() != null ? proj.getGoodCount() : 0L;
-                    long bad = proj.getBadCount() != null ? proj.getBadCount() : 0L;
-                    long valid = good + bad;
-                    double goodRate = valid > 0 ? Math.round((good * 100.0 / valid) * 10.0) / 10.0 : 0.0;
-                    double badRate = valid > 0 ? Math.round((bad * 100.0 / valid) * 10.0) / 10.0 : 0.0;
-                    points.add(PostureStatsResponseDto.TrendPointDto.builder()
-                            .label(label)
-                            .goodRate(goodRate)
-                            .badRate(badRate)
-                            .badCount(bad)
-                            .build());
-                } else {
-                    points.add(PostureStatsResponseDto.TrendPointDto.builder()
-                            .label(label)
-                            .goodRate(null)
-                            .badRate(null)
-                            .badCount(null)
-                            .build());
+                // 해당 일자에 데이터가 존재하는 시간대 중 최대 측정 건수 시간 찾기 (대표 포인트용)
+                int maxCountHour = -1;
+                long maxValid = 0;
+                for (int h = 0; h < 24; h++) {
+                    String key = String.format("%s-%02d", targetDate.format(DateTimeFormatter.ofPattern("yyyyMMdd")), h);
+                    int[] stats = hourlyStats.get(key);
+                    if (stats != null && (stats[0] + stats[1]) > maxValid) {
+                        maxValid = stats[0] + stats[1];
+                        maxCountHour = h;
+                    }
+                }
+                int repHour = (maxCountHour >= 0) ? maxCountHour : 12;
+
+                // 24시간 시간 단위 포인트 생성
+                for (int h = 0; h < 24; h++) {
+                    // X축 라벨은 각 요일의 정오(12시)에만 표시하여 7개 요일이 깔끔하게 표시되도록 함
+                    String label = (h == 12) ? dayDisplayName : "";
+                    String detailTime = String.format("%d월 %d일 (%s) %02d시",
+                            targetDate.getMonthValue(), targetDate.getDayOfMonth(), dayShortName, h);
+                    String key = String.format("%s-%02d", targetDate.format(DateTimeFormatter.ofPattern("yyyyMMdd")), h);
+                    int[] stats = hourlyStats.get(key);
+                    boolean isRep = (h == repHour && maxValid > 0);
+
+                    if (stats != null && (stats[0] + stats[1]) > 0) {
+                        long good = stats[0];
+                        long bad = stats[1];
+                        long valid = good + bad;
+                        double goodRate = Math.round((good * 100.0 / valid) * 10.0) / 10.0;
+                        double badRate = Math.round((bad * 100.0 / valid) * 10.0) / 10.0;
+                        points.add(PostureStatsResponseDto.TrendPointDto.builder()
+                                .label(label)
+                                .goodRate(goodRate)
+                                .badRate(badRate)
+                                .badCount(bad)
+                                .detailTime(detailTime)
+                                .isMajorPoint(isRep)
+                                .build());
+                    } else {
+                        points.add(PostureStatsResponseDto.TrendPointDto.builder()
+                                .label(label)
+                                .goodRate(null)
+                                .badRate(null)
+                                .badCount(null)
+                                .detailTime(detailTime)
+                                .isMajorPoint(false)
+                                .build());
+                    }
                 }
             }
 
         } else if ("month".equalsIgnoreCase(normalizedPeriod)) {
-            // 최근 30일을 4개 주차로 분할 (1주차, 2주차, 3주차, 4주차)
+            // 이번달 4개 주차별 분할 & 시간 단위 반영
             LocalDate today = LocalDate.now();
-            int[][] weekRanges = {
-                    {28, 22},
-                    {21, 15},
-                    {14, 8},
-                    {7, 0}
+            int lengthOfMonth = today.lengthOfMonth();
+            int[][] weekDayRanges = {
+                    {1, 7},
+                    {8, 14},
+                    {15, 21},
+                    {22, lengthOfMonth}
             };
 
             for (int w = 0; w < 4; w++) {
-                String label = (w + 1) + "주차";
-                LocalDateTime wStart = today.minusDays(weekRanges[w][0]).atStartOfDay();
-                LocalDateTime wEnd = today.minusDays(weekRanges[w][1]).atTime(LocalTime.MAX);
-                PostureStatsProjection proj = postureLogRepository.getStatsByUserIdAndPeriod(targetUserId, wStart, wEnd);
+                String weekLabel = (w + 1) + "주차";
+                int startDay = weekDayRanges[w][0];
+                int endDay = weekDayRanges[w][1];
+                int midDay = (startDay + endDay) / 2;
 
-                long tot = (proj != null && proj.getTotalCount() != null) ? proj.getTotalCount() : 0L;
-                if (tot > 0) {
-                    long good = proj.getGoodCount() != null ? proj.getGoodCount() : 0L;
-                    long bad = proj.getBadCount() != null ? proj.getBadCount() : 0L;
-                    long valid = good + bad;
-                    double goodRate = valid > 0 ? Math.round((good * 100.0 / valid) * 10.0) / 10.0 : 0.0;
-                    double badRate = valid > 0 ? Math.round((bad * 100.0 / valid) * 10.0) / 10.0 : 0.0;
-                    points.add(PostureStatsResponseDto.TrendPointDto.builder()
-                            .label(label)
-                            .goodRate(goodRate)
-                            .badRate(badRate)
-                            .badCount(bad)
-                            .build());
-                } else {
-                    points.add(PostureStatsResponseDto.TrendPointDto.builder()
-                            .label(label)
-                            .goodRate(null)
-                            .badRate(null)
-                            .badCount(null)
-                            .build());
+                // 주차 내 최대 측정 시간 찾기 (주차 대표 포인트)
+                String maxHourKey = null;
+                long maxValid = 0;
+                for (int d = startDay; d <= endDay; d++) {
+                    for (int h = 0; h < 24; h++) {
+                        String key = String.format("%04d%02d%02d-%02d", today.getYear(), today.getMonthValue(), d, h);
+                        int[] stats = hourlyStats.get(key);
+                        if (stats != null && (stats[0] + stats[1]) > maxValid) {
+                            maxValid = stats[0] + stats[1];
+                            maxHourKey = key;
+                        }
+                    }
+                }
+
+                for (int d = startDay; d <= endDay; d++) {
+                    for (int h = 0; h < 24; h++) {
+                        String label = (d == midDay && h == 12) ? weekLabel : "";
+                        String detailTime = String.format("%d월 %d일 %02d시 (%s)",
+                                today.getMonthValue(), d, h, weekLabel);
+                        String key = String.format("%04d%02d%02d-%02d", today.getYear(), today.getMonthValue(), d, h);
+                        int[] stats = hourlyStats.get(key);
+                        boolean isRep = (key.equals(maxHourKey) && maxValid > 0);
+
+                        if (stats != null && (stats[0] + stats[1]) > 0) {
+                            long good = stats[0];
+                            long bad = stats[1];
+                            long valid = good + bad;
+                            double goodRate = Math.round((good * 100.0 / valid) * 10.0) / 10.0;
+                            double badRate = Math.round((bad * 100.0 / valid) * 10.0) / 10.0;
+                            points.add(PostureStatsResponseDto.TrendPointDto.builder()
+                                    .label(label)
+                                    .goodRate(goodRate)
+                                    .badRate(badRate)
+                                    .badCount(bad)
+                                    .detailTime(detailTime)
+                                    .isMajorPoint(isRep)
+                                    .build());
+                        } else {
+                            points.add(PostureStatsResponseDto.TrendPointDto.builder()
+                                    .label(label)
+                                    .goodRate(null)
+                                    .badRate(null)
+                                    .badCount(null)
+                                    .detailTime(detailTime)
+                                    .isMajorPoint(false)
+                                    .build());
+                        }
+                    }
                 }
             }
         }
 
+        // 측정하지 않은 빈 시간대는 실측값 사이를 자연스럽게 이어주도록 선형 보간 (SRS 추세선 연결)
+        interpolateMissingPoints(points);
+
         return points;
+    }
+
+    // # 측정하지 않은 시간대 구간을 앞뒤 실측값이 모두 존재할 때만 자연스럽게 선으로 보간
+    private void interpolateMissingPoints(List<PostureStatsResponseDto.TrendPointDto> points) {
+        if (points == null || points.isEmpty()) return;
+
+        // 1. 실측값이 존재하는 인덱스 수집
+        List<Integer> validIndices = new ArrayList<>();
+        for (int i = 0; i < points.size(); i++) {
+            if (points.get(i).getGoodRate() != null) {
+                validIndices.add(i);
+            }
+        }
+
+        // 앞뒤 실측값이 모두 존재할 때(2개 이상)만 그 사이를 보간
+        if (validIndices.size() < 2) return;
+
+        // 2. 실측값 사이(앞뒤 실측값이 모두 존재) 구간만 선형 보간 (Linear Interpolation)
+        for (int v = 0; v < validIndices.size() - 1; v++) {
+            int startIdx = validIndices.get(v);
+            int endIdx = validIndices.get(v + 1);
+            double startGood = points.get(startIdx).getGoodRate();
+            double endGood = points.get(endIdx).getGoodRate();
+            double startBad = points.get(startIdx).getBadRate();
+            double endBad = points.get(endIdx).getBadRate();
+            int span = endIdx - startIdx;
+
+            for (int i = startIdx + 1; i < endIdx; i++) {
+                double ratio = (double) (i - startIdx) / span;
+                double interpGood = Math.round((startGood + ratio * (endGood - startGood)) * 10.0) / 10.0;
+                double interpBad = Math.round((startBad + ratio * (endBad - startBad)) * 10.0) / 10.0;
+                PostureStatsResponseDto.TrendPointDto p = points.get(i);
+                points.set(i, PostureStatsResponseDto.TrendPointDto.builder()
+                        .label(p.getLabel())
+                        .goodRate(interpGood)
+                        .badRate(interpBad)
+                        .badCount(0L)
+                        .detailTime(p.getDetailTime())
+                        .isMajorPoint(p.getIsMajorPoint())
+                        .build());
+            }
+        }
     }
 }

@@ -77,5 +77,7 @@ public class PostureStatsResponseDto {
         private Double goodRate;
         private Double badRate;
         private Long badCount;
+        private String detailTime;
+        private Boolean isMajorPoint;
     }
 }

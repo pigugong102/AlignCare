@@ -770,7 +770,7 @@
                     <div class="inline-flex p-0.5 bg-[#0f1117] rounded-lg border border-zinc-800 text-xs font-medium text-zinc-400">
                         <button onclick="changePeriod('day')" id="period-day" class="px-3.5 py-1.5 rounded-md bg-blue-600 text-white shadow-sm transition-all">오늘</button>
                         <button onclick="changePeriod('week')" id="period-week" class="px-3.5 py-1.5 rounded-md hover:text-white transition-all">최근 7일</button>
-                        <button onclick="changePeriod('month')" id="period-month" class="px-3.5 py-1.5 rounded-md hover:text-white transition-all">최근 30일</button>
+                        <button onclick="changePeriod('month')" id="period-month" class="px-3.5 py-1.5 rounded-md hover:text-white transition-all">이번달</button>
                         <button onclick="changePeriod('delete')" id="period-delete" class="px-3.5 py-1.5 rounded-md hover:text-white transition-all flex items-center gap-1.5">
                             <i class="fa-solid fa-trash-can text-[11px] text-rose-400"></i>
                             <span>삭제</span>
@@ -844,10 +844,10 @@
                         </div>
                         <div class="flex items-center gap-3 text-xs text-zinc-400">
                             <span class="inline-flex items-center gap-1.5">
-                                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> 바른 자세 유지율(%)
+                                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> 바른 자세 유지율
                             </span>
                             <span class="inline-flex items-center gap-1.5">
-                                <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span> 불량 자세율(%)
+                                <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span> 불량 자세율
                             </span>
                         </div>
                     </div>
@@ -873,19 +873,21 @@
                 <div class="pt-2 grid grid-cols-1 md:grid-cols-3 gap-4">
                     <!-- 1. 최다 취약 부위 집중 리포트 -->
                     <div class="p-4 rounded-xl bg-[#0f1117] border border-zinc-800/80 flex flex-col justify-between">
-                        <div class="flex items-center justify-between mb-2">
-                            <span class="text-xs font-medium text-zinc-400">최다 취약 부위</span>
-                            <span id="vulnerablePartBadge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700">측정 대기</span>
-                        </div>
                         <div>
-                            <div class="text-lg font-bold text-rose-400 tracking-tight" id="vulnerablePartTitle">-</div>
-                            <p class="text-[11px] text-zinc-400 mt-1.5 leading-relaxed" id="vulnerablePartDesc">
-                                카메라·센서 측정이 누적되면 가장 자주 흐트러지는 취약 부위와 진동 알림 기록을 분석합니다.
-                            </p>
+                            <div class="flex items-center justify-between mb-2">
+                                <span class="text-xs font-medium text-zinc-400">최다 취약 부위</span>
+                                <span id="vulnerablePartBadge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700">측정 대기</span>
+                            </div>
+                            <div>
+                                <div class="text-lg font-bold text-rose-400 tracking-tight" id="vulnerablePartTitle">-</div>
+                                <p class="text-[11px] text-zinc-400 mt-1.5 leading-relaxed" id="vulnerablePartDesc">
+                                    카메라·센서 측정이 누적되면 가장 자주 흐트러지는 취약 부위를 분석합니다.
+                                </p>
+                            </div>
                         </div>
                         <div class="mt-3 pt-2.5 border-t border-zinc-800/60 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
-                            <span class="shrink-0">교정 가이드</span>
-                            <span class="text-blue-400 font-medium text-right truncate" id="vulnerablePartGuide">바른 자세 영점 설정 후 측정</span>
+                            <span class="shrink-0">권장 행동</span>
+                            <span class="text-blue-400 font-medium text-right truncate" id="recommendActionText">-</span>
                         </div>
                     </div>
 
@@ -942,10 +944,6 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="mt-3 pt-2.5 border-t border-zinc-800/60 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
-                            <span class="shrink-0">진동 최다 부위</span>
-                            <span class="text-amber-400 font-medium text-right truncate" id="topVibrationPartText">진동 기록 없음</span>
-                        </div>
                     </div>
 
                     <!-- 3. 시간대별 구간 유지율 -->
@@ -982,10 +980,6 @@
                                     <div id="rateEveningBar" class="bg-blue-500 h-full rounded-full" style="width: 0%"></div>
                                 </div>
                             </div>
-                        </div>
-                        <div class="mt-3 pt-2.5 border-t border-zinc-800/60 flex items-center justify-between text-[11px] text-zinc-500">
-                            <span>권장 행동</span>
-                            <span class="text-zinc-300 font-medium" id="recommendActionText">-</span>
                         </div>
                     </div>
                 </div>
@@ -1742,6 +1736,7 @@
         let currentPeriod = 'day';
         let postureChartInstance = null;
         let trendLineChartInstance = null;
+        let currentTrendPoints = [];
         let webcamStream = null;
         let zeroOffsetAngle = 0.0; // # 영점 기준 각도
 
@@ -3551,11 +3546,15 @@
                             legend: { display: false },
                             tooltip: {
                                 enabled: true,
-                                backgroundColor: '#18181b',
-                                titleColor: '#f4f4f5',
-                                bodyColor: '#a1a1aa',
-                                borderColor: '#27272a',
-                                borderWidth: 1,
+                                backgroundColor: 'rgba(24, 24, 27, 0.98)',
+                                titleColor: '#ffffff',
+                                titleFont: { size: 12, weight: 'bold' },
+                                bodyColor: '#f4f4f5',
+                                bodyFont: { size: 12, weight: '600' },
+                                borderColor: '#52525b',
+                                borderWidth: 1.5,
+                                cornerRadius: 8,
+                                padding: 10,
                                 callbacks: {
                                     label: function(context) {
                                         if (total === 0) return ' 측정 데이터 없음';
@@ -3636,36 +3635,25 @@
                 }
             });
 
-            // 5대 부위별 바 & 비율/진동 횟수 업데이트
+            // 5대 부위별 바 & 비율 업데이트 (진동 횟수 표기 제거)
             partsMeta.forEach(pm => {
                 const c = Number(badMap[pm.key]) || 0;
-                const v = Number(vibMap[pm.key]) || 0;
                 const pct = sumBadParts > 0 ? Math.round((c / sumBadParts) * 100) : 0;
                 const textEl = document.getElementById(pm.textId);
                 const barEl = document.getElementById(pm.barId);
                 if (textEl) {
-                    textEl.innerText = v > 0 ? `${pct}% · 진동 ${v}회` : `${pct}%`;
+                    textEl.innerText = `${pct}%`;
                 }
                 if (barEl) {
                     barEl.style.width = `${pct}%`;
                 }
             });
 
-            const topVibEl = document.getElementById('topVibrationPartText');
-            if (topVibEl) {
-                if (topVibPart && topVibCount > 0) {
-                    topVibEl.innerText = `${topVibPart.label} (${topVibCount}회)`;
-                    topVibEl.className = 'text-amber-400 font-semibold text-right truncate';
-                } else {
-                    topVibEl.innerText = '진동 발생 없음';
-                    topVibEl.className = 'text-zinc-400 font-medium text-right truncate';
-                }
-            }
-
             const badgeEl = document.getElementById('vulnerablePartBadge');
             const titleEl = document.getElementById('vulnerablePartTitle');
             const descEl = document.getElementById('vulnerablePartDesc');
-            const guideEl = document.getElementById('vulnerablePartGuide');
+
+            const recText = document.getElementById('recommendActionText');
 
             if (!validCount || validCount === 0) {
                 if (badgeEl) {
@@ -3679,7 +3667,9 @@
                 if (descEl) {
                     descEl.innerText = '유효한 자세 측정 기록이 아직 없습니다. 영점 설정 후 모니터링을 시작해주세요.';
                 }
-                if (guideEl) guideEl.innerText = '바른 자세 영점 설정 후 측정';
+                if (recText) {
+                    recText.innerText = '바른 자세 영점 설정 후 측정';
+                }
                 return;
             }
 
@@ -3693,14 +3683,15 @@
                     titleEl.className = 'text-lg font-bold text-emerald-400 tracking-tight';
                 }
                 if (descEl) {
-                    descEl.innerText = '측정 구간 동안 불량 자세나 진동 경고가 감지된 취약 부위가 없습니다.';
+                    descEl.innerText = '측정 구간 동안 불량 자세가 감지된 취약 부위가 없습니다.';
                 }
-                if (guideEl) guideEl.innerText = '현재의 바른 자세를 꾸준히 유지해주세요';
+                if (recText) {
+                    recText.innerText = '현재의 바른 자세를 꾸준히 유지해주세요';
+                }
                 return;
             }
 
             const topSharePct = sumBadParts > 0 ? Math.round((topBadCount / sumBadParts) * 100) : 100;
-            const topPartVib = Number(vibMap[topBadPart.key]) || 0;
             if (badgeEl) {
                 badgeEl.innerText = '집중 관리';
                 badgeEl.className = 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-400 border border-rose-500/30';
@@ -3710,14 +3701,99 @@
                 titleEl.className = 'text-lg font-bold text-rose-400 tracking-tight';
             }
             if (descEl) {
-                const vibMention = topPartVib > 0
-                    ? ` · 이 부위로 인한 진동 알림이 ${topPartVib}회 작동했습니다.`
-                    : ' · 진동 지연 시간 도달 전 자세를 회복했습니다.';
-                descEl.innerText = `전체 불량 감지 중 ${topSharePct}%로 가장 취약합니다${vibMention}`;
+                descEl.innerText = `전체 불량 감지 중 ${topSharePct}%로 가장 취약합니다`;
             }
-            if (guideEl) {
-                guideEl.innerText = topBadPart.guide;
+            if (recText) {
+                recText.innerText = (topBadPart && topBadPart.guide)
+                    ? topBadPart.guide
+                    : '모니터 높이 조절 및 목·어깨 교정 권장';
             }
+        }
+
+        // # 고대비 초선명 커스텀 HTML 툴팁 렌더러 (캔버스 뭉개짐/흐림 완전 방지)
+        function renderTrendChartTooltip(context) {
+            const { chart, tooltip } = context;
+            let tooltipEl = document.getElementById('trendChartHtmlTooltip');
+
+            if (!tooltipEl) {
+                tooltipEl = document.createElement('div');
+                tooltipEl.id = 'trendChartHtmlTooltip';
+                tooltipEl.className = 'absolute pointer-events-none transition-all duration-75 ease-out z-50 opacity-0 rounded-xl p-3 min-w-[210px] text-left';
+                chart.canvas.parentNode.appendChild(tooltipEl);
+            }
+
+            if (tooltip.opacity === 0) {
+                tooltipEl.style.opacity = '0';
+                return;
+            }
+
+            const isLight = document.documentElement.classList.contains('light');
+            tooltipEl.style.backgroundColor = isLight ? '#ffffff' : '#161922';
+            tooltipEl.style.border = isLight ? '2px solid #cbd5e1' : '2px solid #52525b';
+            tooltipEl.style.boxShadow = isLight
+                ? '0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1)'
+                : '0 25px 50px -12px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.08)';
+
+            if (tooltip.dataPoints && tooltip.dataPoints.length > 0) {
+                const idx = tooltip.dataPoints[0].dataIndex;
+                const pt = currentTrendPoints?.[idx];
+                const titleText = (pt && pt.detailTime) ? pt.detailTime : (tooltip.title?.[0] || '');
+
+                let goodVal = null;
+                let badVal = null;
+                tooltip.dataPoints.forEach(dp => {
+                    if (dp.datasetIndex === 0 && dp.parsed.y != null) goodVal = dp.parsed.y;
+                    if (dp.datasetIndex === 1 && dp.parsed.y != null) badVal = dp.parsed.y;
+                });
+
+                const goodStr = (goodVal != null) ? `${Math.round(goodVal)}%` : '-';
+                const badStr = (badVal != null) ? `${Math.round(badVal)}%` : '-';
+
+                const titleColor = isLight ? '#0f172a' : '#ffffff';
+                const labelColor = isLight ? '#334155' : '#e4e4e7';
+                const borderDivider = isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.12)';
+
+                tooltipEl.innerHTML = `
+                    <div style="display:flex; align-items:center; gap:6px; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid ${borderDivider}; font-size:12px; font-weight:700; color:${titleColor}; letter-spacing:0.02em;">
+                        <i class="fa-regular fa-clock" style="color:#60a5fa; font-size:13px;"></i>
+                        <span>${titleText}</span>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:6px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; font-size:12px;">
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <span style="display:inline-block; width:10px; height:10px; border-radius:9999px; background-color:#10b981; box-shadow:0 0 8px rgba(16,185,129,0.6);"></span>
+                                <span style="color:${labelColor}; font-weight:600;">바른 자세 유지율</span>
+                            </div>
+                            <span style="color:#10b981; font-weight:800; font-size:14px;">${goodStr}</span>
+                        </div>
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; font-size:12px;">
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <span style="display:inline-block; width:10px; height:10px; border-radius:9999px; background-color:#f43f5e; box-shadow:0 0 8px rgba(244,63,94,0.6);"></span>
+                                <span style="color:${labelColor}; font-weight:600;">불량 자세율</span>
+                            </div>
+                            <span style="color:#f43f5e; font-weight:800; font-size:14px;">${badStr}</span>
+                        </div>
+                    </div>
+                `;
+            }
+
+            const { offsetLeft: posX, offsetTop: posY } = chart.canvas;
+            const caretX = tooltip.caretX;
+            const caretY = tooltip.caretY;
+            const w = tooltipEl.offsetWidth || 210;
+            const h = tooltipEl.offsetHeight || 95;
+            const parentW = chart.canvas.parentNode.offsetWidth;
+
+            let left = posX + caretX - (w / 2);
+            let top = posY + caretY - h - 14;
+
+            if (left < 10) left = 10;
+            if (left + w > parentW - 10) left = parentW - w - 10;
+            if (top < 10) top = posY + caretY + 16;
+
+            tooltipEl.style.left = left + 'px';
+            tooltipEl.style.top = top + 'px';
+            tooltipEl.style.opacity = '1';
         }
 
         // # 꺾은선 차트 및 취약 부위·시간대별 리포트 렌더링 (SRS 5.0.7, 5.0.9)
@@ -3768,13 +3844,13 @@
             const subEl = document.getElementById('trendChartSubtitle');
             if (period === 'day') {
                 if (titleEl) titleEl.innerText = '오늘 시간대별 자세 유지율 및 불량 자세 빈도';
-                if (subEl) subEl.innerText = '09:00 ~ 18:00 근무/학습 시간대별 집중도 및 자세 변화 추이입니다.';
+                if (subEl) subEl.innerText = '오늘 24시간(00시~24시) 시간대별 집중도 및 자세 변화 추이입니다.';
             } else if (period === 'week') {
                 if (titleEl) titleEl.innerText = '최근 7일 요일별 자세 유지율 및 불량 자세 빈도';
                 if (subEl) subEl.innerText = '한 주 동안의 요일별 자세 유지율(%) 및 불량 자세율(%) 변화 추이입니다.';
             } else {
-                if (titleEl) titleEl.innerText = '최근 30일 주차별 자세 유지율 및 불량 자세 빈도';
-                if (subEl) subEl.innerText = '월간 주차별 자세 교정 개선 추세선입니다.';
+                if (titleEl) titleEl.innerText = '이번달 주차별 자세 유지율 및 불량 자세 빈도';
+                if (subEl) subEl.innerText = '이번달 주차별 자세 교정 개선 추세선입니다.';
             }
 
             let labels = [];
@@ -3783,7 +3859,8 @@
 
             // 1. 백엔드 DB에서 전달받은 실제 시계열 포인트(trendPoints) 최우선 매핑
             if (data && Array.isArray(data.trendPoints) && data.trendPoints.length > 0) {
-                labels = data.trendPoints.map(p => p.label);
+                currentTrendPoints = data.trendPoints;
+                labels = data.trendPoints.map(p => p.label || '');
                 goodRateData = data.trendPoints.map(p => (p.goodRate != null && !isNaN(p.goodRate)) ? Math.round(p.goodRate) : null);
                 badRateData = data.trendPoints.map(p => {
                     if (p.badRate != null && !isNaN(p.badRate)) return Math.round(p.badRate);
@@ -3792,55 +3869,118 @@
                 });
             } else {
                 // 2. 오프라인 폴백 (데이터가 없는 구간은 절대 0이 아닌 null로 설정)
+                currentTrendPoints = [];
                 if (period === 'day') {
-                    labels = ['09시', '10시', '11시', '12시', '13시', '14시', '15시', '16시', '17시', '18시'];
-                    const curHour = new Date().getHours();
+                    labels = [];
+                    const todayDate = new Date();
                     const actualRate = Math.round(data?.goodPostureRate != null ? data.goodPostureRate : (good / validCount) * 100);
                     const actualBadRate = Math.max(0, 100 - actualRate);
-                    labels.forEach((_, idx) => {
-                        const h = 9 + idx;
-                        if (h === curHour || (curHour < 9 && h === 9) || (curHour > 18 && h === 18)) {
-                            goodRateData.push(actualRate);
-                            badRateData.push(actualBadRate);
-                        } else {
-                            goodRateData.push(null);
-                            badRateData.push(null);
-                        }
-                    });
+                    const curH = todayDate.getHours();
+
+                    for (let h = 0; h < 24; h++) {
+                        const lbl = String(h).padStart(2, '0') + '시';
+                        const detail = `${todayDate.getMonth() + 1}월 ${todayDate.getDate()}일 ${lbl}`;
+                        labels.push(lbl);
+                        const isCur = (h === curH && validCount > 0);
+                        goodRateData.push(isCur ? actualRate : null);
+                        badRateData.push(isCur ? actualBadRate : null);
+                        currentTrendPoints.push({
+                            label: lbl,
+                            goodRate: isCur ? actualRate : null,
+                            badRate: isCur ? actualBadRate : null,
+                            detailTime: detail,
+                            isMajorPoint: isCur
+                        });
+                    }
                 } else if (period === 'week') {
                     const dayNames = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
+                    const dayShorts = ['일', '월', '화', '수', '목', '금', '토'];
                     const todayDate = new Date();
                     labels = [];
+                    const actualRate = Math.round(data?.goodPostureRate != null ? data.goodPostureRate : (good / validCount) * 100);
+                    const actualBadRate = Math.max(0, 100 - actualRate);
+
                     for (let i = 6; i >= 0; i--) {
                         const d = new Date(todayDate);
                         d.setDate(todayDate.getDate() - i);
-                        labels.push(dayNames[d.getDay()]);
+                        const dName = dayNames[d.getDay()];
+                        const dShort = dayShorts[d.getDay()];
+                        const isToday = (i === 0);
+
+                        for (let h = 0; h < 24; h++) {
+                            const lbl = (h === 12) ? dName : '';
+                            const detail = `${d.getMonth() + 1}월 ${d.getDate()}일 (${dShort}) ${String(h).padStart(2, '0')}시`;
+                            labels.push(lbl);
+                            const hasData = (isToday && h === todayDate.getHours());
+                            goodRateData.push(hasData ? actualRate : null);
+                            badRateData.push(hasData ? actualBadRate : null);
+                            currentTrendPoints.push({
+                                label: lbl,
+                                goodRate: hasData ? actualRate : null,
+                                badRate: hasData ? actualBadRate : null,
+                                detailTime: detail,
+                                isMajorPoint: hasData
+                            });
+                        }
                     }
-                    const actualRate = Math.round(data?.goodPostureRate != null ? data.goodPostureRate : (good / validCount) * 100);
-                    const actualBadRate = Math.max(0, 100 - actualRate);
-                    labels.forEach((_, idx) => {
-                        if (idx === 6) {
-                            goodRateData.push(actualRate);
-                            badRateData.push(actualBadRate);
-                        } else {
-                            goodRateData.push(null);
-                            badRateData.push(null);
-                        }
-                    });
                 } else {
-                    labels = ['1주차', '2주차', '3주차', '4주차'];
+                    labels = [];
+                    const todayDate = new Date();
+                    const year = todayDate.getFullYear();
+                    const month = todayDate.getMonth();
+                    const totalDays = new Date(year, month + 1, 0).getDate();
                     const actualRate = Math.round(data?.goodPostureRate != null ? data.goodPostureRate : (good / validCount) * 100);
                     const actualBadRate = Math.max(0, 100 - actualRate);
-                    labels.forEach((_, idx) => {
-                        if (idx === 3) {
-                            goodRateData.push(actualRate);
-                            badRateData.push(actualBadRate);
-                        } else {
-                            goodRateData.push(null);
-                            badRateData.push(null);
+
+                    for (let day = 1; day <= totalDays; day++) {
+                        let weekNum = 1;
+                        if (day > 21) weekNum = 4;
+                        else if (day > 14) weekNum = 3;
+                        else if (day > 7) weekNum = 2;
+
+                        for (let h = 0; h < 24; h++) {
+                            const isMid = ((weekNum === 1 && day === 4 && h === 12) ||
+                                           (weekNum === 2 && day === 11 && h === 12) ||
+                                           (weekNum === 3 && day === 18 && h === 12) ||
+                                           (weekNum === 4 && day === 26 && h === 12));
+                            const lbl = isMid ? `${weekNum}주차` : '';
+                            const detail = `${month + 1}월 ${day}일 ${String(h).padStart(2, '0')}시 (${weekNum}주차)`;
+                            labels.push(lbl);
+                            const hasData = (day === todayDate.getDate() && h === todayDate.getHours());
+                            goodRateData.push(hasData ? actualRate : null);
+                            badRateData.push(hasData ? actualBadRate : null);
+                            currentTrendPoints.push({
+                                label: lbl,
+                                goodRate: hasData ? actualRate : null,
+                                badRate: hasData ? actualBadRate : null,
+                                detailTime: detail,
+                                isMajorPoint: hasData
+                            });
                         }
-                    });
+                    }
                 }
+
+                // 미측정 구간 자연스러운 연결을 위한 보간 (앞뒤 실측값이 모두 존재할 때만 보간)
+                (function interpolateTrendPointsFallback(pts, goodArr, badArr) {
+                    const validIdxs = [];
+                    for (let i = 0; i < goodArr.length; i++) {
+                        if (goodArr[i] != null) validIdxs.push(i);
+                    }
+                    if (validIdxs.length < 2) return;
+                    for (let v = 0; v < validIdxs.length - 1; v++) {
+                        const s = validIdxs[v];
+                        const e = validIdxs[v + 1];
+                        const span = e - s;
+                        for (let i = s + 1; i < e; i++) {
+                            const r = (i - s) / span;
+                            const g = Math.round(goodArr[s] + r * (goodArr[e] - goodArr[s]));
+                            const b = Math.round(badArr[s] + r * (badArr[e] - badArr[s]));
+                            goodArr[i] = g;
+                            badArr[i] = b;
+                            if (pts[i]) { pts[i].goodRate = g; pts[i].badRate = b; }
+                        }
+                    }
+                })(currentTrendPoints, goodRateData, badRateData);
             }
 
             // 3개 구간 유지율 (오전 00:00~12:00, 오후 12:00~18:00, 야간 18:00~24:00) 전 기간 동기화
@@ -3877,14 +4017,31 @@
             const ctx = canvas.getContext('2d');
             if (trendLineChartInstance) {
                 trendLineChartInstance.data.labels = labels;
+                trendLineChartInstance.data.datasets[0].label = '바른 자세 유지율';
                 trendLineChartInstance.data.datasets[0].data = goodRateData;
                 trendLineChartInstance.data.datasets[0].spanGaps = true;
+                trendLineChartInstance.data.datasets[1].label = '불량 자세율';
                 trendLineChartInstance.data.datasets[1].data = badRateData;
-                trendLineChartInstance.data.datasets[1].label = '불량 자세율 (%)';
                 trendLineChartInstance.data.datasets[1].spanGaps = true;
                 trendLineChartInstance.data.datasets[1].yAxisID = 'y';
-                if (trendLineChartInstance.options && trendLineChartInstance.options.scales) {
-                    delete trendLineChartInstance.options.scales.y1;
+                if (trendLineChartInstance.options) {
+                    if (trendLineChartInstance.options.plugins && trendLineChartInstance.options.plugins.tooltip) {
+                        trendLineChartInstance.options.plugins.tooltip.enabled = false;
+                        trendLineChartInstance.options.plugins.tooltip.external = renderTrendChartTooltip;
+                    }
+                    if (trendLineChartInstance.options.scales) {
+                        delete trendLineChartInstance.options.scales.y1;
+                        if (trendLineChartInstance.options.scales.x) {
+                            if (trendLineChartInstance.options.scales.x.grid) {
+                                trendLineChartInstance.options.scales.x.grid.display = false;
+                                trendLineChartInstance.options.scales.x.grid.drawOnChartArea = false;
+                                trendLineChartInstance.options.scales.x.grid.drawTicks = false;
+                            }
+                            if (trendLineChartInstance.options.scales.x.ticks) {
+                                trendLineChartInstance.options.scales.x.ticks.autoSkip = false;
+                            }
+                        }
+                    }
                 }
                 trendLineChartInstance.update('none');
             } else {
@@ -3894,7 +4051,7 @@
                         labels: labels,
                         datasets: [
                             {
-                                label: '바른 자세 유지율 (%)',
+                                label: '바른 자세 유지율',
                                 data: goodRateData,
                                 borderColor: '#10b981',
                                 backgroundColor: 'rgba(16, 185, 129, 0.12)',
@@ -3903,13 +4060,17 @@
                                 pointBackgroundColor: '#10b981',
                                 pointBorderColor: '#ffffff',
                                 pointBorderWidth: 1.5,
-                                pointRadius: (c) => (c.raw === null || c.raw === undefined) ? 0 : 4,
+                                pointRadius: (c) => {
+                                    if (c.raw === null || c.raw === undefined) return 0;
+                                    const pt = currentTrendPoints?.[c.dataIndex];
+                                    return (pt && pt.isMajorPoint) ? 4.5 : 0;
+                                },
                                 pointHoverRadius: 6,
                                 spanGaps: true,
                                 yAxisID: 'y'
                             },
                             {
-                                label: '불량 자세율 (%)',
+                                label: '불량 자세율',
                                 data: badRateData,
                                 borderColor: '#f43f5e',
                                 backgroundColor: 'rgba(244, 63, 94, 0.08)',
@@ -3918,7 +4079,11 @@
                                 pointBackgroundColor: '#f43f5e',
                                 pointBorderColor: '#ffffff',
                                 pointBorderWidth: 1.5,
-                                pointRadius: (c) => (c.raw === null || c.raw === undefined) ? 0 : 3.5,
+                                pointRadius: (c) => {
+                                    if (c.raw === null || c.raw === undefined) return 0;
+                                    const pt = currentTrendPoints?.[c.dataIndex];
+                                    return (pt && pt.isMajorPoint) ? 4 : 0;
+                                },
                                 pointHoverRadius: 5,
                                 spanGaps: true,
                                 yAxisID: 'y'
@@ -3935,24 +4100,19 @@
                         plugins: {
                             legend: { display: false },
                             tooltip: {
-                                backgroundColor: isLight ? '#ffffff' : '#18181b',
-                                titleColor: isLight ? '#0f172a' : '#f4f4f5',
-                                bodyColor: isLight ? '#64748b' : '#a1a1aa',
-                                borderColor: isLight ? '#e2e8f0' : '#27272a',
-                                borderWidth: 1,
-                                padding: 10,
-                                callbacks: {
-                                    label: function(context) {
-                                        if (context.parsed.y === null || context.parsed.y === undefined) return '';
-                                        return ` ${context.dataset.label}: ${context.parsed.y}%`;
-                                    }
-                                }
+                                enabled: false, // 캔버스 래스터 툴팁 비활성화하고 고대비 HTML 툴팁 사용
+                                external: renderTrendChartTooltip
                             }
                         },
                         scales: {
                             x: {
-                                grid: { color: gridColor },
-                                ticks: { color: textColor, font: { size: 11 } }
+                                grid: {
+                                    display: false,
+                                    drawBorder: false,
+                                    drawOnChartArea: false,
+                                    drawTicks: false
+                                },
+                                ticks: { color: textColor, font: { size: 11 }, autoSkip: false }
                             },
                             y: {
                                 type: 'linear',
@@ -4443,19 +4603,15 @@
 
                 if (trendLineChartInstance.options.scales) {
                     if (trendLineChartInstance.options.scales.x) {
-                        trendLineChartInstance.options.scales.x.grid.color = gridColor;
+                        trendLineChartInstance.options.scales.x.grid.display = false;
+                        trendLineChartInstance.options.scales.x.grid.drawOnChartArea = false;
+                        trendLineChartInstance.options.scales.x.grid.drawTicks = false;
                         trendLineChartInstance.options.scales.x.ticks.color = textColor;
                     }
                     if (trendLineChartInstance.options.scales.y) {
                         trendLineChartInstance.options.scales.y.grid.color = gridColor;
                         trendLineChartInstance.options.scales.y.ticks.color = textColor;
                     }
-                }
-                if (trendLineChartInstance.options.plugins && trendLineChartInstance.options.plugins.tooltip) {
-                    trendLineChartInstance.options.plugins.tooltip.backgroundColor = isLight ? '#ffffff' : '#18181b';
-                    trendLineChartInstance.options.plugins.tooltip.titleColor = isLight ? '#0f172a' : '#f4f4f5';
-                    trendLineChartInstance.options.plugins.tooltip.bodyColor = isLight ? '#64748b' : '#a1a1aa';
-                    trendLineChartInstance.options.plugins.tooltip.borderColor = isLight ? '#e2e8f0' : '#27272a';
                 }
                 trendLineChartInstance.update('none');
             }
