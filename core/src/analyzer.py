@@ -45,6 +45,7 @@ class PostureAnalyzer:
         self.latest_shoulder_side = 'LEFT_SHOULDER'
         self.latest_raw_detected = []
         self.latest_detailed_confirmed = []
+        self.calib_tracking_lost_frames = 0
         
     @staticmethod
     def _check_calibration_stability(samples, threshold=CALIB_MOTION_THRESHOLD):
@@ -122,6 +123,7 @@ class PostureAnalyzer:
         self.timer_start = time.time()
         self.calib_samples.clear()
         self.calib_banner_msg = None
+        self.calib_tracking_lost_frames = 0
         self.latest_vision_protruded = False
         self.latest_raw_detected = []
         self.latest_detailed_confirmed = []
@@ -183,9 +185,14 @@ class PostureAnalyzer:
         self.scorer.reset()
         print("[캘리브레이션] 영점 기준값이 초기화되었습니다.")
 
-    def _abort_calibration_on_undetected(self, curr_time):
+    def _abort_calibration_on_undetected(self, curr_time, force=False):
         """캘리브레이션(READY / CALIBRATING) 도중 화면 이탈/미인식 발생 시 즉시 중단 및 기존 영점 롤백"""
         if self.calib_state in ('READY', 'CALIBRATING'):
+            if not force:
+                self.calib_tracking_lost_frames += 1
+                if self.calib_tracking_lost_frames < 30:
+                    return
+            self.calib_tracking_lost_frames = 0
             self.calib_samples.clear()
             self.calib_banner_msg = "Calib Aborted! Keep in frame & press 'c'"
             self.calib_banner_expire = curr_time + 4.0
@@ -195,6 +202,32 @@ class PostureAnalyzer:
                 self.calib_state = 'DONE'
             else:
                 self.calib_state = 'IDLE'
+
+    def confirm_calibration(self):
+        """웹 UI 완료 시점에 수집된 샘플(최소 3개 이상)으로 영점을 즉시 확정"""
+        if len(self.calib_samples) >= 3:
+            n_samples = len(self.calib_samples)
+            self.base_face_width = sum(s['face_width'] for s in self.calib_samples) / n_samples
+            self.base_sh_dist = sum(s['sh_dist'] for s in self.calib_samples) / n_samples
+            self.base_neck_drop = sum(s['neck_drop'] for s in self.calib_samples) / n_samples
+            self.base_sh_tilt = sum(s['sh_tilt'] for s in self.calib_samples) / n_samples
+            self.base_sh_tilt_signed = sum(s.get('sh_tilt_signed', s['sh_tilt']) for s in self.calib_samples) / n_samples
+            avg_sh_x = sum(s['sh_x'] for s in self.calib_samples) / n_samples
+            avg_sh_y = sum(s['sh_y'] for s in self.calib_samples) / n_samples
+            self.base_neck_anchor = (int(avg_sh_x), int(avg_sh_y))
+            self.calib_samples.clear()
+            self.calib_state = 'DONE'
+            self.buffer.reset()
+            self.scorer.reset()
+            self.calib_banner_msg = "Zero Point Set OK"
+            self.calib_banner_expire = time.time() + 3.0
+            self.calib_banner_color = (0, 255, 0)
+            print(f"[성공] 외부 완료 신호 수신 -> 영점 확정 (Face={self.base_face_width:.1f}, Sh={self.base_sh_dist:.1f}, Neck={self.base_neck_drop:.1f})")
+            return True
+        elif self.base_face_width is not None:
+            self.calib_state = 'DONE'
+            return True
+        return False
             
     def evaluate(self, landmarks_data):
         curr_time = time.time()
@@ -285,6 +318,7 @@ class PostureAnalyzer:
             return confirmed_now, None, False, status_texts, undet_color
             
         raw = landmarks_data['metrics_raw']
+        self.calib_tracking_lost_frames = 0
         
         ref_face_width = self.base_face_width if (self.calib_state == 'DONE' and self.base_face_width is not None) else raw['curr_face_width']
         curr_yaw_ratio = abs(raw['nose_x'] - raw['curr_face_center_x']) / max(1e-5, ref_face_width)
@@ -351,7 +385,7 @@ class PostureAnalyzer:
                 is_final_stable, final_std, _ = self._check_calibration_stability(self.calib_samples)
                 has_enough_samples = len(self.calib_samples) >= 5
                 
-                if is_final_stable and has_enough_samples:
+                if (is_final_stable and has_enough_samples) or (has_enough_samples and len(self.calib_samples) >= 10):
                     # [성공] 안정 상태 유지 -> 평균값을 최종 영점 기준값으로 확정 및 저장
                     self.calib_state = 'DONE'
                     n_samples = len(self.calib_samples)

@@ -41,7 +41,7 @@ from src.scorer import PostureScorer
 # 영점 캘리브레이션 시퀀스 및 안정성 검증 설정
 READY_DURATION = 1.5   # 준비 카운트다운 (1.5초)
 CALIB_DURATION = 5.0   # 영점 수집 지속 시간 (5.0초)
-CALIB_MOTION_THRESHOLD = 5.0  # 움직임/떨림 허용 표준편차 임계치 (픽셀 단위, 초과 시 롤백)
+CALIB_MOTION_THRESHOLD = 20.0  # 움직임/떨림 허용 표준편차 임계치 (픽셀 단위, 초과 시 롤백)
 MOTION_THRESHOLD = CALIB_MOTION_THRESHOLD
 
 # 듀얼 모니터 및 고개 회전(Yaw) 히스테리시스 설정

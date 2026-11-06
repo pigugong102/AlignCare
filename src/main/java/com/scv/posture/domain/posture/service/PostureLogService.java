@@ -61,8 +61,9 @@ public class PostureLogService {
                 saved.getId(), saved.getUserId(), saved.getPostureStatus(), saved.getPostureTypes(),
                 saved.getVisionAngle(), saved.getSensorAngle(), saved.getVibrationTriggered());
 
-        // Firebase Cloud DB Firestore 비동기 저장
-        firebaseFirestoreService.syncPostureLog(saved);
+        // 1초 단위 실시간 측정 로그는 로컬 DB에 안전하게 적재하며, Firestore에는 일별 통계 요약(dashboard_stats)만
+        // 동기화하여 Firestore 무료 플랜(일 20,000회 쓰기 한도) 초과를 방지합니다.
+        // firebaseFirestoreService.syncPostureLog(saved);
 
         return PostureLogResponseDto.success(saved.getId());
     }

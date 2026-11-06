@@ -250,6 +250,10 @@ def main():
         if action == "calibrate":
             tracker.reset_person_lock()
             analyzer.request_calibration()
+        elif action in ("confirm_calibration", "finish_calibration"):
+            analyzer.confirm_calibration()
+            if analyzer.calib_state == 'DONE':
+                tracker.lock_calibrated_user(analyzer.base_neck_anchor, analyzer.base_sh_dist)
         elif action == "reset_calibration":
             tracker.reset_person_lock()
             analyzer.reset_calibration()

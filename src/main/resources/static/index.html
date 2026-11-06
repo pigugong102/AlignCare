@@ -2277,31 +2277,9 @@
                     }
                 } catch (e) {}
 
-                // 3) 선택 창 없이 기본(또는 이전 저장된) 카메라로 즉시 시작
-                let targetCamIdx = 0;
-                let targetCamName = '';
-                const savedCam = localStorage.getItem('aligncare-selected-camera');
-                if (savedCam !== null && !isNaN(parseInt(savedCam, 10))) {
-                    targetCamIdx = parseInt(savedCam, 10);
-                }
-                try {
-                    const camRes = await fetch('/api/vision/cameras', { cache: 'no-store' });
-                    if (camRes.ok) {
-                        const camData = await camRes.json();
-                        const cams = Array.isArray(camData.cameras) ? camData.cameras : [];
-                        availableCameraDevices = cams;
-                        if (cams.length > 0) {
-                            const matched = cams.find(c => c.index === targetCamIdx) || cams[0];
-                            targetCamIdx = matched.index;
-                            targetCamName = matched.name || `Camera #${matched.index}`;
-                        }
-                    }
-                } catch (e) {}
-
-                hasUserChosenCameraInSession = true;
-                sessionChosenCameraIndex = targetCamIdx;
-                sessionChosenCameraName = targetCamName;
-                await startWebcamWithCamera(targetCamIdx, targetCamName);
+                // 3) 앱을 새로 켜서 이번 세션에서 아직 카메라를 고르지 않은 첫 켜기:
+                //    카메라 선택 모달 표출 (선택 완료 시 세션 유지 및 시작)
+                openCameraSelectModal();
             }
         }
 
@@ -3265,9 +3243,9 @@
             syncStatusToOverlay();
 
             // [DB 적재 주기 제어]
-            // 1) 카메라가 켜져 있을 때는 파이썬 비전 엔진(sender.py)이 1초 주기로 부위별 상세 로그를 전송하므로 중복 적재 방지
-            // 2) 센서 단독 모드일 때만 정확히 1초(1000ms)에 딱 1번씩만 DB로 전송
-            if (isWebcamStreaming || isVisionEngineRunning) {
+            // 1) 카메라가 켜져 있고 영점이 확정(isVisionCalibrated)되어 파이썬 엔진(sender.py)이 전송 중일 때만 중복 적재 방지
+            // 2) 센서 단독 모드이거나 비전 영점 미완료 시에는 웹에서 1초(1000ms) 주기로 DB로 전송하여 통계 누적 보장
+            if ((isWebcamStreaming || isVisionEngineRunning) && isVisionCalibrated) {
                 return;
             }
 
@@ -3437,6 +3415,7 @@
                         if (isBleConnected() && currentSensorAngle !== null && !isNaN(currentSensorAngle)) {
                             pushSensorAngleToVision(currentSensorAngle - zeroOffsetAngle);
                         }
+                        sendVisionControl({ action: 'finish_calibration' });
 
                         calibFinishTimerId = setTimeout(() => {
                             calibFinishTimerId = null;

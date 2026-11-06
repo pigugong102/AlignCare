@@ -124,11 +124,9 @@ class PostureLogSender:
             "postureStatus": posture_status,
             "postureTypes": posture_types_str,
             "vibrationTriggered": vibration_triggered,
-            "vibrationLevel": vibration_level
+            "vibrationLevel": vibration_level,
+            "userId": str(self.user_id).strip() if (self.user_id and str(self.user_id).strip()) else "user1"
         }
-
-        if self.user_id:
-            payload["userId"] = self.user_id
 
         with self.lock:
             self._pending_payload = payload

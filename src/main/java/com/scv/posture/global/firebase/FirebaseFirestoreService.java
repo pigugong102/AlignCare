@@ -30,6 +30,7 @@ public class FirebaseFirestoreService {
 
     private final Firestore firestore;
     private final ExecutorService asyncExecutor = Executors.newFixedThreadPool(2);
+    private volatile long quotaExhaustedUntilMs = 0L;
 
     public FirebaseFirestoreService(ObjectProvider<Firestore> firestoreProvider) {
         this.firestore = firestoreProvider.getIfAvailable();
@@ -41,7 +42,25 @@ public class FirebaseFirestoreService {
     }
 
     public boolean isFirebaseEnabled() {
+        if (System.currentTimeMillis() < quotaExhaustedUntilMs) {
+            return false;
+        }
         return this.firestore != null;
+    }
+
+    public void markQuotaExhausted() {
+        this.quotaExhaustedUntilMs = System.currentTimeMillis() + (30 * 60 * 1000L);
+        log.warn("[FirebaseFirestoreService] Firebase Firestore 일일 무료 쿼터가 초과되었습니다. 30분간 클라우드 요청을 일시 중단하고 로컬 DB 전용 모드로 동작합니다.");
+    }
+
+    private void checkQuotaException(Throwable t) {
+        if (t == null) return;
+        String msg = t.getMessage();
+        if (msg != null && (msg.contains("RESOURCE_EXHAUSTED") || msg.contains("Quota exceeded") || msg.contains("quota exceeded"))) {
+            markQuotaExhausted();
+        } else if (t.getCause() != null) {
+            checkQuotaException(t.getCause());
+        }
     }
 
     public Map<String, Object> getStatus() {
@@ -64,6 +83,7 @@ public class FirebaseFirestoreService {
                         .get();
                 log.debug("[FirebaseFirestoreService] Synced user '{}' to Firestore.", user.getUserId());
             } catch (Exception e) {
+                checkQuotaException(e);
                 log.warn("[FirebaseFirestoreService] Failed to sync user to Firestore: {}", e.getMessage());
             }
         });
@@ -93,6 +113,7 @@ public class FirebaseFirestoreService {
                 return Optional.of(query.getDocuments().get(0).getData());
             }
         } catch (Exception e) {
+            checkQuotaException(e);
             log.warn("[FirebaseFirestoreService] Failed to query user '{}' from Firestore: {}", userIdOrEmail, e.getMessage());
         }
         return Optional.empty();
@@ -111,6 +132,7 @@ public class FirebaseFirestoreService {
                 firestore.collection(collectionName).document(docId).delete().get();
                 log.debug("[FirebaseFirestoreService] Deleted doc '{}' from '{}'", docId, collectionName);
             } catch (Exception e) {
+                checkQuotaException(e);
                 log.warn("[FirebaseFirestoreService] Failed to delete doc '{}': {}", docId, e.getMessage());
             }
         });
@@ -128,6 +150,7 @@ public class FirebaseFirestoreService {
                         .get();
                 log.debug("[FirebaseFirestoreService] Synced userConfig for '{}' to Firestore.", config.getUserId());
             } catch (Exception e) {
+                checkQuotaException(e);
                 log.warn("[FirebaseFirestoreService] Failed to sync userConfig to Firestore: {}", e.getMessage());
             }
         });
@@ -144,6 +167,7 @@ public class FirebaseFirestoreService {
                 return Optional.of(doc.getData());
             }
         } catch (Exception e) {
+            checkQuotaException(e);
             log.warn("[FirebaseFirestoreService] Failed to query userConfig '{}' from Firestore: {}", userId, e.getMessage());
         }
         return Optional.empty();
@@ -189,6 +213,7 @@ public class FirebaseFirestoreService {
             }
             return result;
         } catch (Exception e) {
+            checkQuotaException(e);
             log.warn("[FirebaseFirestoreService] Failed to fetch posture_logs for '{}' from Firestore: {}", userId, e.getMessage());
             return Collections.emptyList();
         }
@@ -221,6 +246,7 @@ public class FirebaseFirestoreService {
                 }
                 log.debug("[FirebaseFirestoreService] Deleted {} posture_logs in range for user '{}'", deleted, userId);
             } catch (Exception e) {
+                checkQuotaException(e);
                 log.warn("[FirebaseFirestoreService] Failed to delete posture_logs in range for '{}': {}", userId, e.getMessage());
             }
         });
@@ -238,12 +264,13 @@ public class FirebaseFirestoreService {
                 return Optional.of(doc.getData());
             }
         } catch (Exception e) {
+            checkQuotaException(e);
             log.warn("[FirebaseFirestoreService] Failed to query dashboard_stats '{}' from Firestore: {}", userId, e.getMessage());
         }
         return Optional.empty();
     }
 
-    // # 대시보드 일별 통계 요약 Firestore 비동기 적재 (관리자 한눈에 모니터링 최적화)
+    // # 대시보드 일별 통계 요약 Firestore 비동기 적재 (차트, 부위 분석 포함 통계 1문서로 초저비용 클라우드 동기화)
     public void syncDashboardStats(String userId, String period, PostureStatsResponseDto stats) {
         if (!isFirebaseEnabled() || userId == null || stats == null) return;
 
@@ -256,6 +283,7 @@ public class FirebaseFirestoreService {
                 map.put("userId", userId);
                 map.put("period", period != null ? period : "day");
                 map.put("date", todayStr);
+                map.put("totalCount", stats.getTotalCount());
                 map.put("goodPostureRate", stats.getGoodPostureRate());
                 map.put("formattedTime", stats.getFormattedMeasurementTime());
                 map.put("totalMeasurementSeconds", stats.getTotalMeasurementSeconds());
@@ -265,6 +293,27 @@ public class FirebaseFirestoreService {
                 map.put("vibrationCount", stats.getTotalVibrationCount());
                 map.put("avgVisionAngle", stats.getAvgVisionAngle());
                 map.put("avgSensorAngle", stats.getAvgSensorAngle());
+                map.put("morningGoodRate", stats.getMorningGoodRate());
+                map.put("afternoonGoodRate", stats.getAfternoonGoodRate());
+                map.put("eveningGoodRate", stats.getEveningGoodRate());
+                map.put("badPartCounts", stats.getBadPartCounts());
+                map.put("vibrationPartCounts", stats.getVibrationPartCounts());
+
+                if (stats.getTrendPoints() != null) {
+                    List<Map<String, Object>> trendList = new ArrayList<>();
+                    for (PostureStatsResponseDto.TrendPointDto tp : stats.getTrendPoints()) {
+                        Map<String, Object> tpMap = new HashMap<>();
+                        tpMap.put("label", tp.getLabel());
+                        tpMap.put("goodRate", tp.getGoodRate());
+                        tpMap.put("badRate", tp.getBadRate());
+                        tpMap.put("badCount", tp.getBadCount());
+                        tpMap.put("detailTime", tp.getDetailTime());
+                        tpMap.put("isMajorPoint", tp.getIsMajorPoint());
+                        trendList.add(tpMap);
+                    }
+                    map.put("trendPoints", trendList);
+                }
+
                 map.put("lastUpdated", LocalDateTime.now().toString());
 
                 // 1. dashboard_stats 컬렉션에 날짜별 요약 적재 (예: user1_2026-10-23)
@@ -286,6 +335,7 @@ public class FirebaseFirestoreService {
 
                 log.debug("[FirebaseFirestoreService] Synced dashboard_stats for '{}' to Firestore.", docId);
             } catch (Exception e) {
+                checkQuotaException(e);
                 log.warn("[FirebaseFirestoreService] Failed to sync dashboard_stats to Firestore: {}", e.getMessage());
             }
         });

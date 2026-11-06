@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -39,9 +40,20 @@ public class PostureStatsService {
 
     // # 사용자별 클라우드 동기화 쿨다운 관리 및 동시 실행(Race Condition) 방지 락
     private final Map<String, Long> lastCloudSyncTimeMap = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastDashboardStatsSyncMap = new ConcurrentHashMap<>();
+    private final Map<String, CachedStats> remoteStatsCache = new ConcurrentHashMap<>();
     private final Object cloudSyncLock = new Object();
-    private static final long CLOUD_SYNC_COOLDOWN_MS = 10_000L;
-    private static final long MIN_FORCE_SYNC_INTERVAL_MS = 3_000L;
+    private static final long CLOUD_SYNC_COOLDOWN_MS = 600_000L; // 10분 쿨다운 (빈번한 쿼터 소진 방지)
+    private static final long MIN_FORCE_SYNC_INTERVAL_MS = 30_000L;
+
+    private static class CachedStats {
+        final PostureStatsResponseDto dto;
+        final long cachedAt;
+        CachedStats(PostureStatsResponseDto dto, long cachedAt) {
+            this.dto = dto;
+            this.cachedAt = cachedAt;
+        }
+    }
 
     // # [호환용] 기간별 자세 통계 산출 (현재 활성 사용자 기준)
     @Transactional
@@ -65,8 +77,9 @@ public class PostureStatsService {
         String normalizedPeriod = (period == null || period.isBlank()) ? "day" : period.trim().toLowerCase();
         String targetUserId = (userId != null && !userId.isBlank()) ? userId.trim() : authService.getActiveUserId();
 
-        // 다른 기기/환경에서 적재된 Firestore 데이터를 백그라운드 비동기로 동기화 (UI 블로킹 방지 및 즉각 응답)
-        syncLogsFromCloudAsync(targetUserId, false);
+        // UI 3초 폴링마다 불필요하게 클라우드 읽기를 수행하여 5만 건 일일 쿼터가 즉시 소진되는 현상을 방지하기 위해
+        // 대시보드 통계 단순 조회 시에는 백그라운드 동기화를 생략하고 로컬 DB 기반으로 즉각 응답합니다.
+        // syncLogsFromCloudAsync(targetUserId, false);
 
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime startTime;
@@ -106,8 +119,31 @@ public class PostureStatsService {
         Map<String, Long> badPartCounts = createEmptyPartMap();
         Map<String, Long> vibrationPartCounts = createEmptyPartMap();
 
-        // # 0건일 때 실제 로그 기준(0건)으로 반환 및 오늘자 클라우드 요약 통계도 실제 건수로 동기화
+        // # 0건일 때: 로컬 DB에 없으면 클라우드(Firestore dashboard_stats)에 오늘자 통계가 있는지 1회 확인
         if (totalCount == 0L) {
+            if ("day".equalsIgnoreCase(normalizedPeriod)) {
+                long nowMs = System.currentTimeMillis();
+                CachedStats cached = remoteStatsCache.get(targetUserId);
+                if (cached != null && (nowMs - cached.cachedAt) < 300_000L) {
+                    return cached.dto;
+                }
+
+                // 다른 PC에서 측정한 오늘자 요약 통계가 있는지 Firestore에서 단 1개 문서만 조회
+                try {
+                    String todayStr = LocalDate.now().toString();
+                    Optional<Map<String, Object>> cloudStatsOpt = firebaseFirestoreService.findDashboardStats(targetUserId, todayStr);
+                    if (cloudStatsOpt.isPresent()) {
+                        PostureStatsResponseDto restored = parseDashboardStatsFromCloud(cloudStatsOpt.get(), normalizedPeriod, startTime, endTime);
+                        if (restored != null && restored.getTotalCount() != null && restored.getTotalCount() > 0L) {
+                            remoteStatsCache.put(targetUserId, new CachedStats(restored, nowMs));
+                            return restored;
+                        }
+                    }
+                } catch (Exception e) {
+                    log.debug("[PostureStatsService] Cloud stats lookup skipped: {}", e.getMessage());
+                }
+            }
+
             PostureStatsResponseDto zeroRes = PostureStatsResponseDto.builder()
                     .period(normalizedPeriod)
                     .startTime(startTime)
@@ -129,9 +165,8 @@ public class PostureStatsService {
                     .afternoonGoodRate(0.0)
                     .eveningGoodRate(0.0)
                     .build();
-            if ("day".equalsIgnoreCase(normalizedPeriod)) {
-                firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, zeroRes);
-            }
+
+            remoteStatsCache.put(targetUserId, new CachedStats(zeroRes, System.currentTimeMillis()));
             return zeroRes;
         }
 
@@ -254,9 +289,14 @@ public class PostureStatsService {
                 .eveningGoodRate(eveningRate)
                 .build();
 
-        // Firebase Cloud Firestore에 일별/실시간 요약 통계 동기화 (실제 측정 데이터가 있을 때만 반영)
+        // Firebase Cloud Firestore에 일별 요약 통계 동기화 (최소 3분 쿨다운을 두어 쓰기 한도 20,000회 보호)
         if ("day".equalsIgnoreCase(normalizedPeriod) && totalCount > 0L) {
-            firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, response);
+            long nowMs = System.currentTimeMillis();
+            Long lastStatsSync = lastDashboardStatsSyncMap.get(targetUserId);
+            if (lastStatsSync == null || (nowMs - lastStatsSync) >= 180_000L) {
+                lastDashboardStatsSyncMap.put(targetUserId, nowMs);
+                firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, response);
+            }
         }
 
         return response;
@@ -281,81 +321,9 @@ public class PostureStatsService {
     // # 다른 기기/환경에서 쌓은 Firestore 자세 로그 및 일별 통계를 로컬 DB로 동기화 (동시 호출 중복 적재 방지)
     @Transactional
     public void syncLogsFromCloud(String userId, boolean force) {
-        if (!firebaseFirestoreService.isFirebaseEnabled() || userId == null || userId.isBlank()) {
-            return;
-        }
-        synchronized (cloudSyncLock) {
-            String targetUserId = userId.trim();
-            long nowMs = System.currentTimeMillis();
-            Long lastSync = lastCloudSyncTimeMap.get(targetUserId);
-            long cooldown = force ? MIN_FORCE_SYNC_INTERVAL_MS : CLOUD_SYNC_COOLDOWN_MS;
-            if (lastSync != null && (nowMs - lastSync) < cooldown) {
-                return;
-            }
-            lastCloudSyncTimeMap.put(targetUserId, nowMs);
-
-            try {
-                LocalDateTime rangeStart = LocalDateTime.now().minusDays(35);
-                LocalDateTime rangeEnd = LocalDateTime.now().plusDays(1);
-
-                List<LocalDateTime> existingTimestamps = postureLogRepository.findTimestampsByUserIdAndPeriod(
-                        targetUserId, rangeStart, rangeEnd);
-                Set<LocalDateTime> existingSecondSet = new HashSet<>();
-                for (LocalDateTime ts : existingTimestamps) {
-                    if (ts != null) {
-                        existingSecondSet.add(ts.withNano(0));
-                    }
-                }
-
-                // 1. Firestore posture_logs 컬렉션에서 개별 로그 병합
-                List<Map<String, Object>> cloudLogs = firebaseFirestoreService.fetchPostureLogsByUserId(targetUserId);
-                List<PostureLog> toSave = new ArrayList<>();
-
-                for (Map<String, Object> data : cloudLogs) {
-                    try {
-                        Object tsObj = data.get("timestamp");
-                        if (tsObj == null) continue;
-                        LocalDateTime ts = LocalDateTime.parse(tsObj.toString()).withNano(0);
-                        if (ts.isBefore(rangeStart) || existingSecondSet.contains(ts)) {
-                            continue;
-                        }
-
-                        String status = data.get("postureStatus") != null
-                                ? data.get("postureStatus").toString().toUpperCase().trim()
-                                : "GOOD";
-                        String postureTypes = data.get("postureTypes") != null
-                                ? data.get("postureTypes").toString().toUpperCase().trim()
-                                : null;
-                        Double visionAngle = toDouble(data.get("visionAngle"));
-                        Double sensorAngle = toDouble(data.get("sensorAngle"));
-                        Boolean vibTriggered = data.get("vibrationTriggered") instanceof Boolean
-                                ? (Boolean) data.get("vibrationTriggered")
-                                : Boolean.parseBoolean(String.valueOf(data.getOrDefault("vibrationTriggered", "false")));
-                        Integer vibLevel = toInt(data.get("vibrationLevel"), 0);
-
-                        toSave.add(PostureLog.builder()
-                                .userId(targetUserId)
-                                .timestamp(ts)
-                                .visionAngle(visionAngle)
-                                .sensorAngle(sensorAngle)
-                                .postureStatus(status)
-                                .postureTypes(postureTypes)
-                                .vibrationTriggered(vibTriggered)
-                                .vibrationLevel(vibLevel)
-                                .build());
-                        existingSecondSet.add(ts);
-                    } catch (Exception ignored) {
-                    }
-                }
-
-                if (!toSave.isEmpty()) {
-                    postureLogRepository.saveAllAndFlush(toSave);
-                    log.info("[PostureStatsService] Synced {} posture logs from Firestore for user '{}'.", toSave.size(), targetUserId);
-                }
-            } catch (Exception e) {
-                log.warn("[PostureStatsService] Cloud log sync skipped or partially failed for '{}': {}", targetUserId, e.getMessage());
-            }
-        }
+        // [비용 및 한도 보호] 초저비용 단일 통계 리포트 연동 방식으로 전환됨에 따라
+        // 5만 건 일일 한도를 순식간에 소진시키는 원시 낱개 로그(posture_logs) 전체 스캔은 영구 차단합니다.
+        // 다른 기기의 대시보드 통계는 getPostureStats() 시 dashboard_stats 단일 문서(1회 읽기)로 안전하게 복원됩니다.
     }
 
     private Double toDouble(Object val) {
@@ -720,5 +688,112 @@ public class PostureStatsService {
                         .build());
             }
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private PostureStatsResponseDto parseDashboardStatsFromCloud(Map<String, Object> data, String period, LocalDateTime startTime, LocalDateTime endTime) {
+        if (data == null || data.isEmpty()) return null;
+
+        Long totalCount = asLong(data.get("totalCount"), 0L);
+        Long totalSeconds = asLong(data.get("totalMeasurementSeconds"), 0L);
+        String formattedTime = asString(data.get("formattedTime"), "0초");
+        Double goodRate = asDouble(data.get("goodPostureRate"), 0.0);
+        Long vibrationCount = asLong(data.get("vibrationCount"), 0L);
+        Double avgVisionAngle = asDouble(data.get("avgVisionAngle"), 0.0);
+        Double avgSensorAngle = asDouble(data.get("avgSensorAngle"), 0.0);
+        Long goodCount = asLong(data.get("goodCount"), 0L);
+        Long badCount = asLong(data.get("badCount"), 0L);
+        Long undetectedCount = asLong(data.get("undetectedCount"), 0L);
+        Double morningGoodRate = asDouble(data.get("morningGoodRate"), 0.0);
+        Double afternoonGoodRate = asDouble(data.get("afternoonGoodRate"), 0.0);
+        Double eveningGoodRate = asDouble(data.get("eveningGoodRate"), 0.0);
+
+        Map<String, Long> badPartCounts = createEmptyPartMap();
+        Object badPartObj = data.get("badPartCounts");
+        if (badPartObj instanceof Map) {
+            Map<?, ?> map = (Map<?, ?>) badPartObj;
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null) {
+                    badPartCounts.put(entry.getKey().toString(), asLong(entry.getValue(), 0L));
+                }
+            }
+        }
+
+        Map<String, Long> vibrationPartCounts = createEmptyPartMap();
+        Object vibPartObj = data.get("vibrationPartCounts");
+        if (vibPartObj instanceof Map) {
+            Map<?, ?> map = (Map<?, ?>) vibPartObj;
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null) {
+                    vibrationPartCounts.put(entry.getKey().toString(), asLong(entry.getValue(), 0L));
+                }
+            }
+        }
+
+        List<PostureStatsResponseDto.TrendPointDto> trendPoints = new ArrayList<>();
+        Object trendObj = data.get("trendPoints");
+        if (trendObj instanceof List) {
+            List<?> list = (List<?>) trendObj;
+            for (Object item : list) {
+                if (item instanceof Map) {
+                    Map<?, ?> tpMap = (Map<?, ?>) item;
+                    trendPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
+                            .label(asString(tpMap.get("label"), ""))
+                            .goodRate(tpMap.get("goodRate") != null ? asDouble(tpMap.get("goodRate"), 0.0) : null)
+                            .badRate(tpMap.get("badRate") != null ? asDouble(tpMap.get("badRate"), 0.0) : null)
+                            .badCount(asLong(tpMap.get("badCount"), 0L))
+                            .detailTime(asString(tpMap.get("detailTime"), null))
+                            .isMajorPoint(Boolean.TRUE.equals(tpMap.get("isMajorPoint")))
+                            .build());
+                }
+            }
+        }
+
+        return PostureStatsResponseDto.builder()
+                .period(period)
+                .startTime(startTime)
+                .endTime(endTime)
+                .totalCount(totalCount)
+                .totalMeasurementSeconds(totalSeconds)
+                .formattedMeasurementTime(formattedTime)
+                .goodPostureRate(goodRate)
+                .totalVibrationCount(vibrationCount)
+                .avgVisionAngle(avgVisionAngle)
+                .avgSensorAngle(avgSensorAngle)
+                .goodCount(goodCount)
+                .badCount(badCount)
+                .undetectedCount(undetectedCount)
+                .trendPoints(trendPoints)
+                .badPartCounts(badPartCounts)
+                .vibrationPartCounts(vibrationPartCounts)
+                .morningGoodRate(morningGoodRate)
+                .afternoonGoodRate(afternoonGoodRate)
+                .eveningGoodRate(eveningGoodRate)
+                .build();
+    }
+
+    private Long asLong(Object obj, Long def) {
+        if (obj == null) return def;
+        if (obj instanceof Number) return ((Number) obj).longValue();
+        try {
+            return Long.parseLong(obj.toString().trim());
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    private Double asDouble(Object obj, Double def) {
+        if (obj == null) return def;
+        if (obj instanceof Number) return ((Number) obj).doubleValue();
+        try {
+            return Double.parseDouble(obj.toString().trim());
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    private String asString(Object obj, String def) {
+        if (obj == null) return def;
+        return obj.toString();
     }
 }
