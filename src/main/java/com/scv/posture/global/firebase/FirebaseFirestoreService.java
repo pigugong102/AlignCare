@@ -297,16 +297,16 @@ public class FirebaseFirestoreService {
     }
 
     // # 대시보드 일별 통계 요약 Firestore 비동기 적재 (오늘 날짜 기본)
-    public void syncDashboardStats(String userId, String period, PostureStatsResponseDto stats) {
+    public java.util.concurrent.Future<?> syncDashboardStats(String userId, String period, PostureStatsResponseDto stats) {
         String todayStr = LocalDate.now().toString();
-        syncDashboardStats(userId, todayStr, period, stats);
+        return syncDashboardStats(userId, todayStr, period, stats);
     }
 
     // # 대시보드 일별 통계 요약 Firestore 비동기 적재 (지정 날짜 지원 - 과거 데이터 동기화용)
-    public void syncDashboardStats(String userId, String targetDateStr, String period, PostureStatsResponseDto stats) {
-        if (!isFirebaseEnabled() || userId == null || stats == null) return;
+    public java.util.concurrent.Future<?> syncDashboardStats(String userId, String targetDateStr, String period, PostureStatsResponseDto stats) {
+        if (!isFirebaseEnabled() || userId == null || stats == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
 
-        asyncExecutor.submit(() -> {
+        return asyncExecutor.submit(() -> {
             try {
                 String dateStr = (targetDateStr != null && !targetDateStr.isBlank()) ? targetDateStr.trim() : LocalDate.now().toString();
                 String docId = userId + "_" + dateStr;

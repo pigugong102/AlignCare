@@ -335,7 +335,12 @@ public class PostureStatsService {
             PostureStatsResponseDto stats = getPostureStats("day", userId);
             if (stats != null && stats.getTotalCount() != null && stats.getTotalCount() > 0L) {
                 lastDashboardStatsSyncMap.put(userId.trim(), System.currentTimeMillis());
-                firebaseFirestoreService.syncDashboardStats(userId.trim(), today.toString(), "day", stats);
+                java.util.concurrent.Future<?> future = firebaseFirestoreService.syncDashboardStats(userId.trim(), today.toString(), "day", stats);
+                if (future != null) {
+                    try {
+                        future.get(3, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (Exception ignored) {}
+                }
                 log.info("[PostureStatsService] Force-synced today's dashboard stats for '{}' on logout/shutdown.", userId);
             }
         } catch (Exception e) {

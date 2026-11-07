@@ -40,6 +40,16 @@ public class RootController {
     @org.springframework.beans.factory.annotation.Value("${app.launch-window.enabled:false}")
     private boolean isProdWindow;
 
+    private final org.springframework.beans.factory.ObjectProvider<com.scv.posture.domain.auth.service.AuthService> authServiceProvider;
+    private final org.springframework.beans.factory.ObjectProvider<com.scv.posture.domain.posture.service.PostureStatsService> postureStatsServiceProvider;
+
+    public RootController(
+            org.springframework.beans.factory.ObjectProvider<com.scv.posture.domain.auth.service.AuthService> authServiceProvider,
+            org.springframework.beans.factory.ObjectProvider<com.scv.posture.domain.posture.service.PostureStatsService> postureStatsServiceProvider) {
+        this.authServiceProvider = authServiceProvider;
+        this.postureStatsServiceProvider = postureStatsServiceProvider;
+    }
+
     @GetMapping("/api/app/environment")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> getEnvironment() {
@@ -174,7 +184,16 @@ public class RootController {
             new Thread(() -> {
                 try {
                     com.scv.posture.global.config.AppSystemTray.saveCurrentWindowState(com.scv.posture.global.config.AppSystemTray.getCachedAppHwnd());
-                    Thread.sleep(200);
+                    // 앱 종료 직전 현재 사용자의 최신 오늘 통계를 Firestore에 최종 강제 동기화
+                    com.scv.posture.domain.auth.service.AuthService as = authServiceProvider.getIfAvailable();
+                    com.scv.posture.domain.posture.service.PostureStatsService ps = postureStatsServiceProvider.getIfAvailable();
+                    if (as != null && ps != null) {
+                        String uid = as.getActiveUserId();
+                        if (uid != null && !uid.isBlank()) {
+                            ps.forceSyncDashboardStats(uid);
+                        }
+                    }
+                    Thread.sleep(300);
                 } catch (Exception ignored) {}
                 com.scv.posture.global.config.AppWindowLauncher.terminateBrowserProcess();
                 System.exit(0);
