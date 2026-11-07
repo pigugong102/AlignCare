@@ -43,16 +43,16 @@ public class PostureStatsService {
     // # 사용자별 클라우드 동기화 쿨다운 관리 및 동시 실행(Race Condition) 방지 락
     private final Map<String, Long> lastCloudSyncTimeMap = new ConcurrentHashMap<>();
     private final Map<String, Long> lastDashboardStatsSyncMap = new ConcurrentHashMap<>();
-    private final Map<String, CachedStats> remoteStatsCache = new ConcurrentHashMap<>();
+    private final Map<String, CachedCloudStats> cloudDocCache = new ConcurrentHashMap<>();
     private final Object cloudSyncLock = new Object();
     private static final long CLOUD_SYNC_COOLDOWN_MS = 600_000L; // 10분 쿨다운 (빈번한 쿼터 소진 방지)
     private static final long MIN_FORCE_SYNC_INTERVAL_MS = 30_000L;
 
-    private static class CachedStats {
-        final PostureStatsResponseDto dto;
+    private static class CachedCloudStats {
+        final Map<String, Object> rawData;
         final long cachedAt;
-        CachedStats(PostureStatsResponseDto dto, long cachedAt) {
-            this.dto = dto;
+        CachedCloudStats(Map<String, Object> rawData, long cachedAt) {
+            this.rawData = rawData;
             this.cachedAt = cachedAt;
         }
     }
@@ -73,33 +73,25 @@ public class PostureStatsService {
         return map;
     }
 
-    // # [사용자별] 기간별 자세 통계 산출 (클라우드 데이터 자동 병합 및 취약 부위·진동 원인 부위 집계 지원)
+    // # [사용자별] 기간별 자세 통계 산출 (다중 기기 독립 측정 실시간 합산 및 클라우드 동기화 지원)
     @Transactional
     public PostureStatsResponseDto getPostureStats(String period, String userId) {
         String normalizedPeriod = (period == null || period.isBlank()) ? "day" : period.trim().toLowerCase();
         String targetUserId = (userId != null && !userId.isBlank()) ? userId.trim() : authService.getActiveUserId();
 
-        // UI 3초 폴링마다 불필요하게 클라우드 읽기를 수행하여 5만 건 일일 쿼터가 즉시 소진되는 현상을 방지하기 위해
-        // 대시보드 통계 단순 조회 시에는 백그라운드 동기화를 생략하고 로컬 DB 기반으로 즉각 응답합니다.
-        // syncLogsFromCloudAsync(targetUserId, false);
-
-        LocalDateTime now = LocalDateTime.now();
         LocalDateTime startTime;
         LocalDateTime endTime;
 
         switch (normalizedPeriod) {
             case "day":
-                // # 오늘 00시부터 23:59:59까지 (오늘 전체)
                 startTime = LocalDate.now().atStartOfDay();
                 endTime = LocalDate.now().atTime(LocalTime.MAX);
                 break;
             case "week":
-                // # 최근 7일 (오늘 포함 최근 7일 전체)
                 startTime = LocalDate.now().minusDays(6).atStartOfDay();
                 endTime = LocalDate.now().atTime(LocalTime.MAX);
                 break;
             case "month":
-                // # 이번달 (해당 월 1일 00:00:00부터 오늘 23:59:59까지)
                 startTime = LocalDate.now().withDayOfMonth(1).atStartOfDay();
                 endTime = LocalDate.now().atTime(LocalTime.MAX);
                 break;
@@ -108,69 +100,101 @@ public class PostureStatsService {
                         "통계 조회 기간은 'day', 'week', 'month' 중 하나여야 합니다. (입력값: " + period + ")");
         }
 
+        PostureStatsResponseDto localStats = calculateLocalStats(normalizedPeriod, targetUserId, startTime, endTime);
+
+        if ("day".equalsIgnoreCase(normalizedPeriod)) {
+            PostureStatsResponseDto response = localStats;
+
+            if (firebaseFirestoreService.isFirebaseEnabled()) {
+                String cacheKey = targetUserId + "_day";
+                long nowMs = System.currentTimeMillis();
+                CachedCloudStats cached = cloudDocCache.get(cacheKey);
+                Map<String, Object> cloudData = null;
+
+                if (cached != null && (nowMs - cached.cachedAt) < 30_000L) {
+                    cloudData = cached.rawData;
+                } else {
+                    try {
+                        String todayStr = LocalDate.now().toString();
+                        Optional<Map<String, Object>> opt = firebaseFirestoreService.findDashboardStats(targetUserId, todayStr);
+                        if (opt.isPresent()) {
+                            cloudData = opt.get();
+                            cloudDocCache.put(cacheKey, new CachedCloudStats(cloudData, nowMs));
+                        }
+                    } catch (Exception e) {
+                        log.debug("[PostureStatsService] Cloud day stats lookup skipped: {}", e.getMessage());
+                    }
+                }
+
+                if (cloudData != null) {
+                    String myDeviceId = FirebaseFirestoreService.getDeviceId();
+                    PostureStatsResponseDto otherDto = extractOtherDevicesStats(cloudData, myDeviceId, normalizedPeriod, startTime, endTime, localStats);
+                    if (otherDto != null && otherDto.getTotalCount() != null && otherDto.getTotalCount() > 0L) {
+                        response = combineDayStats(otherDto, localStats);
+                    } else if (localStats.getTotalCount() == 0L && asLong(cloudData.get("totalCount"), 0L) > 0L) {
+                        response = parseDashboardStatsFromCloud(cloudData, normalizedPeriod, startTime, endTime);
+                    }
+                }
+            }
+
+            // Firebase Cloud Firestore에 일별 요약 통계 동기화 (내 로컬 측정치만 3분 쿨다운으로 적재)
+            if (localStats.getTotalCount() > 0L && firebaseFirestoreService.isFirebaseEnabled()) {
+                long nowMs = System.currentTimeMillis();
+                Long lastStatsSync = lastDashboardStatsSyncMap.get(targetUserId);
+                if (lastStatsSync == null || (nowMs - lastStatsSync) >= 180_000L) {
+                    lastDashboardStatsSyncMap.put(targetUserId, nowMs);
+                    firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, localStats);
+                }
+            }
+
+            return response;
+
+        } else if ("week".equalsIgnoreCase(normalizedPeriod) || "month".equalsIgnoreCase(normalizedPeriod)) {
+            if (firebaseFirestoreService.isFirebaseEnabled()) {
+                try {
+                    LocalDate sDate = "week".equalsIgnoreCase(normalizedPeriod)
+                            ? LocalDate.now().minusDays(6)
+                            : LocalDate.now().withDayOfMonth(1);
+                    LocalDate eDate = LocalDate.now();
+                    List<Map<String, Object>> dailyList = firebaseFirestoreService.fetchDashboardStatsRange(targetUserId, sDate, eDate);
+
+                    // 오늘 날짜의 최신 병합 데이터(다른 기기 + 로컬)를 dailyList의 오늘 날짜에 반영하여 주간/월간 통계에도 실시간 측정치 즉시 연동
+                    PostureStatsResponseDto todayCombined = getPostureStats("day", targetUserId);
+                    if (todayCombined != null && todayCombined.getTotalCount() != null && todayCombined.getTotalCount() > 0L) {
+                        String todayStr = LocalDate.now().toString();
+                        Map<String, Object> todayMap = convertDayDtoToMap(todayCombined, todayStr);
+                        boolean found = false;
+                        for (int i = 0; i < dailyList.size(); i++) {
+                            if (todayStr.equals(asString(dailyList.get(i).get("date"), ""))) {
+                                dailyList.set(i, todayMap);
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (!found) {
+                            dailyList.add(todayMap);
+                        }
+                    }
+
+                    PostureStatsResponseDto restored = aggregateDashboardStatsFromCloud(dailyList, normalizedPeriod, startTime, endTime);
+                    if (restored != null && restored.getTotalCount() != null && restored.getTotalCount() > 0L) {
+                        return restored;
+                    }
+                } catch (Exception e) {
+                    log.debug("[PostureStatsService] Cloud range stats lookup skipped: {}", e.getMessage());
+                }
+            }
+            return localStats;
+        }
+
+        return localStats;
+    }
+
+    // # 현재 로컬 DB 기반 순수 자세 통계 산출 (외부 클라우드 데이터 미포함)
+    private PostureStatsResponseDto calculateLocalStats(String normalizedPeriod, String targetUserId, LocalDateTime startTime, LocalDateTime endTime) {
         PostureStatsProjection projection = postureLogRepository.getStatsByUserIdAndPeriod(targetUserId, startTime, endTime);
         long totalCount = (projection != null && projection.getTotalCount() != null) ? projection.getTotalCount() : 0L;
 
-        // 클라우드(Firestore dashboard_stats) 통계 복원 및 다중 기기 데이터 비교
-        if (firebaseFirestoreService.isFirebaseEnabled()) {
-            String cacheKey = targetUserId + "_" + normalizedPeriod;
-            long nowMs = System.currentTimeMillis();
-            CachedStats cached = remoteStatsCache.get(cacheKey);
-            if (cached != null && (nowMs - cached.cachedAt) < 30_000L && cached.dto != null) {
-                // 캐시된 클라우드 데이터의 totalCount가 로컬 DB보다 크면 캐시된 클라우드 데이터 우선 채택
-                if (cached.dto.getTotalCount() != null && cached.dto.getTotalCount() > totalCount) {
-                    return cached.dto;
-                }
-            } else {
-                try {
-                    if ("day".equalsIgnoreCase(normalizedPeriod)) {
-                        String todayStr = LocalDate.now().toString();
-                        Optional<Map<String, Object>> cloudStatsOpt = firebaseFirestoreService.findDashboardStats(targetUserId, todayStr);
-                        if (cloudStatsOpt.isPresent()) {
-                            PostureStatsResponseDto restored = parseDashboardStatsFromCloud(cloudStatsOpt.get(), normalizedPeriod, startTime, endTime);
-                            if (restored != null && restored.getTotalCount() != null) {
-                                remoteStatsCache.put(cacheKey, new CachedStats(restored, nowMs));
-                                if (restored.getTotalCount() > totalCount) {
-                                    log.info("[PostureStatsService] Adopting Cloud dashboard_stats for '{}' (Cloud: {} > Local: {})",
-                                            targetUserId, restored.getTotalCount(), totalCount);
-                                    return restored;
-                                }
-                            }
-                        }
-                    } else if ("week".equalsIgnoreCase(normalizedPeriod)) {
-                        LocalDate sDate = LocalDate.now().minusDays(6);
-                        LocalDate eDate = LocalDate.now();
-                        List<Map<String, Object>> dailyList = firebaseFirestoreService.fetchDashboardStatsRange(targetUserId, sDate, eDate);
-                        PostureStatsResponseDto restored = aggregateDashboardStatsFromCloud(dailyList, normalizedPeriod, startTime, endTime);
-                        if (restored != null && restored.getTotalCount() != null) {
-                            remoteStatsCache.put(cacheKey, new CachedStats(restored, nowMs));
-                            if (restored.getTotalCount() > totalCount) {
-                                log.info("[PostureStatsService] Adopting Cloud week stats for '{}' (Cloud: {} > Local: {})",
-                                        targetUserId, restored.getTotalCount(), totalCount);
-                                return restored;
-                            }
-                        }
-                    } else if ("month".equalsIgnoreCase(normalizedPeriod)) {
-                        LocalDate sDate = LocalDate.now().withDayOfMonth(1);
-                        LocalDate eDate = LocalDate.now();
-                        List<Map<String, Object>> dailyList = firebaseFirestoreService.fetchDashboardStatsRange(targetUserId, sDate, eDate);
-                        PostureStatsResponseDto restored = aggregateDashboardStatsFromCloud(dailyList, normalizedPeriod, startTime, endTime);
-                        if (restored != null && restored.getTotalCount() != null) {
-                            remoteStatsCache.put(cacheKey, new CachedStats(restored, nowMs));
-                            if (restored.getTotalCount() > totalCount) {
-                                log.info("[PostureStatsService] Adopting Cloud month stats for '{}' (Cloud: {} > Local: {})",
-                                        targetUserId, restored.getTotalCount(), totalCount);
-                                return restored;
-                            }
-                        }
-                    }
-                } catch (Exception e) {
-                    log.debug("[PostureStatsService] Cloud stats lookup skipped: {}", e.getMessage());
-                }
-            }
-        }
-
-        // 로컬 DB에도 데이터가 없고 클라우드에도 데이터가 없는 경우 0건 DTO 즉시 반환
         if (totalCount == 0L) {
             return PostureStatsResponseDto.builder()
                     .period(normalizedPeriod)
@@ -195,9 +219,7 @@ public class PostureStatsService {
                     .build();
         }
 
-        // # 세부 취약 부위 및 시간 단위 시계열 추이 산출용 전체 로그 조회
         List<PostureLog> periodLogs = postureLogRepository.findLogsByUserIdAndPeriod(targetUserId, startTime, endTime);
-
         List<PostureStatsResponseDto.TrendPointDto> trendPoints = buildTrendPoints(normalizedPeriod, targetUserId, startTime, endTime, periodLogs);
 
         Map<String, Long> badPartCounts = createEmptyPartMap();
@@ -208,7 +230,6 @@ public class PostureStatsService {
         long undetectedCount = projection.getUndetectedCount() != null ? projection.getUndetectedCount() : 0L;
         long vibrationCount = projection.getVibrationCount() != null ? projection.getVibrationCount() : 0L;
 
-        // # 세부 취약 부위(거북목·허리굽힘·라운드숄더·왼쪽어깨·오른쪽어깨) 및 진동 원인 부위, 시간대 구간 유지율 정밀 집계
         long mGood = 0, mValid = 0;
         long aGood = 0, aValid = 0;
         long eGood = 0, eValid = 0;
@@ -268,7 +289,6 @@ public class PostureStatsService {
                     }
                 }
 
-                // 기존 누적 로그(postureTypes 컬럼 도입 이전 기록) 호환 추정
                 if (!matchedAny) {
                     double sAngle = pl.getSensorAngle() != null ? Math.abs(pl.getSensorAngle()) : 0.0;
                     double vAngle = pl.getVisionAngle() != null ? Math.abs(pl.getVisionAngle()) : 0.0;
@@ -287,21 +307,18 @@ public class PostureStatsService {
         double afternoonRate = aValid > 0 ? Math.round((aGood * 100.0 / aValid) * 10.0) / 10.0 : 0.0;
         double eveningRate = eValid > 0 ? Math.round((eGood * 100.0 / eValid) * 10.0) / 10.0 : 0.0;
 
-        // # 바른 자세 유지율 계산 (미감지 시간 제외, 실제 감지/측정 시간 기준)
         long validTotal = goodCount + badCount;
         double goodRate = validTotal > 0 ? Math.round((goodCount * 100.0 / validTotal) * 10.0) / 10.0 : 0.0;
 
-        // # 평균 각도 계산
         double avgVisionAngle = projection.getAvgVisionAngle() != null
                 ? Math.round(projection.getAvgVisionAngle() * 10.0) / 10.0 : 0.0;
         double avgSensorAngle = projection.getAvgSensorAngle() != null
                 ? Math.round(projection.getAvgSensorAngle() * 10.0) / 10.0 : 0.0;
 
-        // # 1초 주기 데이터 건수 기준 측정 시간 계산
         long totalSeconds = totalCount;
         String formattedTime = formatSeconds(totalSeconds);
 
-        PostureStatsResponseDto response = PostureStatsResponseDto.builder()
+        return PostureStatsResponseDto.builder()
                 .period(normalizedPeriod)
                 .startTime(startTime)
                 .endTime(endTime)
@@ -322,39 +339,248 @@ public class PostureStatsService {
                 .afternoonGoodRate(afternoonRate)
                 .eveningGoodRate(eveningRate)
                 .build();
-
-        // Firebase Cloud Firestore에 일별 요약 통계 동기화 (최소 3분 쿨다운을 두어 쓰기 한도 20,000회 보호)
-        if ("day".equalsIgnoreCase(normalizedPeriod) && totalCount > 0L) {
-            long nowMs = System.currentTimeMillis();
-            remoteStatsCache.put(targetUserId + "_day", new CachedStats(response, nowMs));
-            Long lastStatsSync = lastDashboardStatsSyncMap.get(targetUserId);
-            if (lastStatsSync == null || (nowMs - lastStatsSync) >= 180_000L) {
-                lastDashboardStatsSyncMap.put(targetUserId, nowMs);
-                firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, response);
-            }
-        } else if (totalCount > 0L) {
-            remoteStatsCache.put(targetUserId + "_" + normalizedPeriod, new CachedStats(response, System.currentTimeMillis()));
-        }
-
-        return response;
     }
 
-    // # 로그아웃 또는 종료 시 특정 사용자의 오늘자 최신 통계 리포트를 Firestore에 즉시 동기화 (하루치 단일 문서 전송)
+    // # 클라우드 문서에서 다른 기기들의 데이터만 추출 및 합산
+    @SuppressWarnings("unchecked")
+    private PostureStatsResponseDto extractOtherDevicesStats(Map<String, Object> cloudData,
+                                                            String myDeviceId,
+                                                            String period,
+                                                            LocalDateTime startTime,
+                                                            LocalDateTime endTime,
+                                                            PostureStatsResponseDto localStats) {
+        if (cloudData == null || cloudData.isEmpty()) return null;
+
+        Object devicesObj = cloudData.get("devices");
+        if (devicesObj instanceof Map<?, ?> devMap && !devMap.isEmpty()) {
+            PostureStatsResponseDto otherCombined = null;
+            for (Map.Entry<?, ?> entry : devMap.entrySet()) {
+                if (entry.getKey() == null || !(entry.getValue() instanceof Map<?, ?>)) continue;
+                String devId = entry.getKey().toString();
+                if (devId.equals(myDeviceId)) {
+                    // 동일 기기: 로컬 DB가 초기화(0건)되었는데 클라우드에 이전 기록이 있는 경우 복원 지원
+                    long myLocalCount = localStats != null && localStats.getTotalCount() != null ? localStats.getTotalCount() : 0L;
+                    long myCloudCount = asLong(((Map<?, ?>) entry.getValue()).get("totalCount"), 0L);
+                    if (myLocalCount == 0L && myCloudCount > 0L) {
+                        PostureStatsResponseDto myPrevDto = parseDashboardStatsFromCloud((Map<String, Object>) entry.getValue(), period, startTime, endTime);
+                        otherCombined = combineDayStats(otherCombined, myPrevDto);
+                    }
+                    continue;
+                }
+                PostureStatsResponseDto devDto = parseDashboardStatsFromCloud((Map<String, Object>) entry.getValue(), period, startTime, endTime);
+                otherCombined = combineDayStats(otherCombined, devDto);
+            }
+            return otherCombined;
+        }
+
+        // 레거시 문서 호환: devices 맵이 없는 구버전 문서
+        String docDevId = asString(cloudData.get("deviceId"), null);
+        long cloudTotal = asLong(cloudData.get("totalCount"), 0L);
+        long localTotal = localStats != null && localStats.getTotalCount() != null ? localStats.getTotalCount() : 0L;
+
+        if (docDevId == null || !docDevId.equals(myDeviceId)) {
+            if (cloudTotal > localTotal || localTotal == 0L) {
+                return parseDashboardStatsFromCloud(cloudData, period, startTime, endTime);
+            }
+        }
+        return null;
+    }
+
+    // # 두 개의 일별 자세 통계 DTO를 수학적으로 완전하게 병합 (다중 기기 실시간 합산)
+    private PostureStatsResponseDto combineDayStats(PostureStatsResponseDto a, PostureStatsResponseDto b) {
+        if (a == null) return b;
+        if (b == null) return a;
+
+        long aTotal = a.getTotalCount() != null ? a.getTotalCount() : 0L;
+        long bTotal = b.getTotalCount() != null ? b.getTotalCount() : 0L;
+        long totalCount = aTotal + bTotal;
+        if (totalCount == 0L) return a;
+
+        long aGood = a.getGoodCount() != null ? a.getGoodCount() : 0L;
+        long bGood = b.getGoodCount() != null ? b.getGoodCount() : 0L;
+        long goodCount = aGood + bGood;
+
+        long aBad = a.getBadCount() != null ? a.getBadCount() : 0L;
+        long bBad = b.getBadCount() != null ? b.getBadCount() : 0L;
+        long badCount = aBad + bBad;
+
+        long aUndet = a.getUndetectedCount() != null ? a.getUndetectedCount() : 0L;
+        long bUndet = b.getUndetectedCount() != null ? b.getUndetectedCount() : 0L;
+        long undetectedCount = aUndet + bUndet;
+
+        long aVib = a.getTotalVibrationCount() != null ? a.getTotalVibrationCount() : 0L;
+        long bVib = b.getTotalVibrationCount() != null ? b.getTotalVibrationCount() : 0L;
+        long totalVib = aVib + bVib;
+
+        long valid = goodCount + badCount;
+        double goodRate = valid > 0 ? Math.round((goodCount * 100.0 / valid) * 10.0) / 10.0 : 0.0;
+
+        // 부위별 합산
+        Map<String, Long> badParts = createEmptyPartMap();
+        if (a.getBadPartCounts() != null) {
+            for (Map.Entry<String, Long> e : a.getBadPartCounts().entrySet()) {
+                badParts.put(e.getKey(), badParts.getOrDefault(e.getKey(), 0L) + e.getValue());
+            }
+        }
+        if (b.getBadPartCounts() != null) {
+            for (Map.Entry<String, Long> e : b.getBadPartCounts().entrySet()) {
+                badParts.put(e.getKey(), badParts.getOrDefault(e.getKey(), 0L) + e.getValue());
+            }
+        }
+
+        Map<String, Long> vibParts = createEmptyPartMap();
+        if (a.getVibrationPartCounts() != null) {
+            for (Map.Entry<String, Long> e : a.getVibrationPartCounts().entrySet()) {
+                vibParts.put(e.getKey(), vibParts.getOrDefault(e.getKey(), 0L) + e.getValue());
+            }
+        }
+        if (b.getVibrationPartCounts() != null) {
+            for (Map.Entry<String, Long> e : b.getVibrationPartCounts().entrySet()) {
+                vibParts.put(e.getKey(), vibParts.getOrDefault(e.getKey(), 0L) + e.getValue());
+            }
+        }
+
+        // 24시간 trendPoints 합산
+        List<PostureStatsResponseDto.TrendPointDto> mergedPoints = new ArrayList<>(24);
+        List<PostureStatsResponseDto.TrendPointDto> aTp = a.getTrendPoints();
+        List<PostureStatsResponseDto.TrendPointDto> bTp = b.getTrendPoints();
+
+        long mG = 0, mV = 0;
+        long aG = 0, aV = 0;
+        long eG = 0, eV = 0;
+
+        for (int h = 0; h < 24; h++) {
+            PostureStatsResponseDto.TrendPointDto pA = (aTp != null && h < aTp.size()) ? aTp.get(h) : null;
+            PostureStatsResponseDto.TrendPointDto pB = (bTp != null && h < bTp.size()) ? bTp.get(h) : null;
+
+            long hGA = (pA != null && pA.getGoodCount() != null) ? pA.getGoodCount() : 0L;
+            long hBA = (pA != null && pA.getBadCount() != null) ? pA.getBadCount() : 0L;
+            long hGB = (pB != null && pB.getGoodCount() != null) ? pB.getGoodCount() : 0L;
+            long hBB = (pB != null && pB.getBadCount() != null) ? pB.getBadCount() : 0L;
+
+            long hGood = hGA + hGB;
+            long hBad = hBA + hBB;
+            long hValid = hGood + hBad;
+
+            if (h < 12) { mG += hGood; mV += hValid; }
+            else if (h < 18) { aG += hGood; aV += hValid; }
+            else { eG += hGood; eV += hValid; }
+
+            Double gr = hValid > 0 ? Math.round((hGood * 100.0 / hValid) * 10.0) / 10.0 : null;
+            Double br = hValid > 0 ? Math.round((hBad * 100.0 / hValid) * 10.0) / 10.0 : null;
+            Long gc = hValid > 0 ? hGood : null;
+            Long bc = hValid > 0 ? hBad : null;
+
+            String label = (pB != null && pB.getLabel() != null && !pB.getLabel().isBlank())
+                    ? pB.getLabel() : (pA != null && pA.getLabel() != null ? pA.getLabel() : String.format("%02d시", h));
+            String detailTime = (pB != null && pB.getDetailTime() != null)
+                    ? pB.getDetailTime() : (pA != null ? pA.getDetailTime() : null);
+
+            mergedPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
+                    .label(label)
+                    .goodRate(gr)
+                    .badRate(br)
+                    .goodCount(gc)
+                    .badCount(bc)
+                    .detailTime(detailTime)
+                    .isMajorPoint(hValid > 0)
+                    .build());
+        }
+
+        double morningRate = mV > 0 ? Math.round((mG * 100.0 / mV) * 10.0) / 10.0 : 0.0;
+        double afternoonRate = aV > 0 ? Math.round((aG * 100.0 / aV) * 10.0) / 10.0 : 0.0;
+        double eveningRate = eV > 0 ? Math.round((eG * 100.0 / eV) * 10.0) / 10.0 : 0.0;
+
+        double aVa = a.getAvgVisionAngle() != null ? a.getAvgVisionAngle() : 0.0;
+        double bVa = b.getAvgVisionAngle() != null ? b.getAvgVisionAngle() : 0.0;
+        double aSa = a.getAvgSensorAngle() != null ? a.getAvgSensorAngle() : 0.0;
+        double bSa = b.getAvgSensorAngle() != null ? b.getAvgSensorAngle() : 0.0;
+
+        double avgVision = totalCount > 0 ? Math.round(((aVa * aTotal) + (bVa * bTotal)) / totalCount * 10.0) / 10.0 : 0.0;
+        double avgSensor = totalCount > 0 ? Math.round(((aSa * aTotal) + (bSa * bTotal)) / totalCount * 10.0) / 10.0 : 0.0;
+
+        LocalDateTime sTime = a.getStartTime() != null ? a.getStartTime() : b.getStartTime();
+        LocalDateTime eTime = b.getEndTime() != null ? b.getEndTime() : a.getEndTime();
+
+        return PostureStatsResponseDto.builder()
+                .period("day")
+                .startTime(sTime)
+                .endTime(eTime)
+                .totalCount(totalCount)
+                .totalMeasurementSeconds(totalCount)
+                .formattedMeasurementTime(formatSeconds(totalCount))
+                .goodPostureRate(goodRate)
+                .totalVibrationCount(totalVib)
+                .avgVisionAngle(avgVision)
+                .avgSensorAngle(avgSensor)
+                .goodCount(goodCount)
+                .badCount(badCount)
+                .undetectedCount(undetectedCount)
+                .trendPoints(mergedPoints)
+                .badPartCounts(badParts)
+                .vibrationPartCounts(vibParts)
+                .morningGoodRate(morningRate)
+                .afternoonGoodRate(afternoonRate)
+                .eveningGoodRate(eveningRate)
+                .build();
+    }
+
+    // # PostureStatsResponseDto를 Firestore 일별 문서 형식 Map으로 변환 (주간/월간 집계 연동용)
+    private Map<String, Object> convertDayDtoToMap(PostureStatsResponseDto dto, String dateStr) {
+        Map<String, Object> map = new HashMap<>();
+        map.put("date", dateStr);
+        map.put("totalCount", dto.getTotalCount());
+        map.put("totalMeasurementSeconds", dto.getTotalMeasurementSeconds());
+        map.put("goodPostureRate", dto.getGoodPostureRate());
+        map.put("formattedTime", dto.getFormattedMeasurementTime());
+        map.put("goodCount", dto.getGoodCount());
+        map.put("badCount", dto.getBadCount());
+        map.put("undetectedCount", dto.getUndetectedCount());
+        map.put("vibrationCount", dto.getTotalVibrationCount());
+        map.put("avgVisionAngle", dto.getAvgVisionAngle());
+        map.put("avgSensorAngle", dto.getAvgSensorAngle());
+        map.put("morningGoodRate", dto.getMorningGoodRate());
+        map.put("afternoonGoodRate", dto.getAfternoonGoodRate());
+        map.put("eveningGoodRate", dto.getEveningGoodRate());
+        map.put("badPartCounts", dto.getBadPartCounts());
+        map.put("vibrationPartCounts", dto.getVibrationPartCounts());
+
+        if (dto.getTrendPoints() != null) {
+            List<Map<String, Object>> tps = new ArrayList<>();
+            for (PostureStatsResponseDto.TrendPointDto tp : dto.getTrendPoints()) {
+                Map<String, Object> tpMap = new HashMap<>();
+                tpMap.put("label", tp.getLabel());
+                tpMap.put("detailTime", tp.getDetailTime());
+                tpMap.put("goodCount", tp.getGoodCount());
+                tpMap.put("badCount", tp.getBadCount());
+                tpMap.put("goodRate", tp.getGoodRate());
+                tpMap.put("badRate", tp.getBadRate());
+                tpMap.put("isMajorPoint", tp.getIsMajorPoint());
+                tps.add(tpMap);
+            }
+            map.put("trendPoints", tps);
+        }
+        return map;
+    }
+
+    // # 로그아웃 또는 종료 시 특정 사용자의 오늘자 최신 통계 리포트를 Firestore에 즉시 동기화 (내 기기 측정치 전송)
     @Transactional
     public void forceSyncDashboardStats(String userId) {
         if (!firebaseFirestoreService.isFirebaseEnabled() || userId == null || userId.isBlank()) return;
         try {
             LocalDate today = LocalDate.now();
-            PostureStatsResponseDto stats = getPostureStats("day", userId);
-            if (stats != null && stats.getTotalCount() != null && stats.getTotalCount() > 0L) {
+            LocalDateTime startTime = today.atStartOfDay();
+            LocalDateTime endTime = today.atTime(LocalTime.MAX);
+            PostureStatsResponseDto localStats = calculateLocalStats("day", userId.trim(), startTime, endTime);
+            if (localStats != null && localStats.getTotalCount() != null && localStats.getTotalCount() > 0L) {
                 lastDashboardStatsSyncMap.put(userId.trim(), System.currentTimeMillis());
-                java.util.concurrent.Future<?> future = firebaseFirestoreService.syncDashboardStats(userId.trim(), today.toString(), "day", stats);
+                java.util.concurrent.Future<?> future = firebaseFirestoreService.syncDashboardStats(userId.trim(), today.toString(), "day", localStats);
                 if (future != null) {
                     try {
                         future.get(3, java.util.concurrent.TimeUnit.SECONDS);
                     } catch (Exception ignored) {}
                 }
-                log.info("[PostureStatsService] Force-synced today's dashboard stats for '{}' on logout/shutdown.", userId);
+                log.info("[PostureStatsService] Force-synced local dashboard stats for '{}' on logout/shutdown.", userId);
             }
         } catch (Exception e) {
             log.warn("[PostureStatsService] Failed to force-sync stats for '{}': {}", userId, e.getMessage());
@@ -391,9 +617,9 @@ public class PostureStatsService {
     public void clearStatsCache(String userId) {
         if (userId != null) {
             String uid = userId.trim();
-            remoteStatsCache.remove(uid + "_day");
-            remoteStatsCache.remove(uid + "_week");
-            remoteStatsCache.remove(uid + "_month");
+            cloudDocCache.remove(uid + "_day");
+            cloudDocCache.remove(uid + "_week");
+            cloudDocCache.remove(uid + "_month");
         }
     }
 

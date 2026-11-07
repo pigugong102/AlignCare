@@ -264,7 +264,7 @@ public class AuthService {
         );
     }
 
-    // # 로그아웃 (로그아웃 직전까지 측정한 오늘 통계 리포트를 클라우드에 최종 즉시 동기화)
+    // # 로그아웃 (로그아웃 직전까지 측정한 오늘 통계 리포트를 클라우드에 최종 즉시 동기화 및 카메라 정지)
     public void logout() {
         String oldUserId = this.activeUserId;
         log.info("[AuthService] Logging out user: {}", oldUserId);
@@ -276,6 +276,14 @@ public class AuthService {
         } catch (Exception e) {
             log.warn("[AuthService] Failed to sync stats on logout for '{}': {}", oldUserId, e.getMessage());
         }
+
+        try {
+            com.scv.posture.global.config.VisionProcessManager.stopVisionProcess();
+            log.info("[AuthService] Camera/Vision AI process stopped on logout.");
+        } catch (Exception e) {
+            log.warn("[AuthService] Failed to stop vision process on logout: {}", e.getMessage());
+        }
+
         this.activeUserId = "user1";
     }
 

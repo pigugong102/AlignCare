@@ -5605,6 +5605,31 @@
         }
 
         async function handleLogout() {
+            // 1. 카메라 및 비전 AI 프로세스 즉시 정지
+            try {
+                await fetch('/api/vision/stop', { method: 'POST' });
+            } catch (e) {}
+
+            isWebcamStreaming = false;
+            isVisionEngineRunning = false;
+            hasUserChosenCameraInSession = false;
+            sessionChosenCameraIndex = null;
+            const img = document.getElementById('webcamStreamImg');
+            if (img) {
+                img.onload = null;
+                img.onerror = null;
+                img.removeAttribute('src');
+                img.classList.add('hidden');
+            }
+            const placeholder = document.getElementById('cameraPlaceholder');
+            if (placeholder) placeholder.classList.remove('hidden');
+            const btnText = document.getElementById('webcamBtnText');
+            if (btnText) btnText.innerText = '카메라 켜기';
+            updateCameraPlaceholderUI(false);
+
+            // 2. BLE 진동 및 무선 연결 해제
+            emergencyStopAndReleaseBle();
+
             if (window.fbManager && window.fbManager.isInitialized && window.fbManager.auth) {
                 try {
                     await window.fbManager.auth.signOut();

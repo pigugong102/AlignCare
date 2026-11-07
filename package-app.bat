@@ -27,6 +27,7 @@ if defined JAVA_HOME (
 echo [1/5] Terminating running AlignCare and background processes...
 taskkill /f /im AlignCare.exe > nul 2>&1
 taskkill /f /im scv-core.exe > nul 2>&1
+taskkill /f /im python.exe > nul 2>&1
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":1808[0-9]" ^| findstr "LISTENING"') do taskkill /f /pid %%a > nul 2>&1
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":28080" ^| findstr "LISTENING"') do taskkill /f /pid %%a > nul 2>&1
 ping 127.0.0.1 -n 2 > nul
