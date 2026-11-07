@@ -233,6 +233,8 @@ def main():
             "cameraIndex": state["camera_index"],
             "calibState": analyzer.calib_state,
             "isCalibrated": (analyzer.calib_state == 'DONE'),
+            "calibFailed": bool(analyzer.last_calib_failed),
+            "calibMotionStd": round(float(analyzer.last_calib_motion_std), 1),
             "sensitivity": analyzer.config.sensitivity,
             "bufferDuration": analyzer.config.buffer_duration,
             "vibrationLevel": sender.default_vibration_level if sender else 3,

@@ -46,6 +46,8 @@ class PostureAnalyzer:
         self.latest_raw_detected = []
         self.latest_detailed_confirmed = []
         self.calib_tracking_lost_frames = 0
+        self.last_calib_failed = False
+        self.last_calib_motion_std = 0.0
         
     @staticmethod
     def _check_calibration_stability(samples, threshold=CALIB_MOTION_THRESHOLD):
@@ -124,6 +126,8 @@ class PostureAnalyzer:
         self.calib_samples.clear()
         self.calib_banner_msg = None
         self.calib_tracking_lost_frames = 0
+        self.last_calib_failed = False
+        self.last_calib_motion_std = 0.0
         self.latest_vision_protruded = False
         self.latest_raw_detected = []
         self.latest_detailed_confirmed = []
@@ -194,6 +198,7 @@ class PostureAnalyzer:
                     return
             self.calib_tracking_lost_frames = 0
             self.calib_samples.clear()
+            self.last_calib_failed = True
             self.calib_banner_msg = "Calib Aborted! Keep in frame & press 'c'"
             self.calib_banner_expire = curr_time + 4.0
             self.calib_banner_color = (0, 0, 255)
@@ -204,8 +209,15 @@ class PostureAnalyzer:
                 self.calib_state = 'IDLE'
 
     def confirm_calibration(self):
-        """웹 UI 완료 시점에 수집된 샘플(최소 3개 이상)으로 영점을 즉시 확정"""
-        if len(self.calib_samples) >= 3:
+        """웹 UI 완료 시점에 수집된 샘플의 움직임 안정성(표준편차)을 검증한 뒤 영점 확정 또는 롤백"""
+        if self.calib_state not in ('READY', 'CALIBRATING'):
+            return (self.calib_state == 'DONE') and not self.last_calib_failed
+
+        is_final_stable, final_std, _ = self._check_calibration_stability(self.calib_samples)
+        has_enough_samples = len(self.calib_samples) >= 5
+        self.last_calib_motion_std = final_std
+
+        if is_final_stable and has_enough_samples:
             n_samples = len(self.calib_samples)
             self.base_face_width = sum(s['face_width'] for s in self.calib_samples) / n_samples
             self.base_sh_dist = sum(s['sh_dist'] for s in self.calib_samples) / n_samples
@@ -217,17 +229,28 @@ class PostureAnalyzer:
             self.base_neck_anchor = (int(avg_sh_x), int(avg_sh_y))
             self.calib_samples.clear()
             self.calib_state = 'DONE'
+            self.last_calib_failed = False
             self.buffer.reset()
             self.scorer.reset()
-            self.calib_banner_msg = "Zero Point Set OK"
+            self.calib_banner_msg = f"Zero Point Set OK (Std: {final_std:.1f}px)"
             self.calib_banner_expire = time.time() + 3.0
             self.calib_banner_color = (0, 255, 0)
-            print(f"[성공] 외부 완료 신호 수신 -> 영점 확정 (Face={self.base_face_width:.1f}, Sh={self.base_sh_dist:.1f}, Neck={self.base_neck_drop:.1f})")
+            print(f"[성공] 영점 확정 저장 (Face={self.base_face_width:.1f}, Sh={self.base_sh_dist:.1f}, Neck={self.base_neck_drop:.1f}, Std={final_std:.1f}px)")
             return True
-        elif self.base_face_width is not None:
-            self.calib_state = 'DONE'
-            return True
-        return False
+        else:
+            self.calib_samples.clear()
+            self.last_calib_failed = True
+            self.calib_banner_msg = "Motion High! Hold still & press 'c'"
+            self.calib_banner_expire = time.time() + 5.0
+            self.calib_banner_color = (0, 0, 255)
+            print(f"[실패] 움직임이 심해 영점 설정에 실패했습니다 (표준편차: {final_std:.1f}px > 임계치: {CALIB_MOTION_THRESHOLD:.1f}px). 바른 자세 유지 후 다시 시도해주세요.")
+            if self.base_face_width is not None:
+                self.calib_state = 'DONE'
+            else:
+                self.calib_state = 'IDLE'
+            self.buffer.reset()
+            self.scorer.reset()
+            return False
             
     def evaluate(self, landmarks_data):
         curr_time = time.time()
@@ -384,10 +407,12 @@ class PostureAnalyzer:
             if elapsed >= CALIB_DURATION:
                 is_final_stable, final_std, _ = self._check_calibration_stability(self.calib_samples)
                 has_enough_samples = len(self.calib_samples) >= 5
+                self.last_calib_motion_std = final_std
                 
-                if (is_final_stable and has_enough_samples) or (has_enough_samples and len(self.calib_samples) >= 10):
+                if is_final_stable and has_enough_samples:
                     # [성공] 안정 상태 유지 -> 평균값을 최종 영점 기준값으로 확정 및 저장
                     self.calib_state = 'DONE'
+                    self.last_calib_failed = False
                     n_samples = len(self.calib_samples)
                     self.base_face_width = sum(s['face_width'] for s in self.calib_samples) / n_samples
                     self.base_sh_dist = sum(s['sh_dist'] for s in self.calib_samples) / n_samples
@@ -408,6 +433,7 @@ class PostureAnalyzer:
                 else:
                     # [실패 및 롤백] 과도한 움직임 감지 -> 수집 데이터 즉시 폐기 및 기존 영점 유지
                     self.calib_samples.clear()
+                    self.last_calib_failed = True
                     self.calib_banner_msg = "Motion High! Hold still & press 'c'"
                     self.calib_banner_expire = curr_time + 5.0
                     self.calib_banner_color = (0, 0, 255)
