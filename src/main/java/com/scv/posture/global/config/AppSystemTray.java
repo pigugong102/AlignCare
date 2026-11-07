@@ -29,6 +29,15 @@ public class AppSystemTray {
     private static volatile WinUser.WINDOWPLACEMENT savedPlacement = null;
     private static volatile boolean trayNotificationShown = false;
     private static volatile int currentServerPort = 18080;
+    private static volatile Runnable shutdownSyncCallback = null;
+
+    public static void setShutdownSyncCallback(Runnable callback) {
+        shutdownSyncCallback = callback;
+    }
+
+    public static Runnable getShutdownSyncCallback() {
+        return shutdownSyncCallback;
+    }
 
     public static void setCurrentServerPort(int port) {
         currentServerPort = port;
@@ -303,6 +312,13 @@ public class AppSystemTray {
 
     public static void exitApplication() {
         log.info("[AppSystemTray] User requested complete exit from tray.");
+        try {
+            if (shutdownSyncCallback != null) {
+                shutdownSyncCallback.run();
+            }
+        } catch (Exception e) {
+            log.warn("[AppSystemTray] Shutdown sync callback failed: {}", e.getMessage());
+        }
         if (cachedAppHwnd != null && User32.INSTANCE.IsWindow(cachedAppHwnd)) {
             saveCurrentWindowState(cachedAppHwnd);
         }

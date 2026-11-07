@@ -134,6 +134,9 @@ public class AppWindowLauncher {
                         log.info("[AppWindowLauncher] Standalone app window terminated (PID: {}). Exiting immediately.", p.pid());
                         try {
                             AppSystemTray.saveCurrentWindowState(AppSystemTray.getCachedAppHwnd());
+                            if (AppSystemTray.getShutdownSyncCallback() != null) {
+                                AppSystemTray.getShutdownSyncCallback().run();
+                            }
                         } catch (Exception ignored) {}
                         System.exit(0);
                     });

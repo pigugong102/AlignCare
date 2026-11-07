@@ -2,9 +2,12 @@ package com.scv.posture.domain.posture.controller;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.scv.posture.domain.auth.service.AuthService;
+import com.scv.posture.domain.posture.service.PostureStatsService;
 import com.scv.posture.global.config.VisionProcessManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,6 +20,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 @Slf4j
 @RestController
@@ -26,6 +30,8 @@ public class VisionController {
 
     private final VisionProcessManager visionProcessManager;
     private final ObjectMapper objectMapper;
+    private final ObjectProvider<AuthService> authServiceProvider;
+    private final ObjectProvider<PostureStatsService> postureStatsServiceProvider;
 
     @GetMapping("/cameras")
     public ResponseEntity<Map<String, Object>> listCameras() {
@@ -77,6 +83,25 @@ public class VisionController {
     public ResponseEntity<Map<String, Object>> stopVision() {
         log.info("[VisionController] Received request to STOP camera/vision engine.");
         VisionProcessManager.stopVisionProcess();
+
+        try {
+            AuthService authService = authServiceProvider.getIfAvailable();
+            PostureStatsService postureStatsService = postureStatsServiceProvider.getIfAvailable();
+            if (authService != null && postureStatsService != null) {
+                String activeUser = authService.getActiveUserId();
+                if (activeUser != null && !activeUser.isBlank()) {
+                    CompletableFuture.runAsync(() -> {
+                        try {
+                            postureStatsService.forceSyncDashboardStats(activeUser);
+                            log.info("[VisionController] Synced stats on camera stop for user '{}'", activeUser);
+                        } catch (Exception e) {
+                            log.warn("[VisionController] Failed to sync stats on camera stop: {}", e.getMessage());
+                        }
+                    });
+                }
+            }
+        } catch (Exception ignored) {}
+
         return ResponseEntity.ok(Map.of(
                 "success", true,
                 "running", false

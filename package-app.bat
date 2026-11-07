@@ -112,4 +112,5 @@ echo ===================================================
 echo [안내] package-app.bat은 새 버전 '설치/빌드' 스크립트입니다.
 echo 변경된 화면을 보려면 release\AlignCare\AlignCare.exe 를 실행해주세요!
 echo ===================================================
-pause
+if not "%1"=="--no-pause" pause
+exit /b 0

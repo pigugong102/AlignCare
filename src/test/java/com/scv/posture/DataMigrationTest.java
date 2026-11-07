@@ -346,8 +346,9 @@ public class DataMigrationTest {
     }
 
     @Test
-    void inspectDailyAvgValues() throws Exception {
+    void inspectAllFirestoreCollections() throws Exception {
         java.io.File keyFile = new java.io.File("src/main/resources/scv-aligncare-firebase.json");
+        if (!keyFile.exists()) return;
         com.google.auth.oauth2.GoogleCredentials credentials =
                 com.google.auth.oauth2.GoogleCredentials.fromStream(new java.io.FileInputStream(keyFile));
         com.google.firebase.FirebaseOptions options = com.google.firebase.FirebaseOptions.builder()
@@ -359,19 +360,29 @@ public class DataMigrationTest {
         }
         com.google.cloud.firestore.Firestore db = com.google.firebase.cloud.FirestoreClient.getFirestore();
 
-        java.time.LocalDate today = java.time.LocalDate.now();
-        System.out.println("=== WEEK DOCS IN FIRESTORE ===");
-        for (int i = 6; i >= 0; i--) {
-            String d = today.minusDays(i).toString();
-            var doc = db.collection("dashboard_stats").document("user1_" + d).get().get();
-            if (doc.exists()) {
-                System.out.println(d + ": goodPostureRate=" + doc.get("goodPostureRate") +
-                        ", totalCount=" + doc.get("totalCount") +
-                        ", goodCount=" + doc.get("goodCount") +
-                        ", badCount=" + doc.get("badCount") +
-                        ", undetected=" + doc.get("undetectedCount"));
-            } else {
-                System.out.println(d + ": NO DOC");
+        System.out.println("=== ALL DASHBOARD_STATS ===");
+        var qs = db.collection("dashboard_stats").get().get();
+        for (var doc : qs.getDocuments()) {
+            System.out.println("Doc: " + doc.getId() + " => total=" + doc.get("totalCount") + ", rate=" + doc.get("goodPostureRate") + ", lastUpdated=" + doc.get("lastUpdated"));
+        }
+
+        System.out.println("=== ALL USERS ===");
+        var uqs = db.collection("users").get().get();
+        for (var udoc : uqs.getDocuments()) {
+            System.out.println("User: " + udoc.getId() + " => " + udoc.getData());
+        }
+    }
+
+    @Test
+    void inspectH2Data() throws Exception {
+        String h2Url = "jdbc:h2:file:./data/posture;DB_CLOSE_DELAY=-1;MODE=MySQL;AUTO_SERVER=TRUE";
+        try (Connection conn = DriverManager.getConnection(h2Url, "sa", "");
+             Statement stmt = conn.createStatement()) {
+            System.out.println("=== H2 DATES COUNT ===");
+            try (ResultSet rs = stmt.executeQuery("SELECT user_id, FORMATDATETIME(timestamp, 'yyyy-MM-dd') as d, COUNT(*) as cnt FROM tb_posture_log GROUP BY user_id, FORMATDATETIME(timestamp, 'yyyy-MM-dd') ORDER BY user_id, d")) {
+                while (rs.next()) {
+                    System.out.printf("User: %s, Date: %s, Count: %d\n", rs.getString("user_id"), rs.getString("d"), rs.getInt("cnt"));
+                }
             }
         }
     }

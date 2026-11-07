@@ -180,26 +180,25 @@ public class RootController {
     @org.springframework.web.bind.annotation.PostMapping("/api/app/exit")
     @ResponseBody
     public ResponseEntity<String> exitApp() {
-        if (isProdWindow) {
-            new Thread(() -> {
-                try {
-                    com.scv.posture.global.config.AppSystemTray.saveCurrentWindowState(com.scv.posture.global.config.AppSystemTray.getCachedAppHwnd());
-                    // 앱 종료 직전 현재 사용자의 최신 오늘 통계를 Firestore에 최종 강제 동기화
-                    com.scv.posture.domain.auth.service.AuthService as = authServiceProvider.getIfAvailable();
-                    com.scv.posture.domain.posture.service.PostureStatsService ps = postureStatsServiceProvider.getIfAvailable();
-                    if (as != null && ps != null) {
-                        String uid = as.getActiveUserId();
-                        if (uid != null && !uid.isBlank()) {
-                            ps.forceSyncDashboardStats(uid);
-                        }
+        new Thread(() -> {
+            try {
+                com.scv.posture.global.config.AppSystemTray.saveCurrentWindowState(com.scv.posture.global.config.AppSystemTray.getCachedAppHwnd());
+                // 앱 종료 직전 현재 사용자의 최신 오늘 통계를 Firestore에 최종 강제 동기화
+                com.scv.posture.domain.auth.service.AuthService as = authServiceProvider.getIfAvailable();
+                com.scv.posture.domain.posture.service.PostureStatsService ps = postureStatsServiceProvider.getIfAvailable();
+                if (as != null && ps != null) {
+                    String uid = as.getActiveUserId();
+                    if (uid != null && !uid.isBlank()) {
+                        ps.forceSyncDashboardStats(uid);
                     }
-                    Thread.sleep(300);
-                } catch (Exception ignored) {}
-                com.scv.posture.global.config.AppWindowLauncher.terminateBrowserProcess();
+                }
+                Thread.sleep(300);
+            } catch (Exception ignored) {}
+            com.scv.posture.global.config.AppWindowLauncher.terminateBrowserProcess();
+            if (isProdWindow) {
                 System.exit(0);
-            }).start();
-            return ResponseEntity.ok("App shutting down");
-        }
-        return ResponseEntity.ok("Ignored in dev profile");
+            }
+        }).start();
+        return ResponseEntity.ok("App shutting down");
     }
 }

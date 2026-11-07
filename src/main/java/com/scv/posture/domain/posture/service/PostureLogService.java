@@ -11,10 +11,14 @@ import com.scv.posture.global.exception.ErrorCode;
 import com.scv.posture.global.firebase.FirebaseFirestoreService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Slf4j
 @Service
@@ -24,6 +28,9 @@ public class PostureLogService {
     private final PostureLogRepository postureLogRepository;
     private final AuthService authService;
     private final FirebaseFirestoreService firebaseFirestoreService;
+    private final ObjectProvider<PostureStatsService> postureStatsServiceProvider;
+
+    private final Map<String, Long> lastPeriodicSyncTimeMap = new ConcurrentHashMap<>();
 
     private static final double MIN_ANGLE = -180.0;
     private static final double MAX_ANGLE = 180.0;
@@ -61,9 +68,25 @@ public class PostureLogService {
                 saved.getId(), saved.getUserId(), saved.getPostureStatus(), saved.getPostureTypes(),
                 saved.getVisionAngle(), saved.getSensorAngle(), saved.getVibrationTriggered());
 
-        // 1초 단위 실시간 측정 로그는 로컬 DB에 안전하게 적재하며, Firestore에는 일별 통계 요약(dashboard_stats)만
-        // 동기화하여 Firestore 무료 플랜(일 20,000회 쓰기 한도) 초과를 방지합니다.
-        // firebaseFirestoreService.syncPostureLog(saved);
+        // 3분(180초) 주기 백그라운드 클라우드 통계 자동 동기화 (대시보드 탭을 열지 않고 측정만 지속하더라도 보장)
+        long nowMs = System.currentTimeMillis();
+        Long lastSyncMs = lastPeriodicSyncTimeMap.get(targetUserId);
+        if (lastSyncMs == null) {
+            lastPeriodicSyncTimeMap.put(targetUserId, nowMs);
+        } else if (nowMs - lastSyncMs >= 180_000L) {
+            lastPeriodicSyncTimeMap.put(targetUserId, nowMs);
+            PostureStatsService statsService = postureStatsServiceProvider.getIfAvailable();
+            if (statsService != null) {
+                CompletableFuture.runAsync(() -> {
+                    try {
+                        statsService.forceSyncDashboardStats(targetUserId);
+                        log.info("[PostureLogService] 3-minute periodic auto-sync completed for user '{}'", targetUserId);
+                    } catch (Exception e) {
+                        log.warn("[PostureLogService] Periodic auto-sync failed for user '{}': {}", targetUserId, e.getMessage());
+                    }
+                });
+            }
+        }
 
         return PostureLogResponseDto.success(saved.getId());
     }

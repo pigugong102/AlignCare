@@ -155,6 +155,7 @@ public class AuthService {
         if (!userConfigRepository.existsByUserId(user.getUserId())) {
             userConfigRepository.save(UserConfig.createDefault(user.getUserId()));
         }
+        postureStatsService.clearStatsCache(user.getUserId());
         postureStatsService.syncLogsFromCloud(user.getUserId(), true);
 
         setActiveUserId(user.getUserId());
@@ -246,6 +247,7 @@ public class AuthService {
             userConfigRepository.save(config);
             firebaseFirestoreService.syncUserConfig(config);
         }
+        postureStatsService.clearStatsCache(user.getUserId());
         postureStatsService.syncLogsFromCloud(user.getUserId(), true);
 
         firebaseFirestoreService.syncUser(user);
@@ -268,6 +270,7 @@ public class AuthService {
         log.info("[AuthService] Logging out user: {}", oldUserId);
         try {
             if (oldUserId != null && !oldUserId.isBlank()) {
+                postureStatsService.clearStatsCache(oldUserId);
                 postureStatsService.forceSyncDashboardStats(oldUserId);
             }
         } catch (Exception e) {

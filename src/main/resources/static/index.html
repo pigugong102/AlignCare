@@ -3295,13 +3295,6 @@
                 if (currentActiveTab === 'dashboard') {
                     renderLocalStatsFallback();
                 }
-                // 백엔드 미실행(오프라인 웹 단독 모드) 시에만 클라이언트 Firestore 직접 적재
-                if (window.fbManager && window.fbManager.isInitialized && window.fbManager.db && currentUser) {
-                    window.fbManager.db.collection('posture_logs').add({
-                        ...payload,
-                        clientTimestamp: new Date().toISOString()
-                    }).catch(e => console.debug('[Firestore write note]:', e.message));
-                }
             }
         }
 

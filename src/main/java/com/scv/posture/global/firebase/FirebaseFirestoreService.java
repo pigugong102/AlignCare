@@ -9,6 +9,7 @@ import com.scv.posture.domain.posture.dto.response.PostureStatsResponseDto;
 import com.scv.posture.domain.posture.entity.PostureLog;
 import com.scv.posture.domain.user.entity.User;
 import com.scv.posture.domain.user.entity.UserConfig;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
@@ -41,6 +42,16 @@ public class FirebaseFirestoreService {
         }
     }
 
+    @PreDestroy
+    public void shutdown() {
+        try {
+            asyncExecutor.shutdown();
+            if (!asyncExecutor.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                asyncExecutor.shutdownNow();
+            }
+        } catch (Exception ignored) {}
+    }
+
     public boolean isFirebaseEnabled() {
         if (System.currentTimeMillis() < quotaExhaustedUntilMs) {
             return false;
@@ -67,7 +78,7 @@ public class FirebaseFirestoreService {
         Map<String, Object> status = new HashMap<>();
         status.put("firebaseEnabled", isFirebaseEnabled());
         status.put("mode", isFirebaseEnabled() ? "FIREBASE_CLOUD" : "LOCAL_RELATIONAL");
-        status.put("collections", isFirebaseEnabled() ? new String[]{"users", "user_configs", "posture_logs"} : new String[]{});
+        status.put("collections", isFirebaseEnabled() ? new String[]{"users", "user_configs", "dashboard_stats"} : new String[]{});
         return status;
     }
 
@@ -173,25 +184,9 @@ public class FirebaseFirestoreService {
         return Optional.empty();
     }
 
-    // # 자세 측정 로그 Firestore 비동기 적재 (기기 간 ID 충돌 방지를 위해 userId_timestamp 복합 문서 ID 사용)
+    // # 자세 측정 로그 Firestore 비동기 적재 (비용 및 일일 쓰기 한도 20,000회 보호를 위해 1초 단위 낱개 로그는 적재하지 않음)
     public void syncPostureLog(PostureLog logEntity) {
-        if (!isFirebaseEnabled() || logEntity == null) return;
-
-        asyncExecutor.submit(() -> {
-            try {
-                LocalDateTime ts = logEntity.getTimestamp() != null ? logEntity.getTimestamp() : LocalDateTime.now();
-                String normalizedTs = ts.withNano(0).toString().replace(":", "-");
-                String uid = (logEntity.getUserId() != null && !logEntity.getUserId().isBlank()) ? logEntity.getUserId() : "user1";
-                String docId = uid + "_" + normalizedTs;
-
-                firestore.collection("posture_logs")
-                        .document(docId)
-                        .set(logEntity.toFirestoreMap(), SetOptions.merge())
-                        .get();
-            } catch (Exception e) {
-                log.debug("[FirebaseFirestoreService] Failed to sync posture log to Firestore: {}", e.getMessage());
-            }
-        });
+        // [비용 및 한도 보호] posture_logs 컬렉션 대신 dashboard_stats 일별 요약 통계만 적재합니다.
     }
 
     // # Firestore에서 특정 사용자의 자세 측정 로그 전체 조회 (다른 기기/환경 데이터 동기화 지원)
@@ -299,11 +294,16 @@ public class FirebaseFirestoreService {
     // # 대시보드 일별 통계 요약 Firestore 비동기 적재 (오늘 날짜 기본)
     public java.util.concurrent.Future<?> syncDashboardStats(String userId, String period, PostureStatsResponseDto stats) {
         String todayStr = LocalDate.now().toString();
-        return syncDashboardStats(userId, todayStr, period, stats);
+        return syncDashboardStats(userId, todayStr, period, stats, false);
     }
 
     // # 대시보드 일별 통계 요약 Firestore 비동기 적재 (지정 날짜 지원 - 과거 데이터 동기화용)
     public java.util.concurrent.Future<?> syncDashboardStats(String userId, String targetDateStr, String period, PostureStatsResponseDto stats) {
+        return syncDashboardStats(userId, targetDateStr, period, stats, false);
+    }
+
+    // # 대시보드 일별 통계 요약 Firestore 비동기 적재 (기존 클라우드 문서 보호 지원)
+    public java.util.concurrent.Future<?> syncDashboardStats(String userId, String targetDateStr, String period, PostureStatsResponseDto stats, boolean allowDowngrade) {
         if (!isFirebaseEnabled() || userId == null || stats == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
 
         return asyncExecutor.submit(() -> {
@@ -311,42 +311,137 @@ public class FirebaseFirestoreService {
                 String dateStr = (targetDateStr != null && !targetDateStr.isBlank()) ? targetDateStr.trim() : LocalDate.now().toString();
                 String docId = userId + "_" + dateStr;
 
-                Map<String, Object> map = new HashMap<>();
-                map.put("userId", userId);
-                map.put("period", period != null ? period : "day");
-                map.put("date", dateStr);
-                map.put("totalCount", stats.getTotalCount());
-                map.put("goodPostureRate", stats.getGoodPostureRate());
-                map.put("formattedTime", stats.getFormattedMeasurementTime());
-                map.put("totalMeasurementSeconds", stats.getTotalMeasurementSeconds());
-                map.put("goodCount", stats.getGoodCount());
-                map.put("badCount", stats.getBadCount());
-                map.put("undetectedCount", stats.getUndetectedCount());
-                map.put("vibrationCount", stats.getTotalVibrationCount());
-                map.put("avgVisionAngle", stats.getAvgVisionAngle());
-                map.put("avgSensorAngle", stats.getAvgSensorAngle());
-                map.put("morningGoodRate", stats.getMorningGoodRate());
-                map.put("afternoonGoodRate", stats.getAfternoonGoodRate());
-                map.put("eveningGoodRate", stats.getEveningGoodRate());
-                map.put("badPartCounts", stats.getBadPartCounts());
-                map.put("vibrationPartCounts", stats.getVibrationPartCounts());
+                // 기존 클라우드 문서가 존재하는 경우 시간대별 데이터 병합 (다중 기기 측정 데이터 보존 및 누적)
+                DocumentSnapshot existingDoc = null;
+                try {
+                    existingDoc = firestore.collection("dashboard_stats").document(docId).get().get();
+                } catch (Exception ignored) {}
 
-                if (stats.getTrendPoints() != null) {
-                    List<Map<String, Object>> trendList = new ArrayList<>();
+                List<Map<String, Object>> trendList = new ArrayList<>();
+                long finalGoodCount = stats.getGoodCount() != null ? stats.getGoodCount() : 0L;
+                long finalBadCount = stats.getBadCount() != null ? stats.getBadCount() : 0L;
+                long finalUndetectedCount = stats.getUndetectedCount() != null ? stats.getUndetectedCount() : 0L;
+                long finalVibCount = stats.getTotalVibrationCount() != null ? stats.getTotalVibrationCount() : 0L;
+                Map<String, Long> finalBadParts = new HashMap<>();
+                if (stats.getBadPartCounts() != null) {
+                    finalBadParts.putAll(stats.getBadPartCounts());
+                }
+                Map<String, Long> finalVibParts = new HashMap<>();
+                if (stats.getVibrationPartCounts() != null) {
+                    finalVibParts.putAll(stats.getVibrationPartCounts());
+                }
+
+                if (!allowDowngrade && existingDoc != null && existingDoc.exists() && existingDoc.getData() != null) {
+                    // 1. 시간대별(24시간) 추이 병합
+                    Object existingTpObj = existingDoc.get("trendPoints");
+                    List<Map<String, Object>> existingTpList = (existingTpObj instanceof List) ? (List<Map<String, Object>>) existingTpObj : null;
+                    List<PostureStatsResponseDto.TrendPointDto> newTpList = stats.getTrendPoints();
+
+                    if (existingTpList != null && newTpList != null && existingTpList.size() == 24 && newTpList.size() == 24) {
+                        long mergedGood = 0L;
+                        long mergedBad = 0L;
+                        for (int h = 0; h < 24; h++) {
+                            Map<String, Object> exTp = existingTpList.get(h);
+                            PostureStatsResponseDto.TrendPointDto nwTp = newTpList.get(h);
+
+                            long exG = exTp != null ? asLong(exTp.get("goodCount"), 0L) : 0L;
+                            long exB = exTp != null ? asLong(exTp.get("badCount"), 0L) : 0L;
+                            long nwG = nwTp != null && nwTp.getGoodCount() != null ? nwTp.getGoodCount() : 0L;
+                            long nwB = nwTp != null && nwTp.getBadCount() != null ? nwTp.getBadCount() : 0L;
+
+                            long hG = Math.max(exG, nwG);
+                            long hB = Math.max(exB, nwB);
+                            long hValid = hG + hB;
+
+                            mergedGood += hG;
+                            mergedBad += hB;
+
+                            Map<String, Object> tpMap = new HashMap<>();
+                            String label = (nwTp != null && nwTp.getLabel() != null) ? nwTp.getLabel() : String.format("%02d시", h);
+                            String detailTime = (nwTp != null && nwTp.getDetailTime() != null) ? nwTp.getDetailTime() : (exTp != null ? asString(exTp.get("detailTime"), null) : null);
+
+                            tpMap.put("label", label);
+                            tpMap.put("detailTime", detailTime);
+                            tpMap.put("goodCount", hG);
+                            tpMap.put("badCount", hB);
+                            if (hValid > 0) {
+                                tpMap.put("goodRate", Math.round((hG * 100.0 / hValid) * 10.0) / 10.0);
+                                tpMap.put("badRate", Math.round((hB * 100.0 / hValid) * 10.0) / 10.0);
+                                tpMap.put("isMajorPoint", true);
+                            } else {
+                                tpMap.put("goodRate", null);
+                                tpMap.put("badRate", null);
+                                tpMap.put("isMajorPoint", false);
+                            }
+                            trendList.add(tpMap);
+                        }
+                        finalGoodCount = mergedGood;
+                        finalBadCount = mergedBad;
+                        Long exUndet = existingDoc.getLong("undetectedCount");
+                        if (exUndet != null) finalUndetectedCount = Math.max(exUndet, finalUndetectedCount);
+                        Long exVib = existingDoc.getLong("vibrationCount");
+                        if (exVib != null) finalVibCount = Math.max(exVib, finalVibCount);
+
+                        // 부위별 병합
+                        Object exBpObj = existingDoc.get("badPartCounts");
+                        if (exBpObj instanceof Map<?, ?> exBp) {
+                            for (Map.Entry<?, ?> e : exBp.entrySet()) {
+                                String k = e.getKey().toString();
+                                long v = asLong(e.getValue(), 0L);
+                                finalBadParts.put(k, Math.max(finalBadParts.getOrDefault(k, 0L), v));
+                            }
+                        }
+                        Object exVpObj = existingDoc.get("vibrationPartCounts");
+                        if (exVpObj instanceof Map<?, ?> exVp) {
+                            for (Map.Entry<?, ?> e : exVp.entrySet()) {
+                                String k = e.getKey().toString();
+                                long v = asLong(e.getValue(), 0L);
+                                finalVibParts.put(k, Math.max(finalVibParts.getOrDefault(k, 0L), v));
+                            }
+                        }
+                    }
+                }
+
+                if (trendList.isEmpty() && stats.getTrendPoints() != null) {
                     for (PostureStatsResponseDto.TrendPointDto tp : stats.getTrendPoints()) {
                         Map<String, Object> tpMap = new HashMap<>();
                         tpMap.put("label", tp.getLabel());
                         tpMap.put("goodRate", tp.getGoodRate());
                         tpMap.put("badRate", tp.getBadRate());
+                        tpMap.put("goodCount", tp.getGoodCount());
                         tpMap.put("badCount", tp.getBadCount());
                         tpMap.put("detailTime", tp.getDetailTime());
                         tpMap.put("isMajorPoint", tp.getIsMajorPoint());
                         tpMap.put("dailyAvgRate", tp.getDailyAvgRate());
                         trendList.add(tpMap);
                     }
-                    map.put("trendPoints", trendList);
                 }
 
+                long finalValid = finalGoodCount + finalBadCount;
+                long finalTotal = finalValid + finalUndetectedCount;
+                double finalRate = finalValid > 0 ? Math.round((finalGoodCount * 100.0 / finalValid) * 10.0) / 10.0 : 0.0;
+                String finalFormattedTime = formatMeasurementSeconds(finalTotal);
+
+                Map<String, Object> map = new HashMap<>();
+                map.put("userId", userId);
+                map.put("period", period != null ? period : "day");
+                map.put("date", dateStr);
+                map.put("totalCount", finalTotal);
+                map.put("goodPostureRate", finalRate);
+                map.put("formattedTime", finalFormattedTime);
+                map.put("totalMeasurementSeconds", finalTotal);
+                map.put("goodCount", finalGoodCount);
+                map.put("badCount", finalBadCount);
+                map.put("undetectedCount", finalUndetectedCount);
+                map.put("vibrationCount", finalVibCount);
+                map.put("avgVisionAngle", stats.getAvgVisionAngle());
+                map.put("avgSensorAngle", stats.getAvgSensorAngle());
+                map.put("morningGoodRate", stats.getMorningGoodRate());
+                map.put("afternoonGoodRate", stats.getAfternoonGoodRate());
+                map.put("eveningGoodRate", stats.getEveningGoodRate());
+                map.put("badPartCounts", finalBadParts);
+                map.put("vibrationPartCounts", finalVibParts);
+                map.put("trendPoints", trendList);
                 map.put("lastUpdated", LocalDateTime.now().toString());
 
                 // 1. dashboard_stats 컬렉션에 날짜별 요약 적재 (예: user1_2026-11-06)
@@ -359,8 +454,8 @@ public class FirebaseFirestoreService {
                 if (LocalDate.now().toString().equals(dateStr)) {
                     Map<String, Object> userSummary = new HashMap<>();
                     userSummary.put("lastActiveAt", LocalDateTime.now().toString());
-                    userSummary.put("todayGoodPostureRate", stats.getGoodPostureRate());
-                    userSummary.put("todayMeasurementTime", stats.getFormattedMeasurementTime());
+                    userSummary.put("todayGoodPostureRate", finalRate);
+                    userSummary.put("todayMeasurementTime", finalFormattedTime);
 
                     firestore.collection("users")
                             .document(userId)
@@ -374,5 +469,30 @@ public class FirebaseFirestoreService {
                 log.warn("[FirebaseFirestoreService] Failed to sync dashboard_stats to Firestore: {}", e.getMessage());
             }
         });
+    }
+
+    private long asLong(Object val, long defaultVal) {
+        if (val == null) return defaultVal;
+        if (val instanceof Number) return ((Number) val).longValue();
+        try {
+            return Long.parseLong(val.toString());
+        } catch (Exception e) {
+            return defaultVal;
+        }
+    }
+
+    private String asString(Object val, String defaultVal) {
+        return (val != null && !val.toString().isBlank()) ? val.toString() : defaultVal;
+    }
+
+    private String formatMeasurementSeconds(long seconds) {
+        long hours = seconds / 3600;
+        long minutes = (seconds % 3600) / 60;
+        long remaining = seconds % 60;
+        StringBuilder sb = new StringBuilder();
+        if (hours > 0) sb.append(hours).append("시간 ");
+        if (minutes > 0 || hours > 0) sb.append(minutes).append("분 ");
+        sb.append(remaining).append("초");
+        return sb.toString();
     }
 }
