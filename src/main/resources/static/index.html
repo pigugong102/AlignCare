@@ -3942,10 +3942,25 @@
                     if (dp.datasetIndex === 2 && dp.parsed.y != null) avgVal = dp.parsed.y;
                 });
 
+                // 일평균 선이 활성화된 경우, 같은 날짜의 일평균(정오 12시 포인트)을 연동하여 툴팁에 함께 표시
+                if (isDailyAvgLineVisible && avgVal == null && currentTrendPoints && currentTrendPoints.length > 0) {
+                    const dayBlockStart = Math.floor(idx / 24) * 24;
+                    const dayNoonPt = currentTrendPoints[dayBlockStart + 12];
+                    if (dayNoonPt && dayNoonPt.dailyAvgRate != null) {
+                        avgVal = dayNoonPt.dailyAvgRate;
+                    }
+                }
+
                 // 미측정 구간(선만 이어져 있고 실제 데이터가 없는 구간)은 마우스를 올려도 툴팁을 표시하지 않음
                 if (goodVal == null && badVal == null && avgVal == null) {
                     tooltipEl.style.opacity = '0';
                     return;
+                }
+
+                const isOnlyDailyAvg = (goodVal == null && badVal == null && avgVal != null);
+                let displayTitle = titleText;
+                if (isOnlyDailyAvg) {
+                    displayTitle = titleText.replace(/\s*\d{2}시$/, '') + ' 일평균';
                 }
 
                 const goodStr = (goodVal != null) ? `${Math.round(goodVal)}%` : '-';
@@ -3965,29 +3980,42 @@
                     </div>
                 ` : '';
 
-                tooltipEl.innerHTML = `
-                    <div style="display:flex; align-items:center; gap:6px; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid ${borderDivider}; font-size:12px; font-weight:700; color:${titleColor}; letter-spacing:0.02em;">
-                        <i class="fa-regular fa-clock" style="color:#60a5fa; font-size:13px;"></i>
-                        <span>${titleText}</span>
-                    </div>
-                    <div style="display:flex; flex-direction:column; gap:6px;">
-                        <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; font-size:12px;">
-                            <div style="display:flex; align-items:center; gap:8px;">
-                                <span style="display:inline-block; width:10px; height:10px; border-radius:9999px; background-color:#10b981; box-shadow:0 0 8px rgba(16,185,129,0.6);"></span>
-                                <span style="color:${labelColor}; font-weight:600;">바른 자세 유지율</span>
-                            </div>
-                            <span style="color:#10b981; font-weight:800; font-size:14px;">${goodStr}</span>
+                if (isOnlyDailyAvg) {
+                    tooltipEl.innerHTML = `
+                        <div style="display:flex; align-items:center; gap:6px; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid ${borderDivider}; font-size:12px; font-weight:700; color:${titleColor}; letter-spacing:0.02em;">
+                            <span style="display:inline-block; width:8px; height:8px; border-radius:9999px; background-color:#3b82f6;"></span>
+                            <span>${displayTitle}</span>
                         </div>
                         <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; font-size:12px;">
-                            <div style="display:flex; align-items:center; gap:8px;">
-                                <span style="display:inline-block; width:10px; height:10px; border-radius:9999px; background-color:#f43f5e; box-shadow:0 0 8px rgba(244,63,94,0.6);"></span>
-                                <span style="color:${labelColor}; font-weight:600;">불량 자세율</span>
-                            </div>
-                            <span style="color:#f43f5e; font-weight:800; font-size:14px;">${badStr}</span>
+                            <span style="color:#60a5fa; font-weight:700;">일평균 바른 자세율</span>
+                            <span style="color:#3b82f6; font-weight:800; font-size:15px;">${Math.round(avgVal)}%</span>
                         </div>
-                        ${avgRowHtml}
-                    </div>
-                `;
+                    `;
+                } else {
+                    tooltipEl.innerHTML = `
+                        <div style="display:flex; align-items:center; gap:6px; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid ${borderDivider}; font-size:12px; font-weight:700; color:${titleColor}; letter-spacing:0.02em;">
+                            <i class="fa-regular fa-clock" style="color:#60a5fa; font-size:13px;"></i>
+                            <span>${displayTitle}</span>
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:6px;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; font-size:12px;">
+                                <div style="display:flex; align-items:center; gap:8px;">
+                                    <span style="display:inline-block; width:10px; height:10px; border-radius:9999px; background-color:#10b981; box-shadow:0 0 8px rgba(16,185,129,0.6);"></span>
+                                    <span style="color:${labelColor}; font-weight:600;">바른 자세 유지율</span>
+                                </div>
+                                <span style="color:#10b981; font-weight:800; font-size:14px;">${goodStr}</span>
+                            </div>
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; font-size:12px;">
+                                <div style="display:flex; align-items:center; gap:8px;">
+                                    <span style="display:inline-block; width:10px; height:10px; border-radius:9999px; background-color:#f43f5e; box-shadow:0 0 8px rgba(244,63,94,0.6);"></span>
+                                    <span style="color:${labelColor}; font-weight:600;">불량 자세율</span>
+                                </div>
+                                <span style="color:#f43f5e; font-weight:800; font-size:14px;">${badStr}</span>
+                            </div>
+                            ${avgRowHtml}
+                        </div>
+                    `;
+                }
             }
 
             const { offsetLeft: posX, offsetTop: posY } = chart.canvas;
@@ -4234,20 +4262,20 @@
                 return 6.5;
             };
 
-            // 일평균 파란색 선 데이터셋 설정
+            // 일평균 파란색 선 데이터셋 설정 (24시간 간격 점들의 왜곡 없는 직관적인 연결을 위해 tension: 0 설정)
             const dailyAvgDatasetConfig = {
                 label: '일평균',
                 data: dailyAvgRateData,
                 borderColor: '#3b82f6',
                 backgroundColor: 'rgba(59, 130, 246, 0.05)',
                 borderWidth: 2.2,
-                tension: 0.25,
+                tension: 0, // 직선으로 단정하게 연결하여 베지어 출렁임 왜곡 완전 방지
                 spanGaps: true, // 데이터 없는 날은 점 없이 선만 연결
-                pointRadius: (c) => (c.raw != null ? 5 : 0), // 데이터 있는 날만 파란 점 5px
+                pointRadius: (c) => (c.raw != null ? 5.5 : 0), // 데이터 있는 날만 파란 점 5.5px
                 pointBackgroundColor: '#3b82f6',
                 pointBorderColor: '#ffffff',
                 pointBorderWidth: 1.5,
-                pointHoverRadius: 7,
+                pointHoverRadius: 7.5,
                 hidden: !isDailyAvgLineVisible,
                 yAxisID: 'y'
             };
@@ -4271,7 +4299,9 @@
                 } else {
                     trendLineChartInstance.data.datasets[2].data = dailyAvgRateData;
                     trendLineChartInstance.data.datasets[2].hidden = !isDailyAvgLineVisible;
-                    trendLineChartInstance.data.datasets[2].pointRadius = (c) => (c.raw != null ? 5 : 0);
+                    trendLineChartInstance.data.datasets[2].tension = 0;
+                    trendLineChartInstance.data.datasets[2].pointRadius = (c) => (c.raw != null ? 5.5 : 0);
+                    trendLineChartInstance.data.datasets[2].pointHoverRadius = (c) => (c.raw != null ? 7.5 : 0);
                     trendLineChartInstance.data.datasets[2].spanGaps = true;
                 }
 

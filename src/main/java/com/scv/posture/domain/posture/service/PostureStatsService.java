@@ -274,8 +274,9 @@ public class PostureStatsService {
         double afternoonRate = aValid > 0 ? Math.round((aGood * 100.0 / aValid) * 10.0) / 10.0 : 0.0;
         double eveningRate = eValid > 0 ? Math.round((eGood * 100.0 / eValid) * 10.0) / 10.0 : 0.0;
 
-        // # 바른 자세 유지율 계산
-        double goodRate = Math.round((goodCount * 100.0 / totalCount) * 10.0) / 10.0;
+        // # 바른 자세 유지율 계산 (미감지 시간 제외, 실제 감지/측정 시간 기준)
+        long validTotal = goodCount + badCount;
+        double goodRate = validTotal > 0 ? Math.round((goodCount * 100.0 / validTotal) * 10.0) / 10.0 : 0.0;
 
         // # 평균 각도 계산
         double avgVisionAngle = projection.getAvgVisionAngle() != null
@@ -470,7 +471,8 @@ public class PostureStatsService {
         long badCount = (projection != null && projection.getBadCount() != null) ? projection.getBadCount() : 0L;
         long undetectedCount = (projection != null && projection.getUndetectedCount() != null) ? projection.getUndetectedCount() : 0L;
         long vibrationCount = (projection != null && projection.getVibrationCount() != null) ? projection.getVibrationCount() : 0L;
-        double goodRate = totalCount > 0 ? Math.round((goodCount * 100.0 / totalCount) * 10.0) / 10.0 : 0.0;
+        long validTotal = goodCount + badCount;
+        double goodRate = validTotal > 0 ? Math.round((goodCount * 100.0 / validTotal) * 10.0) / 10.0 : 0.0;
         double avgVision = (projection != null && projection.getAvgVisionAngle() != null) ? Math.round(projection.getAvgVisionAngle() * 10.0) / 10.0 : 0.0;
         double avgSensor = (projection != null && projection.getAvgSensorAngle() != null) ? Math.round(projection.getAvgSensorAngle() * 10.0) / 10.0 : 0.0;
 
@@ -900,7 +902,8 @@ public class PostureStatsService {
 
         if (totalCount == 0L) return null;
 
-        double goodRate = Math.round((goodCount * 100.0 / totalCount) * 10.0) / 10.0;
+        long validTotal = goodCount + badCount;
+        double goodRate = validTotal > 0 ? Math.round((goodCount * 100.0 / validTotal) * 10.0) / 10.0 : 0.0;
         double avgVisionAngle = angleDays > 0 ? Math.round((sumVisionAngle / angleDays) * 10.0) / 10.0 : 0.0;
         double avgSensorAngle = angleDays > 0 ? Math.round((sumSensorAngle / angleDays) * 10.0) / 10.0 : 0.0;
         double morningRate = mDays > 0 ? Math.round((sumMorning / mDays) * 10.0) / 10.0 : 0.0;
@@ -921,8 +924,15 @@ public class PostureStatsService {
 
                 Double dayAvg = null;
                 List<Map<String, Object>> subHourly = null;
-                if (dData != null && asLong(dData.get("totalCount"), 0L) > 0) {
-                    dayAvg = asDouble(dData.get("goodPostureRate"), null);
+                if (dData != null) {
+                    long dGood = asLong(dData.get("goodCount"), 0L);
+                    long dBad = asLong(dData.get("badCount"), 0L);
+                    long dValid = dGood + dBad;
+                    if (dValid > 0) {
+                        dayAvg = Math.round((dGood * 100.0 / dValid) * 10.0) / 10.0;
+                    } else if (asLong(dData.get("totalCount"), 0L) > 0) {
+                        dayAvg = asDouble(dData.get("goodPostureRate"), null);
+                    }
                     Object tpObj = dData.get("trendPoints");
                     if (tpObj instanceof List<?> list && !list.isEmpty()) {
                         subHourly = (List<Map<String, Object>>) (List<?>) list;
@@ -983,8 +993,15 @@ public class PostureStatsService {
 
                 Double dayAvg = null;
                 List<Map<String, Object>> subHourly = null;
-                if (dData != null && asLong(dData.get("totalCount"), 0L) > 0) {
-                    dayAvg = asDouble(dData.get("goodPostureRate"), null);
+                if (dData != null) {
+                    long dGood = asLong(dData.get("goodCount"), 0L);
+                    long dBad = asLong(dData.get("badCount"), 0L);
+                    long dValid = dGood + dBad;
+                    if (dValid > 0) {
+                        dayAvg = Math.round((dGood * 100.0 / dValid) * 10.0) / 10.0;
+                    } else if (asLong(dData.get("totalCount"), 0L) > 0) {
+                        dayAvg = asDouble(dData.get("goodPostureRate"), null);
+                    }
                     Object tpObj = dData.get("trendPoints");
                     if (tpObj instanceof List<?> list && !list.isEmpty()) {
                         subHourly = (List<Map<String, Object>>) (List<?>) list;

@@ -245,7 +245,8 @@ public class DataMigrationTest {
                     badCount += counts[2];
                 }
                 long undetectedCount = totalCount - (goodCount + badCount);
-                double goodRate = totalCount > 0 ? Math.round((goodCount * 100.0 / totalCount) * 10.0) / 10.0 : 0.0;
+                long validCount = goodCount + badCount;
+                double goodRate = validCount > 0 ? Math.round((goodCount * 100.0 / validCount) * 10.0) / 10.0 : 0.0;
 
                 // 3. Morning, afternoon, evening rates
                 long mG = 0, mV = 0, aG = 0, aV = 0, eG = 0, eV = 0;
@@ -345,9 +346,8 @@ public class DataMigrationTest {
     }
 
     @Test
-    void testCloudRestoredStatsForWeekAndMonth() throws Exception {
+    void inspectDailyAvgValues() throws Exception {
         java.io.File keyFile = new java.io.File("src/main/resources/scv-aligncare-firebase.json");
-        if (!keyFile.exists()) return;
         com.google.auth.oauth2.GoogleCredentials credentials =
                 com.google.auth.oauth2.GoogleCredentials.fromStream(new java.io.FileInputStream(keyFile));
         com.google.firebase.FirebaseOptions options = com.google.firebase.FirebaseOptions.builder()
@@ -360,25 +360,18 @@ public class DataMigrationTest {
         com.google.cloud.firestore.Firestore db = com.google.firebase.cloud.FirestoreClient.getFirestore();
 
         java.time.LocalDate today = java.time.LocalDate.now();
-        java.util.List<java.util.Map<String, Object>> weekList = new java.util.ArrayList<>();
+        System.out.println("=== WEEK DOCS IN FIRESTORE ===");
         for (int i = 6; i >= 0; i--) {
             String d = today.minusDays(i).toString();
             var doc = db.collection("dashboard_stats").document("user1_" + d).get().get();
-            if (doc.exists() && doc.getData() != null) {
-                weekList.add(doc.getData());
-            }
-        }
-
-        System.out.println("Fetched " + weekList.size() + " daily docs from Firestore for week.");
-        for (var day : weekList) {
-            System.out.println("Day: " + day.get("date") + ", total=" + day.get("totalCount") + ", rate=" + day.get("goodPostureRate"));
-            java.util.List<?> tp = (java.util.List<?>) day.get("trendPoints");
-            if (tp != null) {
-                int validH = 0;
-                for (Object o : tp) {
-                    if (((java.util.Map<?,?>)o).get("goodRate") != null) validH++;
-                }
-                System.out.println("  has " + validH + " valid hours in trendPoints");
+            if (doc.exists()) {
+                System.out.println(d + ": goodPostureRate=" + doc.get("goodPostureRate") +
+                        ", totalCount=" + doc.get("totalCount") +
+                        ", goodCount=" + doc.get("goodCount") +
+                        ", badCount=" + doc.get("badCount") +
+                        ", undetected=" + doc.get("undetectedCount"));
+            } else {
+                System.out.println(d + ": NO DOC");
             }
         }
     }
