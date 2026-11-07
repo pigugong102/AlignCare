@@ -929,6 +929,17 @@ public class PostureStatsService {
                     }
                 }
 
+                // 해당 일자에 실제 시간대별 측정 데이터가 존재하는지 확인
+                boolean hasHourlyData = false;
+                if (subHourly != null) {
+                    for (Map<String, Object> hp : subHourly) {
+                        if (hp != null && hp.get("goodRate") != null) {
+                            hasHourlyData = true;
+                            break;
+                        }
+                    }
+                }
+
                 for (int h = 0; h < 24; h++) {
                     String label = (h == 12) ? dName : "";
                     String detailTime = String.format("%d월 %d일 (%s) %02d시", d.getMonthValue(), d.getDayOfMonth(), dShort, h);
@@ -938,13 +949,18 @@ public class PostureStatsService {
                     Double br = null;
                     Long bc = null;
 
-                    if (subHourly != null && h < subHourly.size()) {
+                    if (hasHourlyData && subHourly != null && h < subHourly.size()) {
                         Map<String, Object> hPoint = subHourly.get(h);
                         if (hPoint != null) {
                             gr = (hPoint.get("goodRate") != null) ? asDouble(hPoint.get("goodRate"), null) : null;
                             br = (hPoint.get("badRate") != null) ? asDouble(hPoint.get("badRate"), null) : null;
                             bc = asLong(hPoint.get("badCount"), null);
                         }
+                    } else if (!hasHourlyData && dayAvg != null && h == 12) {
+                        // 세부 시간대 로그가 없는 과거 클라우드 데이터인 경우 정오(12시)에 일평균 수치를 부여하여 메인 추세선이 단절되지 않도록 보장
+                        gr = dayAvg;
+                        br = Math.max(0.0, Math.round((100.0 - dayAvg) * 10.0) / 10.0);
+                        bc = (dData != null) ? asLong(dData.get("badCount"), null) : null;
                     }
 
                     trendPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
@@ -975,6 +991,17 @@ public class PostureStatsService {
                     }
                 }
 
+                // 해당 일자에 실제 시간대별 측정 데이터가 존재하는지 확인
+                boolean hasHourlyData = false;
+                if (subHourly != null) {
+                    for (Map<String, Object> hp : subHourly) {
+                        if (hp != null && hp.get("goodRate") != null) {
+                            hasHourlyData = true;
+                            break;
+                        }
+                    }
+                }
+
                 boolean isMajorDate = (d == 1 || d % 5 == 0 || d == totalDays);
 
                 for (int h = 0; h < 24; h++) {
@@ -986,13 +1013,18 @@ public class PostureStatsService {
                     Double br = null;
                     Long bc = null;
 
-                    if (subHourly != null && h < subHourly.size()) {
+                    if (hasHourlyData && subHourly != null && h < subHourly.size()) {
                         Map<String, Object> hPoint = subHourly.get(h);
                         if (hPoint != null) {
                             gr = (hPoint.get("goodRate") != null) ? asDouble(hPoint.get("goodRate"), null) : null;
                             br = (hPoint.get("badRate") != null) ? asDouble(hPoint.get("badRate"), null) : null;
                             bc = asLong(hPoint.get("badCount"), null);
                         }
+                    } else if (!hasHourlyData && dayAvg != null && h == 12) {
+                        // 세부 시간대 로그가 없는 과거 클라우드 데이터인 경우 정오(12시)에 일평균 수치를 부여하여 메인 추세선이 단절되지 않도록 보장
+                        gr = dayAvg;
+                        br = Math.max(0.0, Math.round((100.0 - dayAvg) * 10.0) / 10.0);
+                        bc = (dData != null) ? asLong(dData.get("badCount"), null) : null;
                     }
 
                     trendPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
