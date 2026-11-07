@@ -79,5 +79,6 @@ public class PostureStatsResponseDto {
         private Long badCount;
         private String detailTime;
         private Boolean isMajorPoint;
+        private Double dailyAvgRate; // # 일평균 바른 자세율 (날짜별 정오 포인트에만 부여, 미측정일은 null)
     }
 }

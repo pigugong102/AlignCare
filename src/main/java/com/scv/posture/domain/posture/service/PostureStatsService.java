@@ -120,32 +120,54 @@ public class PostureStatsService {
         Map<String, Long> badPartCounts = createEmptyPartMap();
         Map<String, Long> vibrationPartCounts = createEmptyPartMap();
 
-        // # 0건일 때: 로컬 DB에 없으면 클라우드(Firestore dashboard_stats)에 오늘자 통계가 있는지 1회 확인
+        // # 0건일 때: 로컬 DB에 없으면 클라우드(Firestore dashboard_stats) 통계 복원 시도
         if (totalCount == 0L) {
-            if ("day".equalsIgnoreCase(normalizedPeriod)) {
-                long nowMs = System.currentTimeMillis();
-                CachedStats cached = remoteStatsCache.get(targetUserId);
-                if (cached != null && (nowMs - cached.cachedAt) < 300_000L) {
-                    return cached.dto;
-                }
+            String cacheKey = targetUserId + "_" + normalizedPeriod;
+            long nowMs = System.currentTimeMillis();
+            CachedStats cached = remoteStatsCache.get(cacheKey);
+            if (cached != null && (nowMs - cached.cachedAt) < 300_000L && cached.dto != null && cached.dto.getTotalCount() != null && cached.dto.getTotalCount() > 0L) {
+                return cached.dto;
+            }
 
-                // 다른 PC에서 측정한 오늘자 요약 통계가 있는지 Firestore에서 단 1개 문서만 조회
-                try {
+            try {
+                if ("day".equalsIgnoreCase(normalizedPeriod)) {
+                    // 오늘 1일치 Firestore 단일 문서 복원
                     String todayStr = LocalDate.now().toString();
                     Optional<Map<String, Object>> cloudStatsOpt = firebaseFirestoreService.findDashboardStats(targetUserId, todayStr);
                     if (cloudStatsOpt.isPresent()) {
                         PostureStatsResponseDto restored = parseDashboardStatsFromCloud(cloudStatsOpt.get(), normalizedPeriod, startTime, endTime);
                         if (restored != null && restored.getTotalCount() != null && restored.getTotalCount() > 0L) {
-                            remoteStatsCache.put(targetUserId, new CachedStats(restored, nowMs));
+                            remoteStatsCache.put(cacheKey, new CachedStats(restored, nowMs));
                             return restored;
                         }
                     }
-                } catch (Exception e) {
-                    log.debug("[PostureStatsService] Cloud stats lookup skipped: {}", e.getMessage());
+                } else if ("week".equalsIgnoreCase(normalizedPeriod)) {
+                    // 최근 7일(6일 전 ~ 오늘) Firestore 기간 일별 통계 집계 복원
+                    LocalDate sDate = LocalDate.now().minusDays(6);
+                    LocalDate eDate = LocalDate.now();
+                    List<Map<String, Object>> dailyList = firebaseFirestoreService.fetchDashboardStatsRange(targetUserId, sDate, eDate);
+                    PostureStatsResponseDto restored = aggregateDashboardStatsFromCloud(dailyList, normalizedPeriod, startTime, endTime);
+                    if (restored != null && restored.getTotalCount() != null && restored.getTotalCount() > 0L) {
+                        remoteStatsCache.put(cacheKey, new CachedStats(restored, nowMs));
+                        return restored;
+                    }
+                } else if ("month".equalsIgnoreCase(normalizedPeriod)) {
+                    // 이번 달(1일 ~ 오늘) Firestore 기간 일별 통계 집계 복원
+                    LocalDate sDate = LocalDate.now().withDayOfMonth(1);
+                    LocalDate eDate = LocalDate.now();
+                    List<Map<String, Object>> dailyList = firebaseFirestoreService.fetchDashboardStatsRange(targetUserId, sDate, eDate);
+                    PostureStatsResponseDto restored = aggregateDashboardStatsFromCloud(dailyList, normalizedPeriod, startTime, endTime);
+                    if (restored != null && restored.getTotalCount() != null && restored.getTotalCount() > 0L) {
+                        remoteStatsCache.put(cacheKey, new CachedStats(restored, nowMs));
+                        return restored;
+                    }
                 }
+            } catch (Exception e) {
+                log.debug("[PostureStatsService] Cloud stats lookup skipped: {}", e.getMessage());
             }
 
-            PostureStatsResponseDto zeroRes = PostureStatsResponseDto.builder()
+            // 데이터가 아예 없을 때만 0건 DTO를 반환하되, 절대 캐시에 저장하지 않아 캐시를 오염시키지 않음
+            return PostureStatsResponseDto.builder()
                     .period(normalizedPeriod)
                     .startTime(startTime)
                     .endTime(endTime)
@@ -166,9 +188,6 @@ public class PostureStatsService {
                     .afternoonGoodRate(0.0)
                     .eveningGoodRate(0.0)
                     .build();
-
-            remoteStatsCache.put(targetUserId, new CachedStats(zeroRes, System.currentTimeMillis()));
-            return zeroRes;
         }
 
         long goodCount = projection.getGoodCount() != null ? projection.getGoodCount() : 0L;
@@ -293,25 +312,29 @@ public class PostureStatsService {
         // Firebase Cloud Firestore에 일별 요약 통계 동기화 (최소 3분 쿨다운을 두어 쓰기 한도 20,000회 보호)
         if ("day".equalsIgnoreCase(normalizedPeriod) && totalCount > 0L) {
             long nowMs = System.currentTimeMillis();
+            remoteStatsCache.put(targetUserId + "_day", new CachedStats(response, nowMs));
             Long lastStatsSync = lastDashboardStatsSyncMap.get(targetUserId);
             if (lastStatsSync == null || (nowMs - lastStatsSync) >= 180_000L) {
                 lastDashboardStatsSyncMap.put(targetUserId, nowMs);
                 firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, response);
             }
+        } else if (totalCount > 0L) {
+            remoteStatsCache.put(targetUserId + "_" + normalizedPeriod, new CachedStats(response, System.currentTimeMillis()));
         }
 
         return response;
     }
 
-    // # 로그아웃 또는 종료 시 특정 사용자의 오늘자 최신 통계 리포트를 Firestore에 즉시 동기화
+    // # 로그아웃 또는 종료 시 특정 사용자의 오늘자 최신 통계 리포트를 Firestore에 즉시 동기화 (하루치 단일 문서 전송)
     @Transactional
     public void forceSyncDashboardStats(String userId) {
         if (!firebaseFirestoreService.isFirebaseEnabled() || userId == null || userId.isBlank()) return;
         try {
+            LocalDate today = LocalDate.now();
             PostureStatsResponseDto stats = getPostureStats("day", userId);
             if (stats != null && stats.getTotalCount() != null && stats.getTotalCount() > 0L) {
                 lastDashboardStatsSyncMap.put(userId.trim(), System.currentTimeMillis());
-                firebaseFirestoreService.syncDashboardStats(userId.trim(), "day", stats);
+                firebaseFirestoreService.syncDashboardStats(userId.trim(), today.toString(), "day", stats);
                 log.info("[PostureStatsService] Force-synced today's dashboard stats for '{}' on logout/shutdown.", userId);
             }
         } catch (Exception e) {
@@ -529,7 +552,7 @@ public class PostureStatsService {
                             .badRate(badRate)
                             .badCount(bad)
                             .detailTime(detailTime)
-                            .isMajorPoint(true)
+                            .isMajorPoint(true) // 오늘 실측치가 있는 시간대 점 활성화
                             .build());
                 } else {
                     points.add(PostureStatsResponseDto.TrendPointDto.builder()
@@ -544,7 +567,7 @@ public class PostureStatsService {
             }
 
         } else if ("week".equalsIgnoreCase(normalizedPeriod)) {
-            // 최근 7일 (오늘 포함 7일 전부터 오늘까지 순서대로)
+            // 최근 7일 (오늘 포함 7일 전부터 오늘까지 순서대로, 순수 실측치 매핑 및 일평균 포인트 산출)
             LocalDate today = LocalDate.now();
 
             for (int i = 6; i >= 0; i--) {
@@ -552,28 +575,32 @@ public class PostureStatsService {
                 String dayDisplayName = targetDate.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.KOREAN);
                 String dayShortName = targetDate.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.KOREAN);
 
-                // 해당 일자에 데이터가 존재하는 시간대 중 최대 측정 건수 시간 찾기 (대표 포인트용)
-                int maxCountHour = -1;
-                long maxValid = 0;
+                // 해당 일자 하루 전체의 통계 집계 (일평균 파란색 선용)
+                long dayGoodTotal = 0;
+                long dayBadTotal = 0;
                 for (int h = 0; h < 24; h++) {
                     String key = String.format("%s-%02d", targetDate.format(DateTimeFormatter.ofPattern("yyyyMMdd")), h);
                     int[] stats = hourlyStats.get(key);
-                    if (stats != null && (stats[0] + stats[1]) > maxValid) {
-                        maxValid = stats[0] + stats[1];
-                        maxCountHour = h;
+                    if (stats != null) {
+                        dayGoodTotal += stats[0];
+                        dayBadTotal += stats[1];
                     }
                 }
-                int repHour = (maxCountHour >= 0) ? maxCountHour : 12;
+                long dayValidTotal = dayGoodTotal + dayBadTotal;
+                Double dayAvgGoodRate = dayValidTotal > 0
+                        ? Math.round((dayGoodTotal * 100.0 / dayValidTotal) * 10.0) / 10.0
+                        : null;
 
                 // 24시간 시간 단위 포인트 생성
                 for (int h = 0; h < 24; h++) {
-                    // X축 라벨은 각 요일의 정오(12시)에만 표시하여 7개 요일이 깔끔하게 표시되도록 함
                     String label = (h == 12) ? dayDisplayName : "";
                     String detailTime = String.format("%d월 %d일 (%s) %02d시",
                             targetDate.getMonthValue(), targetDate.getDayOfMonth(), dayShortName, h);
                     String key = String.format("%s-%02d", targetDate.format(DateTimeFormatter.ofPattern("yyyyMMdd")), h);
                     int[] stats = hourlyStats.get(key);
-                    boolean isRep = (h == repHour && maxValid > 0);
+
+                    // h == 12 (정오)에만 해당 날짜의 일평균 바른 자세율(dailyAvgRate)을 부여 (미측정일은 null)
+                    Double dailyAvg = (h == 12) ? dayAvgGoodRate : null;
 
                     if (stats != null && (stats[0] + stats[1]) > 0) {
                         long good = stats[0];
@@ -587,7 +614,8 @@ public class PostureStatsService {
                                 .badRate(badRate)
                                 .badCount(bad)
                                 .detailTime(detailTime)
-                                .isMajorPoint(isRep)
+                                .isMajorPoint(false)
+                                .dailyAvgRate(dailyAvg)
                                 .build());
                     } else {
                         points.add(PostureStatsResponseDto.TrendPointDto.builder()
@@ -597,83 +625,79 @@ public class PostureStatsService {
                                 .badCount(null)
                                 .detailTime(detailTime)
                                 .isMajorPoint(false)
+                                .dailyAvgRate(dailyAvg)
                                 .build());
                     }
                 }
             }
 
         } else if ("month".equalsIgnoreCase(normalizedPeriod)) {
-            // 이번달 4개 주차별 분할 & 시간 단위 반영
+            // 이번달 (1일 ~ 말일 날짜 단위 표기 및 일평균 포인트 산출)
             LocalDate today = LocalDate.now();
-            int lengthOfMonth = today.lengthOfMonth();
-            int[][] weekDayRanges = {
-                    {1, 7},
-                    {8, 14},
-                    {15, 21},
-                    {22, lengthOfMonth}
-            };
+            int totalDays = today.lengthOfMonth();
 
-            for (int w = 0; w < 4; w++) {
-                String weekLabel = (w + 1) + "주차";
-                int startDay = weekDayRanges[w][0];
-                int endDay = weekDayRanges[w][1];
-                int midDay = (startDay + endDay) / 2;
-
-                // 주차 내 최대 측정 시간 찾기 (주차 대표 포인트)
-                String maxHourKey = null;
-                long maxValid = 0;
-                for (int d = startDay; d <= endDay; d++) {
-                    for (int h = 0; h < 24; h++) {
-                        String key = String.format("%04d%02d%02d-%02d", today.getYear(), today.getMonthValue(), d, h);
-                        int[] stats = hourlyStats.get(key);
-                        if (stats != null && (stats[0] + stats[1]) > maxValid) {
-                            maxValid = stats[0] + stats[1];
-                            maxHourKey = key;
-                        }
+            for (int d = 1; d <= totalDays; d++) {
+                // 해당 일자 하루 전체의 통계 집계 (일평균 파란색 선용)
+                long dayGoodTotal = 0;
+                long dayBadTotal = 0;
+                for (int h = 0; h < 24; h++) {
+                    String key = String.format("%04d%02d%02d-%02d", today.getYear(), today.getMonthValue(), d, h);
+                    int[] stats = hourlyStats.get(key);
+                    if (stats != null) {
+                        dayGoodTotal += stats[0];
+                        dayBadTotal += stats[1];
                     }
                 }
+                long dayValidTotal = dayGoodTotal + dayBadTotal;
+                Double dayAvgGoodRate = dayValidTotal > 0
+                        ? Math.round((dayGoodTotal * 100.0 / dayValidTotal) * 10.0) / 10.0
+                        : null;
 
-                for (int d = startDay; d <= endDay; d++) {
-                    for (int h = 0; h < 24; h++) {
-                        String label = (d == midDay && h == 12) ? weekLabel : "";
-                        String detailTime = String.format("%d월 %d일 %02d시 (%s)",
-                                today.getMonthValue(), d, h, weekLabel);
-                        String key = String.format("%04d%02d%02d-%02d", today.getYear(), today.getMonthValue(), d, h);
-                        int[] stats = hourlyStats.get(key);
-                        boolean isRep = (key.equals(maxHourKey) && maxValid > 0);
+                // X축 라벨은 1일, 5일, 10일, 15일, 20일, 25일, 말일의 정오(12시)에 표시하여 가독성 극대화
+                boolean isMajorDate = (d == 1 || d % 5 == 0 || d == totalDays);
 
-                        if (stats != null && (stats[0] + stats[1]) > 0) {
-                            long good = stats[0];
-                            long bad = stats[1];
-                            long valid = good + bad;
-                            double goodRate = Math.round((good * 100.0 / valid) * 10.0) / 10.0;
-                            double badRate = Math.round((bad * 100.0 / valid) * 10.0) / 10.0;
-                            points.add(PostureStatsResponseDto.TrendPointDto.builder()
-                                    .label(label)
-                                    .goodRate(goodRate)
-                                    .badRate(badRate)
-                                    .badCount(bad)
-                                    .detailTime(detailTime)
-                                    .isMajorPoint(isRep)
-                                    .build());
-                        } else {
-                            points.add(PostureStatsResponseDto.TrendPointDto.builder()
-                                    .label(label)
-                                    .goodRate(null)
-                                    .badRate(null)
-                                    .badCount(null)
-                                    .detailTime(detailTime)
-                                    .isMajorPoint(false)
-                                    .build());
-                        }
+                for (int h = 0; h < 24; h++) {
+                    String label = (isMajorDate && h == 12) ? String.format("%d일", d) : "";
+                    String detailTime = String.format("%d월 %d일 %02d시",
+                            today.getMonthValue(), d, h);
+                    String key = String.format("%04d%02d%02d-%02d", today.getYear(), today.getMonthValue(), d, h);
+                    int[] stats = hourlyStats.get(key);
+
+                    // h == 12 (정오)에만 해당 날짜의 일평균 바른 자세율(dailyAvgRate)을 부여 (미측정일은 null)
+                    Double dailyAvg = (h == 12) ? dayAvgGoodRate : null;
+
+                    if (stats != null && (stats[0] + stats[1]) > 0) {
+                        long good = stats[0];
+                        long bad = stats[1];
+                        long valid = good + bad;
+                        double goodRate = Math.round((good * 100.0 / valid) * 10.0) / 10.0;
+                        double badRate = Math.round((bad * 100.0 / valid) * 10.0) / 10.0;
+                        points.add(PostureStatsResponseDto.TrendPointDto.builder()
+                                .label(label)
+                                .goodRate(goodRate)
+                                .badRate(badRate)
+                                .badCount(bad)
+                                .detailTime(detailTime)
+                                .isMajorPoint(false)
+                                .dailyAvgRate(dailyAvg)
+                                .build());
+                    } else {
+                        points.add(PostureStatsResponseDto.TrendPointDto.builder()
+                                .label(label)
+                                .goodRate(null)
+                                .badRate(null)
+                                .badCount(null)
+                                .detailTime(detailTime)
+                                .isMajorPoint(false)
+                                .dailyAvgRate(dailyAvg)
+                                .build());
                     }
                 }
             }
         }
 
-        // 측정하지 않은 빈 시간대는 실측값 사이를 자연스럽게 이어주도록 선형 보간 (SRS 추세선 연결)
-        interpolateMissingPoints(points);
-
+        // 미측정 시간대는 임의의 가짜 수치를 만들어내지 않고 순수 null로 유지합니다.
+        // 프론트엔드 Chart.js의 spanGaps=true로 선만 자연스럽게 이어지고, 마우스 호버링 시에는 데이터가 뜨지 않습니다.
         return points;
     }
 
@@ -798,6 +822,185 @@ public class PostureStatsService {
                 .morningGoodRate(morningGoodRate)
                 .afternoonGoodRate(afternoonGoodRate)
                 .eveningGoodRate(eveningGoodRate)
+                .build();
+    }
+
+    @SuppressWarnings("unchecked")
+    private PostureStatsResponseDto aggregateDashboardStatsFromCloud(List<Map<String, Object>> dailyList,
+                                                                     String period,
+                                                                     LocalDateTime startTime,
+                                                                     LocalDateTime endTime) {
+        if (dailyList == null || dailyList.isEmpty()) return null;
+
+        long totalCount = 0L;
+        long totalSeconds = 0L;
+        long goodCount = 0L;
+        long badCount = 0L;
+        long undetectedCount = 0L;
+        long vibrationCount = 0L;
+        double sumVisionAngle = 0.0;
+        double sumSensorAngle = 0.0;
+        int angleDays = 0;
+        double sumMorning = 0.0;
+        double sumAfternoon = 0.0;
+        double sumEvening = 0.0;
+        int mDays = 0, aDays = 0, eDays = 0;
+
+        Map<String, Long> badPartCounts = createEmptyPartMap();
+        Map<String, Long> vibrationPartCounts = createEmptyPartMap();
+        Map<String, Map<String, Object>> dateMap = new HashMap<>();
+
+        for (Map<String, Object> day : dailyList) {
+            String dateStr = asString(day.get("date"), "");
+            if (!dateStr.isBlank()) {
+                dateMap.put(dateStr, day);
+            }
+            long tc = asLong(day.get("totalCount"), 0L);
+            totalCount += tc;
+            totalSeconds += asLong(day.get("totalMeasurementSeconds"), tc);
+            goodCount += asLong(day.get("goodCount"), 0L);
+            badCount += asLong(day.get("badCount"), 0L);
+            undetectedCount += asLong(day.get("undetectedCount"), 0L);
+            vibrationCount += asLong(day.get("vibrationCount"), 0L);
+
+            Double va = asDouble(day.get("avgVisionAngle"), null);
+            Double sa = asDouble(day.get("avgSensorAngle"), null);
+            if (va != null && sa != null && tc > 0) {
+                sumVisionAngle += va;
+                sumSensorAngle += sa;
+                angleDays++;
+            }
+
+            Double m = asDouble(day.get("morningGoodRate"), null);
+            Double a = asDouble(day.get("afternoonGoodRate"), null);
+            Double e = asDouble(day.get("eveningGoodRate"), null);
+            if (m != null && m > 0) { sumMorning += m; mDays++; }
+            if (a != null && a > 0) { sumAfternoon += a; aDays++; }
+            if (e != null && e > 0) { sumEvening += e; eDays++; }
+
+            Object badObj = day.get("badPartCounts");
+            if (badObj instanceof Map<?, ?> mObj) {
+                for (Map.Entry<?, ?> entry : mObj.entrySet()) {
+                    if (entry.getKey() != null && badPartCounts.containsKey(entry.getKey().toString())) {
+                        badPartCounts.put(entry.getKey().toString(), badPartCounts.get(entry.getKey().toString()) + asLong(entry.getValue(), 0L));
+                    }
+                }
+            }
+
+            Object vibObj = day.get("vibrationPartCounts");
+            if (vibObj instanceof Map<?, ?> vObj) {
+                for (Map.Entry<?, ?> entry : vObj.entrySet()) {
+                    if (entry.getKey() != null && vibrationPartCounts.containsKey(entry.getKey().toString())) {
+                        vibrationPartCounts.put(entry.getKey().toString(), vibrationPartCounts.get(entry.getKey().toString()) + asLong(entry.getValue(), 0L));
+                    }
+                }
+            }
+        }
+
+        if (totalCount == 0L) return null;
+
+        double goodRate = Math.round((goodCount * 100.0 / totalCount) * 10.0) / 10.0;
+        double avgVisionAngle = angleDays > 0 ? Math.round((sumVisionAngle / angleDays) * 10.0) / 10.0 : 0.0;
+        double avgSensorAngle = angleDays > 0 ? Math.round((sumSensorAngle / angleDays) * 10.0) / 10.0 : 0.0;
+        double morningRate = mDays > 0 ? Math.round((sumMorning / mDays) * 10.0) / 10.0 : 0.0;
+        double afternoonRate = aDays > 0 ? Math.round((sumAfternoon / aDays) * 10.0) / 10.0 : 0.0;
+        double eveningRate = eDays > 0 ? Math.round((sumEvening / eDays) * 10.0) / 10.0 : 0.0;
+
+        List<PostureStatsResponseDto.TrendPointDto> trendPoints = new ArrayList<>();
+        LocalDate today = LocalDate.now();
+
+        if ("week".equalsIgnoreCase(period)) {
+            String[] dayNames = {"일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"};
+            for (int i = 6; i >= 0; i--) {
+                LocalDate d = today.minusDays(i);
+                String dName = dayNames[d.getDayOfWeek().getValue() % 7];
+                String dKey = d.toString();
+                String detailTime = String.format("%d월 %d일 (%s)", d.getMonthValue(), d.getDayOfMonth(), dName);
+                Map<String, Object> dData = dateMap.get(dKey);
+
+                if (dData != null && asLong(dData.get("totalCount"), 0L) > 0) {
+                    Double gr = asDouble(dData.get("goodPostureRate"), 0.0);
+                    Long bc = asLong(dData.get("badCount"), 0L);
+                    trendPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
+                            .label(dName)
+                            .goodRate(gr)
+                            .badRate(Math.max(0.0, 100.0 - gr))
+                            .badCount(bc)
+                            .detailTime(detailTime)
+                            .isMajorPoint(true)
+                            .build());
+                } else {
+                    trendPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
+                            .label(dName)
+                            .goodRate(null)
+                            .badRate(null)
+                            .badCount(null)
+                            .detailTime(detailTime)
+                            .isMajorPoint(false)
+                            .build());
+                }
+            }
+        } else if ("month".equalsIgnoreCase(period)) {
+            Map<Integer, long[]> weekAgg = new HashMap<>();
+            for (Map.Entry<String, Map<String, Object>> entry : dateMap.entrySet()) {
+                try {
+                    LocalDate d = LocalDate.parse(entry.getKey());
+                    int dayOfMonth = d.getDayOfMonth();
+                    int wNum = (dayOfMonth <= 7) ? 1 : (dayOfMonth <= 14) ? 2 : (dayOfMonth <= 21) ? 3 : 4;
+                    weekAgg.computeIfAbsent(wNum, k -> new long[3]);
+                    weekAgg.get(wNum)[0] += asLong(entry.getValue().get("goodCount"), 0L);
+                    weekAgg.get(wNum)[1] += asLong(entry.getValue().get("totalCount"), 0L);
+                    weekAgg.get(wNum)[2] += asLong(entry.getValue().get("badCount"), 0L);
+                } catch (Exception ignored) {}
+            }
+
+            for (int w = 1; w <= 4; w++) {
+                String label = w + "주차";
+                String detailTime = String.format("%d월 %d주차 통계", today.getMonthValue(), w);
+                long[] wStats = weekAgg.get(w);
+                if (wStats != null && wStats[1] > 0) {
+                    double gr = Math.round((wStats[0] * 100.0 / wStats[1]) * 10.0) / 10.0;
+                    trendPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
+                            .label(label)
+                            .goodRate(gr)
+                            .badRate(Math.max(0.0, 100.0 - gr))
+                            .badCount(wStats[2])
+                            .detailTime(detailTime)
+                            .isMajorPoint(true)
+                            .build());
+                } else {
+                    trendPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
+                            .label(label)
+                            .goodRate(null)
+                            .badRate(null)
+                            .badCount(null)
+                            .detailTime(detailTime)
+                            .isMajorPoint(false)
+                            .build());
+                }
+            }
+        }
+
+        return PostureStatsResponseDto.builder()
+                .period(period)
+                .startTime(startTime)
+                .endTime(endTime)
+                .totalCount(totalCount)
+                .totalMeasurementSeconds(totalSeconds)
+                .formattedMeasurementTime(formatSeconds(totalSeconds))
+                .goodPostureRate(goodRate)
+                .totalVibrationCount(vibrationCount)
+                .avgVisionAngle(avgVisionAngle)
+                .avgSensorAngle(avgSensorAngle)
+                .goodCount(goodCount)
+                .badCount(badCount)
+                .undetectedCount(undetectedCount)
+                .trendPoints(trendPoints)
+                .badPartCounts(badPartCounts)
+                .vibrationPartCounts(vibrationPartCounts)
+                .morningGoodRate(morningRate)
+                .afternoonGoodRate(afternoonRate)
+                .eveningGoodRate(eveningRate)
                 .build();
     }
 

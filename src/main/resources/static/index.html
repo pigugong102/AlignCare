@@ -850,6 +850,11 @@
                             <span class="inline-flex items-center gap-1.5">
                                 <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span> 불량 자세율
                             </span>
+                            <!-- # 일평균 추세선 토글 버튼 (최근 7일, 이번달) -->
+                            <button type="button" id="btnToggleDailyAvg" onclick="toggleDailyAvgLine()" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border border-blue-500/30 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 transition-all cursor-pointer select-none ml-1 hidden" title="날짜별 일평균 자세율 선 표시">
+                                <span class="w-2 h-2 rounded-full bg-blue-400"></span>
+                                <span>일평균</span>
+                            </button>
                         </div>
                     </div>
 
@@ -1868,6 +1873,15 @@
                 }
             } else if (tab === 'dashboard') {
                 startDashboardPolling();
+                // 탭이 hidden에서 해제된 직후 Chart.js 크기 재계산 및 렌더링 보정
+                setTimeout(() => {
+                    if (typeof postureChartInstance !== 'undefined' && postureChartInstance) {
+                        postureChartInstance.resize();
+                    }
+                    if (typeof trendLineChartInstance !== 'undefined' && trendLineChartInstance) {
+                        trendLineChartInstance.resize();
+                    }
+                }, 60);
             } else if (tab === 'settings') {
                 stopDashboardPolling();
                 loadUserConfig();
@@ -3871,6 +3885,25 @@
             }
         }
 
+        // # 일평균 추세선(파란색 선) 표시 여부 상태
+        let isDailyAvgLineVisible = false;
+
+        function toggleDailyAvgLine() {
+            isDailyAvgLineVisible = !isDailyAvgLineVisible;
+            const btn = document.getElementById('btnToggleDailyAvg');
+            if (btn) {
+                if (isDailyAvgLineVisible) {
+                    btn.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border border-blue-500 bg-blue-600 text-white shadow-sm shadow-blue-500/30 transition-all cursor-pointer select-none ml-1';
+                } else {
+                    btn.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border border-blue-500/30 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 transition-all cursor-pointer select-none ml-1';
+                }
+            }
+            if (trendLineChartInstance && trendLineChartInstance.data.datasets.length > 2) {
+                trendLineChartInstance.data.datasets[2].hidden = !isDailyAvgLineVisible;
+                trendLineChartInstance.update();
+            }
+        }
+
         // # 고대비 초선명 커스텀 HTML 툴팁 렌더러 (캔버스 뭉개짐/흐림 완전 방지)
         function renderTrendChartTooltip(context) {
             const { chart, tooltip } = context;
@@ -3902,10 +3935,18 @@
 
                 let goodVal = null;
                 let badVal = null;
+                let avgVal = null;
                 tooltip.dataPoints.forEach(dp => {
                     if (dp.datasetIndex === 0 && dp.parsed.y != null) goodVal = dp.parsed.y;
                     if (dp.datasetIndex === 1 && dp.parsed.y != null) badVal = dp.parsed.y;
+                    if (dp.datasetIndex === 2 && dp.parsed.y != null) avgVal = dp.parsed.y;
                 });
+
+                // 미측정 구간(선만 이어져 있고 실제 데이터가 없는 구간)은 마우스를 올려도 툴팁을 표시하지 않음
+                if (goodVal == null && badVal == null && avgVal == null) {
+                    tooltipEl.style.opacity = '0';
+                    return;
+                }
 
                 const goodStr = (goodVal != null) ? `${Math.round(goodVal)}%` : '-';
                 const badStr = (badVal != null) ? `${Math.round(badVal)}%` : '-';
@@ -3913,6 +3954,16 @@
                 const titleColor = isLight ? '#0f172a' : '#ffffff';
                 const labelColor = isLight ? '#334155' : '#e4e4e7';
                 const borderDivider = isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.12)';
+
+                const avgRowHtml = (avgVal != null && isDailyAvgLineVisible) ? `
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; font-size:12px; padding-top:6px; margin-top:4px; border-top:1px dashed ${borderDivider};">
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <span style="display:inline-block; width:10px; height:10px; border-radius:9999px; background-color:#3b82f6; box-shadow:0 0 8px rgba(59,130,246,0.6);"></span>
+                            <span style="color:#60a5fa; font-weight:700;">일평균 자세율</span>
+                        </div>
+                        <span style="color:#3b82f6; font-weight:800; font-size:14px;">${Math.round(avgVal)}%</span>
+                    </div>
+                ` : '';
 
                 tooltipEl.innerHTML = `
                     <div style="display:flex; align-items:center; gap:6px; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid ${borderDivider}; font-size:12px; font-weight:700; color:${titleColor}; letter-spacing:0.02em;">
@@ -3934,6 +3985,7 @@
                             </div>
                             <span style="color:#f43f5e; font-weight:800; font-size:14px;">${badStr}</span>
                         </div>
+                        ${avgRowHtml}
                     </div>
                 `;
             }
@@ -4010,13 +4062,24 @@
                 if (titleEl) titleEl.innerText = '최근 7일 요일별 자세 유지율 및 불량 자세 빈도';
                 if (subEl) subEl.innerText = '한 주 동안의 요일별 자세 유지율(%) 및 불량 자세율(%) 변화 추이입니다.';
             } else {
-                if (titleEl) titleEl.innerText = '이번달 주차별 자세 유지율 및 불량 자세 빈도';
-                if (subEl) subEl.innerText = '이번달 주차별 자세 교정 개선 추세선입니다.';
+                if (titleEl) titleEl.innerText = '이번달 일자별 자세 유지율 및 불량 자세 빈도';
+                if (subEl) subEl.innerText = '이번달 날짜별 자세 유지율(%) 및 불량 자세율(%) 변화 추이입니다.';
+            }
+
+            // 일평균 추세선 버튼 노출 제어 (최근 7일, 이번달에서만 노출)
+            const btnDailyAvg = document.getElementById('btnToggleDailyAvg');
+            if (btnDailyAvg) {
+                if (period === 'week' || period === 'month') {
+                    btnDailyAvg.classList.remove('hidden');
+                } else {
+                    btnDailyAvg.classList.add('hidden');
+                }
             }
 
             let labels = [];
             let goodRateData = [];
             let badRateData = [];
+            let dailyAvgRateData = [];
 
             // 1. 백엔드 DB에서 전달받은 실제 시계열 포인트(trendPoints) 최우선 매핑
             if (data && Array.isArray(data.trendPoints) && data.trendPoints.length > 0) {
@@ -4028,6 +4091,7 @@
                     if (p.goodRate != null && !isNaN(p.goodRate)) return Math.max(0, 100 - Math.round(p.goodRate));
                     return null;
                 });
+                dailyAvgRateData = data.trendPoints.map(p => (p.dailyAvgRate != null && !isNaN(p.dailyAvgRate)) ? Math.round(p.dailyAvgRate) : null);
             } else {
                 // 2. 오프라인 폴백 (데이터가 없는 구간은 절대 0이 아닌 null로 설정)
                 currentTrendPoints = [];
@@ -4045,12 +4109,14 @@
                         const isCur = (h === curH && validCount > 0);
                         goodRateData.push(isCur ? actualRate : null);
                         badRateData.push(isCur ? actualBadRate : null);
+                        dailyAvgRateData.push(null);
                         currentTrendPoints.push({
                             label: lbl,
                             goodRate: isCur ? actualRate : null,
                             badRate: isCur ? actualBadRate : null,
                             detailTime: detail,
-                            isMajorPoint: isCur
+                            isMajorPoint: false,
+                            dailyAvgRate: null
                         });
                     }
                 } else if (period === 'week') {
@@ -4075,12 +4141,14 @@
                             const hasData = (isToday && h === todayDate.getHours());
                             goodRateData.push(hasData ? actualRate : null);
                             badRateData.push(hasData ? actualBadRate : null);
+                            dailyAvgRateData.push((h === 12 && isToday) ? actualRate : null);
                             currentTrendPoints.push({
                                 label: lbl,
                                 goodRate: hasData ? actualRate : null,
                                 badRate: hasData ? actualBadRate : null,
                                 detailTime: detail,
-                                isMajorPoint: hasData
+                                isMajorPoint: false,
+                                dailyAvgRate: (h === 12 && isToday) ? actualRate : null
                             });
                         }
                     }
@@ -4094,54 +4162,29 @@
                     const actualBadRate = Math.max(0, 100 - actualRate);
 
                     for (let day = 1; day <= totalDays; day++) {
-                        let weekNum = 1;
-                        if (day > 21) weekNum = 4;
-                        else if (day > 14) weekNum = 3;
-                        else if (day > 7) weekNum = 2;
+                        const isMajorDate = (day === 1 || day % 5 === 0 || day === totalDays);
 
                         for (let h = 0; h < 24; h++) {
-                            const isMid = ((weekNum === 1 && day === 4 && h === 12) ||
-                                           (weekNum === 2 && day === 11 && h === 12) ||
-                                           (weekNum === 3 && day === 18 && h === 12) ||
-                                           (weekNum === 4 && day === 26 && h === 12));
-                            const lbl = isMid ? `${weekNum}주차` : '';
-                            const detail = `${month + 1}월 ${day}일 ${String(h).padStart(2, '0')}시 (${weekNum}주차)`;
+                            const lbl = (isMajorDate && h === 12) ? `${day}일` : '';
+                            const detail = `${month + 1}월 ${day}일 ${String(h).padStart(2, '0')}시`;
                             labels.push(lbl);
                             const hasData = (day === todayDate.getDate() && h === todayDate.getHours());
                             goodRateData.push(hasData ? actualRate : null);
                             badRateData.push(hasData ? actualBadRate : null);
+                            dailyAvgRateData.push((h === 12 && day === todayDate.getDate()) ? actualRate : null);
                             currentTrendPoints.push({
                                 label: lbl,
                                 goodRate: hasData ? actualRate : null,
                                 badRate: hasData ? actualBadRate : null,
                                 detailTime: detail,
-                                isMajorPoint: hasData
+                                isMajorPoint: false,
+                                dailyAvgRate: (h === 12 && day === todayDate.getDate()) ? actualRate : null
                             });
                         }
                     }
                 }
 
-                // 미측정 구간 자연스러운 연결을 위한 보간 (앞뒤 실측값이 모두 존재할 때만 보간)
-                (function interpolateTrendPointsFallback(pts, goodArr, badArr) {
-                    const validIdxs = [];
-                    for (let i = 0; i < goodArr.length; i++) {
-                        if (goodArr[i] != null) validIdxs.push(i);
-                    }
-                    if (validIdxs.length < 2) return;
-                    for (let v = 0; v < validIdxs.length - 1; v++) {
-                        const s = validIdxs[v];
-                        const e = validIdxs[v + 1];
-                        const span = e - s;
-                        for (let i = s + 1; i < e; i++) {
-                            const r = (i - s) / span;
-                            const g = Math.round(goodArr[s] + r * (goodArr[e] - goodArr[s]));
-                            const b = Math.round(badArr[s] + r * (badArr[e] - badArr[s]));
-                            goodArr[i] = g;
-                            badArr[i] = b;
-                            if (pts[i]) { pts[i].goodRate = g; pts[i].badRate = b; }
-                        }
-                    }
-                })(currentTrendPoints, goodRateData, badRateData);
+                // 미측정 구간은 가짜 수치를 만들어내지 않고 선만 연결되도록 null 유지
             }
 
             // 3개 구간 유지율 (오전 00:00~12:00, 오후 12:00~18:00, 야간 18:00~24:00) 전 기간 동기화
@@ -4176,15 +4219,62 @@
 
             // 차트 렌더링 또는 업데이트
             const ctx = canvas.getContext('2d');
+            // 오늘(day) 탭에서는 실측 시간대마다 점(4.5px) 표시, 최근 7일/이번달은 평소 점 없이(0) 깔끔한 선만 유지!
+            const pointRadiusGood = (c) => {
+                if (c.raw === null || c.raw === undefined) return 0;
+                return (period === 'day') ? 4.5 : 0;
+            };
+            const pointRadiusBad = (c) => {
+                if (c.raw === null || c.raw === undefined) return 0;
+                return (period === 'day') ? 4 : 0;
+            };
+            // 선에 마우스 호버링했을 때 실제 데이터가 있는 지점에만 점 노출
+            const pointHoverRadiusFn = (c) => {
+                if (c.raw === null || c.raw === undefined) return 0;
+                return 6.5;
+            };
+
+            // 일평균 파란색 선 데이터셋 설정
+            const dailyAvgDatasetConfig = {
+                label: '일평균',
+                data: dailyAvgRateData,
+                borderColor: '#3b82f6',
+                backgroundColor: 'rgba(59, 130, 246, 0.05)',
+                borderWidth: 2.2,
+                tension: 0.25,
+                spanGaps: true, // 데이터 없는 날은 점 없이 선만 연결
+                pointRadius: (c) => (c.raw != null ? 5 : 0), // 데이터 있는 날만 파란 점 5px
+                pointBackgroundColor: '#3b82f6',
+                pointBorderColor: '#ffffff',
+                pointBorderWidth: 1.5,
+                pointHoverRadius: 7,
+                hidden: !isDailyAvgLineVisible,
+                yAxisID: 'y'
+            };
+
             if (trendLineChartInstance) {
                 trendLineChartInstance.data.labels = labels;
                 trendLineChartInstance.data.datasets[0].label = '바른 자세 유지율';
                 trendLineChartInstance.data.datasets[0].data = goodRateData;
                 trendLineChartInstance.data.datasets[0].spanGaps = true;
+                trendLineChartInstance.data.datasets[0].pointRadius = pointRadiusGood;
+                trendLineChartInstance.data.datasets[0].pointHoverRadius = pointHoverRadiusFn;
                 trendLineChartInstance.data.datasets[1].label = '불량 자세율';
                 trendLineChartInstance.data.datasets[1].data = badRateData;
                 trendLineChartInstance.data.datasets[1].spanGaps = true;
+                trendLineChartInstance.data.datasets[1].pointRadius = pointRadiusBad;
+                trendLineChartInstance.data.datasets[1].pointHoverRadius = (c) => (c.raw != null ? 5.5 : 0);
                 trendLineChartInstance.data.datasets[1].yAxisID = 'y';
+
+                if (trendLineChartInstance.data.datasets.length < 3) {
+                    trendLineChartInstance.data.datasets.push(dailyAvgDatasetConfig);
+                } else {
+                    trendLineChartInstance.data.datasets[2].data = dailyAvgRateData;
+                    trendLineChartInstance.data.datasets[2].hidden = !isDailyAvgLineVisible;
+                    trendLineChartInstance.data.datasets[2].pointRadius = (c) => (c.raw != null ? 5 : 0);
+                    trendLineChartInstance.data.datasets[2].spanGaps = true;
+                }
+
                 if (trendLineChartInstance.options) {
                     if (trendLineChartInstance.options.plugins && trendLineChartInstance.options.plugins.tooltip) {
                         trendLineChartInstance.options.plugins.tooltip.enabled = false;
@@ -4221,12 +4311,8 @@
                                 pointBackgroundColor: '#10b981',
                                 pointBorderColor: '#ffffff',
                                 pointBorderWidth: 1.5,
-                                pointRadius: (c) => {
-                                    if (c.raw === null || c.raw === undefined) return 0;
-                                    const pt = currentTrendPoints?.[c.dataIndex];
-                                    return (pt && pt.isMajorPoint) ? 4.5 : 0;
-                                },
-                                pointHoverRadius: 6,
+                                pointRadius: pointRadiusGood,
+                                pointHoverRadius: pointHoverRadiusFn,
                                 spanGaps: true,
                                 yAxisID: 'y'
                             },
@@ -4240,15 +4326,12 @@
                                 pointBackgroundColor: '#f43f5e',
                                 pointBorderColor: '#ffffff',
                                 pointBorderWidth: 1.5,
-                                pointRadius: (c) => {
-                                    if (c.raw === null || c.raw === undefined) return 0;
-                                    const pt = currentTrendPoints?.[c.dataIndex];
-                                    return (pt && pt.isMajorPoint) ? 4 : 0;
-                                },
-                                pointHoverRadius: 5,
+                                pointRadius: pointRadiusBad,
+                                pointHoverRadius: (c) => (c.raw != null ? 5.5 : 0),
                                 spanGaps: true,
                                 yAxisID: 'y'
-                            }
+                            },
+                            dailyAvgDatasetConfig
                         ]
                     },
                     options: {
@@ -5093,17 +5176,22 @@
             if (document.hidden) {
                 stopDashboardPolling();
             } else {
+                // 창에 다시 돌아왔을 때 투명도 관련 잔여 클래스(tray-minimized) 즉각 강제 해제
+                document.body.classList.remove('tray-minimized');
                 if (currentActiveTab === 'dashboard') {
                     startDashboardPolling();
+                    setTimeout(() => {
+                        if (typeof postureChartInstance !== 'undefined' && postureChartInstance) postureChartInstance.resize();
+                        if (typeof trendLineChartInstance !== 'undefined' && trendLineChartInstance) trendLineChartInstance.resize();
+                    }, 60);
                 }
             }
 
             if (!isDesktopAppMode) return; // 웹 브라우저 환경에서는 창 최소화 애니메이션을 처리하지 않음
             if (!document.hidden) {
                 closeAppCloseModal();
+                document.body.classList.remove('tray-minimized');
                 triggerWindowOpenAnimation();
-            } else {
-                prepareTrayMinimize();
             }
         });
 

@@ -270,19 +270,51 @@ public class FirebaseFirestoreService {
         return Optional.empty();
     }
 
-    // # 대시보드 일별 통계 요약 Firestore 비동기 적재 (차트, 부위 분석 포함 통계 1문서로 초저비용 클라우드 동기화)
+    // # Firestore에서 특정 기간 범위의 일별 요약 통계 목록 조회 (최근 7일, 이번달 등)
+    public List<Map<String, Object>> fetchDashboardStatsRange(String userId, LocalDate startDate, LocalDate endDate) {
+        if (!isFirebaseEnabled() || userId == null || userId.isBlank() || startDate == null || endDate == null) {
+            return Collections.emptyList();
+        }
+        try {
+            List<Map<String, Object>> result = new ArrayList<>();
+            LocalDate cur = startDate;
+            while (!cur.isAfter(endDate)) {
+                String docId = userId.trim() + "_" + cur.toString();
+                try {
+                    DocumentSnapshot doc = firestore.collection("dashboard_stats").document(docId).get().get();
+                    if (doc.exists() && doc.getData() != null) {
+                        result.add(doc.getData());
+                    }
+                } catch (Exception ignored) {}
+                cur = cur.plusDays(1);
+            }
+            return result;
+        } catch (Exception e) {
+            checkQuotaException(e);
+            log.warn("[FirebaseFirestoreService] Failed to query dashboard_stats range for '{}': {}", userId, e.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    // # 대시보드 일별 통계 요약 Firestore 비동기 적재 (오늘 날짜 기본)
     public void syncDashboardStats(String userId, String period, PostureStatsResponseDto stats) {
+        String todayStr = LocalDate.now().toString();
+        syncDashboardStats(userId, todayStr, period, stats);
+    }
+
+    // # 대시보드 일별 통계 요약 Firestore 비동기 적재 (지정 날짜 지원 - 과거 데이터 동기화용)
+    public void syncDashboardStats(String userId, String targetDateStr, String period, PostureStatsResponseDto stats) {
         if (!isFirebaseEnabled() || userId == null || stats == null) return;
 
         asyncExecutor.submit(() -> {
             try {
-                String todayStr = LocalDate.now().toString();
-                String docId = userId + "_" + todayStr;
+                String dateStr = (targetDateStr != null && !targetDateStr.isBlank()) ? targetDateStr.trim() : LocalDate.now().toString();
+                String docId = userId + "_" + dateStr;
 
                 Map<String, Object> map = new HashMap<>();
                 map.put("userId", userId);
                 map.put("period", period != null ? period : "day");
-                map.put("date", todayStr);
+                map.put("date", dateStr);
                 map.put("totalCount", stats.getTotalCount());
                 map.put("goodPostureRate", stats.getGoodPostureRate());
                 map.put("formattedTime", stats.getFormattedMeasurementTime());
@@ -316,22 +348,24 @@ public class FirebaseFirestoreService {
 
                 map.put("lastUpdated", LocalDateTime.now().toString());
 
-                // 1. dashboard_stats 컬렉션에 날짜별 요약 적재 (예: user1_2026-10-23)
+                // 1. dashboard_stats 컬렉션에 날짜별 요약 적재 (예: user1_2026-11-06)
                 firestore.collection("dashboard_stats")
                         .document(docId)
                         .set(map, SetOptions.merge())
                         .get();
 
-                // 2. users 컬렉션에도 최신 통계 요약 즉시 반영
-                Map<String, Object> userSummary = new HashMap<>();
-                userSummary.put("lastActiveAt", LocalDateTime.now().toString());
-                userSummary.put("todayGoodPostureRate", stats.getGoodPostureRate());
-                userSummary.put("todayMeasurementTime", stats.getFormattedMeasurementTime());
+                // 2. 오늘 날짜인 경우 users 컬렉션에도 최신 통계 요약 즉시 반영
+                if (LocalDate.now().toString().equals(dateStr)) {
+                    Map<String, Object> userSummary = new HashMap<>();
+                    userSummary.put("lastActiveAt", LocalDateTime.now().toString());
+                    userSummary.put("todayGoodPostureRate", stats.getGoodPostureRate());
+                    userSummary.put("todayMeasurementTime", stats.getFormattedMeasurementTime());
 
-                firestore.collection("users")
-                        .document(userId)
-                        .set(userSummary, SetOptions.merge())
-                        .get();
+                    firestore.collection("users")
+                            .document(userId)
+                            .set(userSummary, SetOptions.merge())
+                            .get();
+                }
 
                 log.debug("[FirebaseFirestoreService] Synced dashboard_stats for '{}' to Firestore.", docId);
             } catch (Exception e) {

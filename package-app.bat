@@ -96,6 +96,12 @@ if exist "firebase-service-account.json" (
     copy /y "firebase-service-account.json" "release\AlignCare\" > nul
 )
 
+if exist "data" (
+    echo [AlignCare] Preserving local database into release\AlignCare\data...
+    if not exist "release\AlignCare\data" mkdir "release\AlignCare\data"
+    copy /y "data\posture.mv.db" "release\AlignCare\data\" > nul
+)
+
 echo Refreshing Windows Explorer icon cache...
 ie4uinit.exe -show > nul 2>&1
 
