@@ -341,6 +341,7 @@ public class FirebaseFirestoreService {
                         tpMap.put("badCount", tp.getBadCount());
                         tpMap.put("detailTime", tp.getDetailTime());
                         tpMap.put("isMajorPoint", tp.getIsMajorPoint());
+                        tpMap.put("dailyAvgRate", tp.getDailyAvgRate());
                         trendList.add(tpMap);
                     }
                     map.put("trendPoints", trendList);

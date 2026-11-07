@@ -797,6 +797,7 @@ public class PostureStatsService {
                             .badCount(asLong(tpMap.get("badCount"), 0L))
                             .detailTime(asString(tpMap.get("detailTime"), null))
                             .isMajorPoint(Boolean.TRUE.equals(tpMap.get("isMajorPoint")))
+                            .dailyAvgRate(tpMap.get("dailyAvgRate") != null ? asDouble(tpMap.get("dailyAvgRate"), null) : null)
                             .build());
                 }
             }
@@ -914,68 +915,94 @@ public class PostureStatsService {
             for (int i = 6; i >= 0; i--) {
                 LocalDate d = today.minusDays(i);
                 String dName = dayNames[d.getDayOfWeek().getValue() % 7];
+                String dShort = d.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.KOREAN);
                 String dKey = d.toString();
-                String detailTime = String.format("%d월 %d일 (%s)", d.getMonthValue(), d.getDayOfMonth(), dName);
                 Map<String, Object> dData = dateMap.get(dKey);
 
+                Double dayAvg = null;
+                List<Map<String, Object>> subHourly = null;
                 if (dData != null && asLong(dData.get("totalCount"), 0L) > 0) {
-                    Double gr = asDouble(dData.get("goodPostureRate"), 0.0);
-                    Long bc = asLong(dData.get("badCount"), 0L);
+                    dayAvg = asDouble(dData.get("goodPostureRate"), null);
+                    Object tpObj = dData.get("trendPoints");
+                    if (tpObj instanceof List<?> list && !list.isEmpty()) {
+                        subHourly = (List<Map<String, Object>>) (List<?>) list;
+                    }
+                }
+
+                for (int h = 0; h < 24; h++) {
+                    String label = (h == 12) ? dName : "";
+                    String detailTime = String.format("%d월 %d일 (%s) %02d시", d.getMonthValue(), d.getDayOfMonth(), dShort, h);
+                    Double dailyAvg = (h == 12) ? dayAvg : null;
+
+                    Double gr = null;
+                    Double br = null;
+                    Long bc = null;
+
+                    if (subHourly != null && h < subHourly.size()) {
+                        Map<String, Object> hPoint = subHourly.get(h);
+                        if (hPoint != null) {
+                            gr = (hPoint.get("goodRate") != null) ? asDouble(hPoint.get("goodRate"), null) : null;
+                            br = (hPoint.get("badRate") != null) ? asDouble(hPoint.get("badRate"), null) : null;
+                            bc = asLong(hPoint.get("badCount"), null);
+                        }
+                    }
+
                     trendPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
-                            .label(dName)
+                            .label(label)
                             .goodRate(gr)
-                            .badRate(Math.max(0.0, 100.0 - gr))
+                            .badRate(br)
                             .badCount(bc)
                             .detailTime(detailTime)
-                            .isMajorPoint(true)
-                            .build());
-                } else {
-                    trendPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
-                            .label(dName)
-                            .goodRate(null)
-                            .badRate(null)
-                            .badCount(null)
-                            .detailTime(detailTime)
                             .isMajorPoint(false)
+                            .dailyAvgRate(dailyAvg)
                             .build());
                 }
             }
         } else if ("month".equalsIgnoreCase(period)) {
-            Map<Integer, long[]> weekAgg = new HashMap<>();
-            for (Map.Entry<String, Map<String, Object>> entry : dateMap.entrySet()) {
-                try {
-                    LocalDate d = LocalDate.parse(entry.getKey());
-                    int dayOfMonth = d.getDayOfMonth();
-                    int wNum = (dayOfMonth <= 7) ? 1 : (dayOfMonth <= 14) ? 2 : (dayOfMonth <= 21) ? 3 : 4;
-                    weekAgg.computeIfAbsent(wNum, k -> new long[3]);
-                    weekAgg.get(wNum)[0] += asLong(entry.getValue().get("goodCount"), 0L);
-                    weekAgg.get(wNum)[1] += asLong(entry.getValue().get("totalCount"), 0L);
-                    weekAgg.get(wNum)[2] += asLong(entry.getValue().get("badCount"), 0L);
-                } catch (Exception ignored) {}
-            }
+            int totalDays = today.lengthOfMonth();
 
-            for (int w = 1; w <= 4; w++) {
-                String label = w + "주차";
-                String detailTime = String.format("%d월 %d주차 통계", today.getMonthValue(), w);
-                long[] wStats = weekAgg.get(w);
-                if (wStats != null && wStats[1] > 0) {
-                    double gr = Math.round((wStats[0] * 100.0 / wStats[1]) * 10.0) / 10.0;
+            for (int d = 1; d <= totalDays; d++) {
+                String dKey = String.format("%04d-%02d-%02d", today.getYear(), today.getMonthValue(), d);
+                Map<String, Object> dData = dateMap.get(dKey);
+
+                Double dayAvg = null;
+                List<Map<String, Object>> subHourly = null;
+                if (dData != null && asLong(dData.get("totalCount"), 0L) > 0) {
+                    dayAvg = asDouble(dData.get("goodPostureRate"), null);
+                    Object tpObj = dData.get("trendPoints");
+                    if (tpObj instanceof List<?> list && !list.isEmpty()) {
+                        subHourly = (List<Map<String, Object>>) (List<?>) list;
+                    }
+                }
+
+                boolean isMajorDate = (d == 1 || d % 5 == 0 || d == totalDays);
+
+                for (int h = 0; h < 24; h++) {
+                    String label = (isMajorDate && h == 12) ? String.format("%d일", d) : "";
+                    String detailTime = String.format("%d월 %d일 %02d시", today.getMonthValue(), d, h);
+                    Double dailyAvg = (h == 12) ? dayAvg : null;
+
+                    Double gr = null;
+                    Double br = null;
+                    Long bc = null;
+
+                    if (subHourly != null && h < subHourly.size()) {
+                        Map<String, Object> hPoint = subHourly.get(h);
+                        if (hPoint != null) {
+                            gr = (hPoint.get("goodRate") != null) ? asDouble(hPoint.get("goodRate"), null) : null;
+                            br = (hPoint.get("badRate") != null) ? asDouble(hPoint.get("badRate"), null) : null;
+                            bc = asLong(hPoint.get("badCount"), null);
+                        }
+                    }
+
                     trendPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
                             .label(label)
                             .goodRate(gr)
-                            .badRate(Math.max(0.0, 100.0 - gr))
-                            .badCount(wStats[2])
-                            .detailTime(detailTime)
-                            .isMajorPoint(true)
-                            .build());
-                } else {
-                    trendPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
-                            .label(label)
-                            .goodRate(null)
-                            .badRate(null)
-                            .badCount(null)
+                            .badRate(br)
+                            .badCount(bc)
                             .detailTime(detailTime)
                             .isMajorPoint(false)
+                            .dailyAvgRate(dailyAvg)
                             .build());
                 }
             }
