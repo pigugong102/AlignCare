@@ -171,12 +171,14 @@ public class RootController {
             specificPrefix = "turtle_neck";
         }
 
-        // 우선순위: 1) 부위별 파일(turtle_neck.mp3 등) -> 2) 공통 기본 파일(alert.mp3 / alert.wav)
+        // 우선순위: 1) 부위별 파일(turtle_neck.mp3/m4a 등) -> 2) 공통 기본 파일(alert.mp3/m4a/wav)
         String[] candidates = new String[] {
                 specificPrefix + ".mp3",
+                specificPrefix + ".m4a",
                 specificPrefix + ".wav",
                 specificPrefix + ".ogg",
                 "alert.mp3",
+                "alert.m4a",
                 "alert.wav",
                 "alert.ogg"
         };
@@ -212,6 +214,8 @@ public class RootController {
         org.springframework.http.MediaType mediaType = org.springframework.http.MediaType.APPLICATION_OCTET_STREAM;
         if (lower.endsWith(".mp3")) {
             mediaType = org.springframework.http.MediaType.parseMediaType("audio/mpeg");
+        } else if (lower.endsWith(".m4a")) {
+            mediaType = org.springframework.http.MediaType.parseMediaType("audio/mp4");
         } else if (lower.endsWith(".wav")) {
             mediaType = org.springframework.http.MediaType.parseMediaType("audio/wav");
         } else if (lower.endsWith(".ogg")) {
