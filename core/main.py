@@ -316,14 +316,10 @@ def main():
     cap = open_camera_device(state["camera_index"])
     
     print("=" * 68)
-    print(" [SCV-CORE] 유저 실시간 자세 교정 모니터링 시작 (단일 CAM 뷰)")
+    print(" [SCV-CORE] 실시간 자세 교정 모니터링 엔진 시작")
     print(f" - 선택 카메라  : #{state['camera_index']}")
     print(f" - 데이터 백엔드: http://127.0.0.1:{args.port}/api/posture/log")
     print(f" - 웹캠 스트리밍: http://localhost:{args.stream_port}/video_feed")
-    print(" - 's' 키       : 관절 포인트(스켈레톤) 표시 On / Off")
-    print(" - 'c' 키       : 영점 캘리브레이션 (준비 1.5초 후 5초 수집)")
-    print(" - '1' / '2' / '3' 키 : 민감도 [강 / 중 / 약] 실시간 변경")
-    print(" - 'q' 키       : 프로그램 종료")
     print("=" * 68)
     
     consecutive_failures = 0
@@ -440,18 +436,6 @@ def main():
                 key = cv2.waitKey(1) & 0xFF
                 if key == ord('q'):
                     break
-                elif key == ord('c'):
-                    tracker.reset_person_lock()
-                    analyzer.request_calibration()
-                elif key == ord('s'):
-                    state["show_landmarks"] = not state["show_landmarks"]
-                    print(f"[관절 포인트] {'ON (표시)' if state['show_landmarks'] else 'OFF (숨김)'}")
-                elif key == ord('1'):
-                    analyzer.set_sensitivity('high')
-                elif key == ord('2'):
-                    analyzer.set_sensitivity('medium')
-                elif key == ord('3'):
-                    analyzer.set_sensitivity('low')
             else:
                 # headless 모드일 때 CPU 과열 방지 미세 딜레이
                 time.sleep(0.01)

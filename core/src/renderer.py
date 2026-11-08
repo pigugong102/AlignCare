@@ -79,14 +79,10 @@ class DualViewRenderer:
             cv2.circle(canvas, pt, 4, (0, 0, 255), -1)
 
     def _draw_hud(self, canvas, status_texts, status_color, show_landmarks, pitch_threshold=15.0):
-        """HUD 정보창 렌더링"""
+        """HUD 정보창 렌더링 (수치 전용)"""
         text_list = [status_texts] if isinstance(status_texts, str) else (status_texts or []).copy()
         
-        # 관절 포인트 On/Off 상태 가이드 라인 추가
-        pts_label = "ON" if show_landmarks else "OFF"
-        text_list.append(f"Joint Points: {pts_label} (Toggle: 's')")
-        
-        box_h = max(200, 50 + len(text_list) * 25 + 12)
+        box_h = max(140, 52 + len(text_list) * 25 + 10)
         cv2.rectangle(canvas, (10, 45), (320, box_h), (25, 25, 25), -1)
         cv2.rectangle(canvas, (10, 45), (320, box_h), status_color, 2)
         
@@ -109,12 +105,7 @@ class DualViewRenderer:
                         angle_color = (220, 220, 220)
                 cv2.putText(canvas, text, (20, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.47, angle_color, 1, cv2.LINE_AA)
                 y_pos += 24
-            elif "Joint Points:" in text:
-                # 관절 포인트 상태 표시
-                badge_color = (0, 255, 128) if show_landmarks else (180, 180, 180)
-                cv2.putText(canvas, text, (20, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.43, badge_color, 1, cv2.LINE_AA)
-                y_pos += 22
             else:
-                line_color = status_color if i <= 2 else (210, 210, 210)
+                line_color = status_color if i <= 1 else (210, 210, 210)
                 cv2.putText(canvas, text, (20, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.45, line_color, 1, cv2.LINE_AA)
                 y_pos += 24

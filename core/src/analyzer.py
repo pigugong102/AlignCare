@@ -182,8 +182,8 @@ class PostureAnalyzer:
         self.latest_cross_verified_posture = 'NORMAL'
         self.latest_raw_detected = []
         self.latest_detailed_confirmed = []
-        self.calib_banner_msg = "Zero Point Reset. Press 'c' to Calibrate"
-        self.calib_banner_expire = time.time() + 3.0
+        self.calib_banner_msg = None
+        self.calib_banner_expire = 0.0
         self.calib_banner_color = (0, 255, 255)
         self.buffer.reset()
         self.scorer.reset()
@@ -199,10 +199,10 @@ class PostureAnalyzer:
             self.calib_tracking_lost_frames = 0
             self.calib_samples.clear()
             self.last_calib_failed = True
-            self.calib_banner_msg = "Calib Aborted! Keep in frame & press 'c'"
+            self.calib_banner_msg = None
             self.calib_banner_expire = curr_time + 4.0
             self.calib_banner_color = (0, 0, 255)
-            print("[실패] 캘리브레이션 도중 화면 이탈/미인식이 발생하여 영점 설정을 중단했습니다. 화면 안에서 바른 자세로 다시 'c'를 눌러주세요.")
+            print("[실패] 캘리브레이션 도중 화면 이탈/미인식이 발생하여 영점 설정을 중단했습니다.")
             if self.base_face_width is not None:
                 self.calib_state = 'DONE'
             else:
@@ -232,7 +232,7 @@ class PostureAnalyzer:
             self.last_calib_failed = False
             self.buffer.reset()
             self.scorer.reset()
-            self.calib_banner_msg = f"Zero Point Set OK (Std: {final_std:.1f}px)"
+            self.calib_banner_msg = None
             self.calib_banner_expire = time.time() + 3.0
             self.calib_banner_color = (0, 255, 0)
             print(f"[성공] 영점 확정 저장 (Face={self.base_face_width:.1f}, Sh={self.base_sh_dist:.1f}, Neck={self.base_neck_drop:.1f}, Std={final_std:.1f}px)")
@@ -240,7 +240,7 @@ class PostureAnalyzer:
         else:
             self.calib_samples.clear()
             self.last_calib_failed = True
-            self.calib_banner_msg = "Motion High! Hold still & press 'c'"
+            self.calib_banner_msg = f"Motion Std: {final_std:.1f}px / {CALIB_MOTION_THRESHOLD:.1f}px"
             self.calib_banner_expire = time.time() + 5.0
             self.calib_banner_color = (0, 0, 255)
             print(f"[실패] 움직임이 심해 영점 설정에 실패했습니다 (표준편차: {final_std:.1f}px > 임계치: {CALIB_MOTION_THRESHOLD:.1f}px). 바른 자세 유지 후 다시 시도해주세요.")
@@ -267,10 +267,11 @@ class PostureAnalyzer:
                 rem_away = max(0.0, self.buffer.ABSENCE_RESET_TIMEOUT - absent_elapsed)
                 confirmed_now = self.buffer.get_confirmed_bad_issues()
                 status_texts = [
-                    "SCORE: --.- pt (Undetected)",
+                    "SCORE: --.- pt",
                     f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
-                    f"STATUS: BAD (Away in {rem_away:.1f}s)",
-                    "Body Lost: Checking Seat Empty...",
+                    f"Away Timer: {rem_away:.1f}s",
+                    "Neck: --.-% | Shld: --.-%",
+                    "Trunk: --.-% | Tilt: --.-%",
                     self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False)
                 ]
                 if self.calib_banner_msg and curr_time < self.calib_banner_expire:
@@ -281,12 +282,11 @@ class PostureAnalyzer:
             self.latest_raw_detected = []
             self.latest_detailed_confirmed = []
             self.latest_cross_verified_posture = 'NORMAL'
-            away_status = "STATUS: AWAY (Seat Empty)" if self.buffer.is_user_away else "STATUS: UNDETECTED"
             status_texts = [
-                "SCORE: --.- pt (Away)" if self.buffer.is_user_away else "SCORE: --.- pt (Undetected)",
+                "SCORE: --.- pt",
                 f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
-                away_status,
-                "No Person Detected (Standby)",
+                "Neck: --.-% | Shld: --.-%",
+                "Trunk: --.-% | Tilt: --.-%",
                 self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False)
             ]
             if self.calib_banner_msg and curr_time < self.calib_banner_expire:
@@ -295,7 +295,6 @@ class PostureAnalyzer:
             
         if not landmarks_data.get('is_tracking_ok'):
             is_body_present = bool(landmarks_data.get('is_body_present', False))
-            is_head_bowed = bool(landmarks_data.get('is_head_bowed_down', False))
             self._abort_calibration_on_undetected(curr_time)
             self.buffer.reset_on_undetected(is_body_present=is_body_present, curr_time=curr_time)
             if not self.buffer.was_bad_before_undetected:
@@ -304,15 +303,11 @@ class PostureAnalyzer:
                 self.latest_detailed_confirmed = []
             confirmed_now = self.buffer.get_confirmed_bad_issues() if self.buffer.was_bad_before_undetected else None
             undet_color = (0, 0, 255) if self.buffer.was_bad_before_undetected else (0, 165, 255)
-            if self.buffer.was_bad_before_undetected:
-                status_line = "STATUS: BAD (Head Bowed Down)" if is_head_bowed else "STATUS: BAD (Out of Frame)"
-            else:
-                status_line = "STATUS: UNDETECTED (Head Down)" if is_head_bowed else "STATUS: UNDETECTED"
             status_texts = [
-                "SCORE: --.- pt (Undetected)",
+                "SCORE: --.- pt",
                 f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
-                status_line,
-                "Body Present (Face Hidden)" if is_head_bowed else "Adjust Body: Tracking Low",
+                "Neck: --.-% | Shld: --.-%",
+                "Trunk: --.-% | Tilt: --.-%",
                 self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False)
             ]
             if self.calib_banner_msg and curr_time < self.calib_banner_expire:
@@ -330,10 +325,10 @@ class PostureAnalyzer:
             confirmed_now = self.buffer.get_confirmed_bad_issues() if self.buffer.was_bad_before_undetected else None
             undet_color = (0, 0, 255) if self.buffer.was_bad_before_undetected else (0, 165, 255)
             status_texts = [
-                "SCORE: --.- pt (Undetected)",
+                "SCORE: --.- pt",
                 f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
-                "STATUS: BAD (Out of Bounds)" if self.buffer.was_bad_before_undetected else "STATUS: UNDETECTED",
-                "Position: Adjust Cam or Step Back",
+                "Neck: --.-% | Shld: --.-%",
+                "Trunk: --.-% | Tilt: --.-%",
                 self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False)
             ]
             if self.calib_banner_msg and curr_time < self.calib_banner_expire:
@@ -357,11 +352,10 @@ class PostureAnalyzer:
             elapsed = curr_time - self.timer_start
             rem = max(0.0, READY_DURATION - elapsed)
             status_color = (0, 255, 255)
-            status_texts.append("SCORE: --.- pt (Ready)")
+            status_texts.append("SCORE: --.- pt")
             status_texts.append(f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s")
+            status_texts.append(f"Ready Timer: {rem:.1f}s")
             status_texts.append(self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False))
-            status_texts.append(f"Get Ready... {rem:.1f}s")
-            status_texts.append("Sit Upright & Look Forward")
             if elapsed >= READY_DURATION:
                 self.calib_state = 'CALIBRATING'
                 self.timer_start = curr_time
@@ -390,18 +384,13 @@ class PostureAnalyzer:
             
             # 실시간 분산 및 표준편차 안정성 모니터링
             is_stable, curr_motion_std, _ = self._check_calibration_stability(self.calib_samples)
-            if is_stable:
-                status_color = (0, 255, 255)
-                stability_tag = "STABLE"
-            else:
-                status_color = (0, 140, 255)
-                stability_tag = "UNSTABLE - HOLD STILL!"
+            status_color = (0, 255, 255) if is_stable else (0, 140, 255)
                 
-            status_texts.append("SCORE: --.- pt (Calibrating)")
+            status_texts.append("SCORE: --.- pt")
             status_texts.append(f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s")
+            status_texts.append(f"Calib Timer: {rem:.1f}s")
+            status_texts.append(f"Motion Std: {curr_motion_std:.1f}px / {CALIB_MOTION_THRESHOLD:.1f}px")
             status_texts.append(self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False))
-            status_texts.append(f"Calibrating Zero Point... {rem:.1f}s")
-            status_texts.append(f"Motion Std: {curr_motion_std:.1f}px (Limit: {CALIB_MOTION_THRESHOLD:.1f}px) [{stability_tag}]")
             
             # 5.0초 수집 완료 시 안정성 판정 및 확정/롤백 (최소 샘플 수 검증 포함)
             if elapsed >= CALIB_DURATION:
@@ -424,7 +413,7 @@ class PostureAnalyzer:
                     self.base_neck_anchor = (int(avg_sh_x), int(avg_sh_y))
                     self.calib_samples.clear()
                     
-                    self.calib_banner_msg = f"Zero Point Set OK (Std: {final_std:.1f}px)"
+                    self.calib_banner_msg = None
                     self.calib_banner_expire = curr_time + 3.0
                     self.calib_banner_color = (0, 255, 0)
                     print(f"[성공] 영점 확정 저장 (Face={self.base_face_width:.1f}, Sh={self.base_sh_dist:.1f}, Neck={self.base_neck_drop:.1f}, Tilt={self.base_sh_tilt:.1f}, Std={final_std:.1f}px)")
@@ -434,10 +423,10 @@ class PostureAnalyzer:
                     # [실패 및 롤백] 과도한 움직임 감지 -> 수집 데이터 즉시 폐기 및 기존 영점 유지
                     self.calib_samples.clear()
                     self.last_calib_failed = True
-                    self.calib_banner_msg = "Motion High! Hold still & press 'c'"
+                    self.calib_banner_msg = f"Motion Std: {final_std:.1f}px / {CALIB_MOTION_THRESHOLD:.1f}px"
                     self.calib_banner_expire = curr_time + 5.0
                     self.calib_banner_color = (0, 0, 255)
-                    print(f"[실패] 움직임이 심해 영점 설정에 실패했습니다 (표준편차: {final_std:.1f}px > 임계치: {CALIB_MOTION_THRESHOLD:.1f}px). 수집 데이터를 폐기하고 기존 영점을 유지합니다. 바른 자세 유지 후 다시 'c'를 눌러주세요.")
+                    print(f"[실패] 움직임이 심해 영점 설정에 실패했습니다 (표준편차: {final_std:.1f}px > 임계치: {CALIB_MOTION_THRESHOLD:.1f}px). 수집 데이터를 폐기하고 기존 영점을 유지합니다.")
                     
                     # 기존 영점 기준값 존재 여부에 따른 상태 복원
                     if self.base_face_width is not None:
@@ -478,10 +467,10 @@ class PostureAnalyzer:
                 self.latest_detailed_confirmed = []
                 self.buffer.reset()
                 status_color = (180, 180, 180)
-                status_texts.append("SCORE: --.- pt (Hold)")
+                status_texts.append("SCORE: --.- pt")
                 status_texts.append(f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s")
-                status_texts.append("STATUS: Facing Side (Hold)")
-                status_texts.append("Monitoring Paused (Side Monitor)")
+                status_texts.append("Neck: --.-% | Shld: --.-%")
+                status_texts.append("Trunk: --.-% | Tilt: --.-%")
                 status_texts.append(self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False))
             else:
                 # 4대 지표 실시간 편차 계산 (%)
@@ -600,24 +589,20 @@ class PostureAnalyzer:
                 # [적용 2] PostureScorer 100점 만점 실시간 점수 산출 및 EMA 스무딩
                 smooth_score, raw_score, deductions = self.scorer.calculate(metrics_dict)
                 
-                # 전체 상태 타이틀 및 색상 결정 (NORMAL -> WARNING -> BAD)
+                # 전체 상태 색상 결정 (NORMAL -> WARNING -> BAD)
                 buf_dur = self.config.buffer_duration
                 if len(confirmed_bad) > 0:
                     status_color = (0, 0, 255)  # 빨강 (3초 이상 지속되어 BAD 확정)
-                    status_title = f"STATUS: BAD ({', '.join(confirmed_bad)})"
                 elif len(warning_issues) > 0:
                     status_color = (0, 165, 255) # 주황 (3초 미만 버퍼링 WARNING)
-                    status_title = "STATUS: WARNING (Buffering)"
                 else:
                     status_color = (0, 255, 0)   # 초록 (정상 NORMAL)
-                    status_title = "STATUS: NORMAL"
                     
-                # HUD 표시 텍스트 조립
+                # HUD 표시 텍스트 조립 (수치만 표출)
                 status_texts.append(f"SCORE: {smooth_score:.1f} pt")
                 status_texts.append(f"Sens: {self.config.sensitivity.upper()} | Buf: {buf_dur:.0f}s")
-                status_texts.append(status_title)
                 
-                # 진행 중인 불량 자세의 실시간 경과 시간 표출
+                # 진행 중인 불량 자세의 실시간 경과 시간 수치 표출
                 active_badges = []
                 for m_key in ('turtle_neck', 'trunk_flexion', 'shoulder_asymmetry', 'round_shoulder'):
                     if m_key in buffer_status:
@@ -626,9 +611,9 @@ class PostureAnalyzer:
                         el = info['elapsed']
                         name = info['display_name']
                         if st == 'BAD':
-                            active_badges.append(f"{name}: BAD ({el:.1f}s)")
+                            active_badges.append(f"{name}: {el:.1f}s")
                         elif st == 'WARNING':
-                            active_badges.append(f"{name}: WARN ({el:.1f}s/{buf_dur:.0f}s)")
+                            active_badges.append(f"{name}: {el:.1f}s/{buf_dur:.0f}s")
                         
                 if active_badges:
                     status_texts.append(", ".join(active_badges[:2]))
@@ -646,11 +631,11 @@ class PostureAnalyzer:
             status_color = (180, 180, 180)
             status_texts.append("SCORE: --.- pt")
             status_texts.append(f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s")
+            status_texts.append("Neck: --.-% | Shld: --.-%")
+            status_texts.append("Trunk: --.-% | Tilt: --.-%")
             status_texts.append(self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False))
-            status_texts.append("Press 'c' to Calibrate")
-            status_texts.append("Keys: 1(High) 2(Med) 3(Low)")
             
-        # 4. 캘리브레이션 결과 알림 배너 표출 (성공 확정 또는 실패/재시도 권유)
+        # 4. 캘리브레이션 결과 수치 배너 표출
         if self.calib_banner_msg and curr_time < self.calib_banner_expire:
             status_texts.append(self.calib_banner_msg)
             if self.calib_banner_color == (0, 0, 255):
