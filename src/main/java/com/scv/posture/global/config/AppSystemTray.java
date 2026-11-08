@@ -31,6 +31,118 @@ public class AppSystemTray {
     private static volatile int currentServerPort = 18080;
     private static volatile Runnable shutdownSyncCallback = null;
 
+    // # 불량 자세 백그라운드 윈도우 우하단 알림 및 음성 알림 상태 관리
+    private static volatile boolean clientWindowHiddenOrUnfocused = false;
+    private static volatile boolean wasBadPostureActive = false;
+    private static volatile long lastPostureAlertTime = 0L;
+    private static final long POSTURE_ALERT_COOLDOWN_MS = 20_000L; // 불량 지속 시 20초 주기 재알림
+
+    @jakarta.annotation.PostConstruct
+    public void autoInitOnStartup() {
+        init();
+    }
+
+    public static void setClientWindowHiddenOrUnfocused(boolean hiddenOrUnfocused) {
+        clientWindowHiddenOrUnfocused = hiddenOrUnfocused;
+    }
+
+    public static boolean isWindowMinimizedOrCovered() {
+        if (com.scv.posture.global.common.RootController.isMinimizedToTray()) {
+            return true;
+        }
+        if (clientWindowHiddenOrUnfocused) {
+            return true;
+        }
+        try {
+            HWND appHwnd = getCachedAppHwnd();
+            if (appHwnd == null || !User32.INSTANCE.IsWindow(appHwnd)) {
+                return false;
+            }
+            if (!User32.INSTANCE.IsWindowVisible(appHwnd)) {
+                return true;
+            }
+            if (AppWindowCloseInterceptor.CustomUser32.INSTANCE.IsIconic(appHwnd)) {
+                return true;
+            }
+            HWND fgHwnd = User32.INSTANCE.GetForegroundWindow();
+            if (fgHwnd == null) {
+                return true;
+            }
+            return !AppWindowCloseInterceptor.isSameAppWindow(fgHwnd, appHwnd);
+        } catch (Exception e) {
+            return clientWindowHiddenOrUnfocused;
+        }
+    }
+
+    public static void onPostureEvaluated(String postureStatus, String postureTypes, boolean isConfirmedBad) {
+        if (!"BAD".equalsIgnoreCase(postureStatus) || !isConfirmedBad) {
+            wasBadPostureActive = false;
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        boolean isFirstBadTransition = !wasBadPostureActive;
+        boolean isCooldownElapsed = (now - lastPostureAlertTime) >= POSTURE_ALERT_COOLDOWN_MS;
+
+        if (!isFirstBadTransition && !isCooldownElapsed) {
+            return;
+        }
+
+        wasBadPostureActive = true;
+        lastPostureAlertTime = now;
+
+        String primaryType = extractPrimaryPostureType(postureTypes);
+        String korLabel = formatKoreanPostureLabel(postureTypes);
+
+        // 1. 음성 알림 이벤트 브로드캐스트 (프론트엔드 오디오 플레이어 연동)
+        try {
+            com.scv.posture.global.common.RootController.broadcastEvent("posture-voice-alert", primaryType);
+        } catch (Exception ignored) {}
+
+        // 2. 창이 최소화되어 있거나 다른 창에 가려진(백그라운드/비활성) 상태일 때만 윈도우 우측 하단 시스템 알림 표출
+        if (isWindowMinimizedOrCovered()) {
+            try {
+                if (!isInitialized) {
+                    init();
+                }
+                if (trayIcon != null) {
+                    trayIcon.displayMessage(
+                            "AlignCare 자세 교정 알림",
+                            "[" + korLabel + "] 불량 자세가 감지되었습니다.\n바른 자세로 교정해주세요!",
+                            TrayIcon.MessageType.WARNING
+                    );
+                }
+            } catch (Exception e) {
+                log.debug("[AppSystemTray] Failed to display posture tray notification: {}", e.getMessage());
+            }
+        }
+    }
+
+    private static String extractPrimaryPostureType(String postureTypes) {
+        if (postureTypes == null || postureTypes.isBlank()) {
+            return "TURTLE_NECK";
+        }
+        String up = postureTypes.toUpperCase();
+        if (up.contains("TURTLE")) return "TURTLE_NECK";
+        if (up.contains("TRUNK") || up.contains("FLEXION") || up.contains("BENT_BACK")) return "BENT_BACK";
+        if (up.contains("ROUND")) return "ROUND_SHOULDER";
+        if (up.contains("LEFT_SHOULDER") || up.contains("RIGHT_SHOULDER") || up.contains("ASYMMETRY")) return "SHOULDER_TILT";
+        return "TURTLE_NECK";
+    }
+
+    private static String formatKoreanPostureLabel(String postureTypes) {
+        if (postureTypes == null || postureTypes.isBlank()) {
+            return "자세 불량";
+        }
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        String up = postureTypes.toUpperCase();
+        if (up.contains("TURTLE")) labels.add("거북목");
+        if (up.contains("TRUNK") || up.contains("FLEXION") || up.contains("BENT_BACK")) labels.add("상체/허리 숙임");
+        if (up.contains("ROUND")) labels.add("라운드숄더");
+        if (up.contains("LEFT_SHOULDER") || up.contains("RIGHT_SHOULDER") || up.contains("ASYMMETRY")) labels.add("어깨 비대칭");
+        return labels.isEmpty() ? "자세 불량" : String.join(", ", labels);
+    }
+
     public static void setShutdownSyncCallback(Runnable callback) {
         shutdownSyncCallback = callback;
     }

@@ -103,6 +103,12 @@ if exist "data" (
     copy /y "data\posture.mv.db" "release\AlignCare\data\" > nul
 )
 
+if exist "sounds" (
+    echo [AlignCare] Bundling voice alert sounds folder into release\AlignCare\sounds...
+    if not exist "release\AlignCare\sounds" mkdir "release\AlignCare\sounds"
+    xcopy /e /i /y "sounds" "release\AlignCare\sounds\" > nul
+)
+
 echo Refreshing Windows Explorer icon cache...
 ie4uinit.exe -show > nul 2>&1
 

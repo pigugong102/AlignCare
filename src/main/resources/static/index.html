@@ -3261,6 +3261,7 @@
             if (currentVibration && !prevVibration) {
                 lastVibCmdSentTime = nowEvalMs;
                 sendSerialCommand(`VIB:ON:${vibLevel}`);
+                playPostureVoiceAlert(currentPostureType);
             } else if (!currentVibration && prevVibration) {
                 lastVibCmdSentTime = nowEvalMs;
                 sendSerialCommand('VIB:OFF');
@@ -5215,6 +5216,40 @@
         });
 
         let isDesktopAppMode = false;
+        let lastVoiceAlertPlayedAt = 0;
+        let currentVoiceAudio = null;
+
+        // # 불량 자세 음성 알림 재생 (sounds/ 폴더 내 음성 파일 자동 탐색 후 재생)
+        async function playPostureVoiceAlert(postureType = 'TURTLE_NECK') {
+            const now = Date.now();
+            if (now - lastVoiceAlertPlayedAt < 3000) return; // 중복 재생 방지
+            lastVoiceAlertPlayedAt = now;
+
+            try {
+                const res = await fetch(`/api/sounds/resolve?type=${encodeURIComponent(postureType || 'TURTLE_NECK')}`, { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (!data || !data.available || !data.url) return;
+
+                if (currentVoiceAudio) {
+                    try {
+                        currentVoiceAudio.pause();
+                        currentVoiceAudio.currentTime = 0;
+                    } catch (e) {}
+                }
+                currentVoiceAudio = new Audio(data.url);
+                currentVoiceAudio.play().catch(() => {});
+            } catch (e) {}
+        }
+
+        function syncWindowFocusStateToBackend() {
+            const hiddenOrUnfocused = Boolean(document.hidden || !document.hasFocus());
+            fetch('/api/app/window-state', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ hiddenOrUnfocused })
+            }).catch(() => {});
+        }
 
         async function detectEnvironment() {
             // 1. Standalone 디스플레이 모드 검사
@@ -5233,33 +5268,42 @@
                 }
             } catch (e) {}
 
-            if (isDesktopAppMode) {
-                initAppEvents();
-            }
+            initAppEvents();
+            syncWindowFocusStateToBackend();
         }
 
         function initAppEvents() {
-            if (!isDesktopAppMode) return;
             try {
                 const sse = new EventSource('/api/app/events');
+                sse.addEventListener('posture-voice-alert', (ev) => {
+                    playPostureVoiceAlert(ev.data || 'TURTLE_NECK');
+                });
                 sse.addEventListener('show-close-modal', () => {
+                    if (!isDesktopAppMode) return;
                     openAppCloseModal(true); // 사용자가 직접 X를 누른 즉각 이벤트이므로 지연 없이 바로 오픈
                 });
                 sse.addEventListener('hide-close-modal', () => {
+                    if (!isDesktopAppMode) return;
                     closeAppCloseModal();
                 });
                 sse.addEventListener('window-minimized', () => {
+                    if (!isDesktopAppMode) return;
                     prepareTrayMinimize();
                 });
                 sse.addEventListener('window-restored', () => {
+                    if (!isDesktopAppMode) return;
                     closeAppCloseModal();
                     triggerWindowOpenAnimation();
                 });
             } catch (e) {}
         }
 
+        window.addEventListener('blur', syncWindowFocusStateToBackend);
+        window.addEventListener('focus', syncWindowFocusStateToBackend);
+
         // # 트레이 또는 브라우저 탭/창 활성화 상태 전환 시 대시보드 스마트 폴링 및 닫기 모달 제어
         document.addEventListener('visibilitychange', () => {
+            syncWindowFocusStateToBackend();
             if (document.hidden) {
                 stopDashboardPolling();
             } else {

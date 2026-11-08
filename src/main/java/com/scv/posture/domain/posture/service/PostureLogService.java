@@ -68,6 +68,16 @@ public class PostureLogService {
                 saved.getId(), saved.getUserId(), saved.getPostureStatus(), saved.getPostureTypes(),
                 saved.getVisionAngle(), saved.getSensorAngle(), saved.getVibrationTriggered());
 
+        // 창이 최소화/가려져 있을 때 윈도우 우하단 트레이 알림 및 음성 알림 트리거
+        boolean isConfirmedBad = "BAD".equalsIgnoreCase(saved.getPostureStatus())
+                && (Boolean.TRUE.equals(saved.getVibrationTriggered())
+                || com.scv.posture.global.config.VisionProcessManager.isRunning());
+        com.scv.posture.global.config.AppSystemTray.onPostureEvaluated(
+                saved.getPostureStatus(),
+                saved.getPostureTypes(),
+                isConfirmedBad
+        );
+
         // 3분(180초) 주기 백그라운드 클라우드 통계 자동 동기화 (대시보드 탭을 열지 않고 측정만 지속하더라도 보장)
         long nowMs = System.currentTimeMillis();
         Long lastSyncMs = lastPeriodicSyncTimeMap.get(targetUserId);

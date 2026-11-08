@@ -138,6 +138,114 @@ public class RootController {
 
     private static volatile boolean isMinimizedToTray = false;
 
+    public static boolean isMinimizedToTray() {
+        return isMinimizedToTray;
+    }
+
+    // # 프론트엔드 창 가시성/포커스 상태 실시간 동기화 (최소화·가려짐 감지 보조)
+    @org.springframework.web.bind.annotation.PostMapping("/api/app/window-state")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> updateWindowState(
+            @org.springframework.web.bind.annotation.RequestBody(required = false) Map<String, Object> body) {
+        if (body != null && body.containsKey("hiddenOrUnfocused")) {
+            boolean hiddenOrUnfocused = Boolean.parseBoolean(String.valueOf(body.get("hiddenOrUnfocused")));
+            com.scv.posture.global.config.AppSystemTray.setClientWindowHiddenOrUnfocused(hiddenOrUnfocused);
+        }
+        return ResponseEntity.ok(Map.of("status", "OK"));
+    }
+
+    // # 음성 알림 파일 탐색 API (외부 sounds/ 폴더 및 static/sounds/ 폴더 자동 탐색)
+    @org.springframework.web.bind.annotation.GetMapping("/api/sounds/resolve")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> resolveSoundFile(
+            @org.springframework.web.bind.annotation.RequestParam(value = "type", required = false, defaultValue = "TURTLE_NECK") String type) {
+        String normalized = (type == null) ? "TURTLE_NECK" : type.trim().toUpperCase();
+        String specificPrefix;
+        if (normalized.contains("BENT") || normalized.contains("TRUNK") || normalized.contains("FLEXION")) {
+            specificPrefix = "bent_back";
+        } else if (normalized.contains("ROUND")) {
+            specificPrefix = "round_shoulder";
+        } else if (normalized.contains("SHOULDER") || normalized.contains("TILT") || normalized.contains("ASYMMETRY")) {
+            specificPrefix = "shoulder_tilt";
+        } else {
+            specificPrefix = "turtle_neck";
+        }
+
+        // 우선순위: 1) 부위별 파일(turtle_neck.mp3 등) -> 2) 공통 기본 파일(alert.mp3 / alert.wav)
+        String[] candidates = new String[] {
+                specificPrefix + ".mp3",
+                specificPrefix + ".wav",
+                specificPrefix + ".ogg",
+                "alert.mp3",
+                "alert.wav",
+                "alert.ogg"
+        };
+
+        for (String name : candidates) {
+            if (findSoundResource(name) != null) {
+                Map<String, Object> found = new LinkedHashMap<>();
+                found.put("available", true);
+                found.put("filename", name);
+                found.put("url", "/api/sounds/file/" + name);
+                return ResponseEntity.ok(found);
+            }
+        }
+
+        Map<String, Object> empty = new LinkedHashMap<>();
+        empty.put("available", false);
+        return ResponseEntity.ok(empty);
+    }
+
+    // # 음성 알림 오디오 스트리밍 제공 API
+    @org.springframework.web.bind.annotation.GetMapping("/api/sounds/file/{filename:.+}")
+    @ResponseBody
+    public ResponseEntity<org.springframework.core.io.Resource> serveSoundFile(
+            @org.springframework.web.bind.annotation.PathVariable("filename") String filename) {
+        if (filename == null || filename.contains("..") || filename.contains("/") || filename.contains("\\")) {
+            return ResponseEntity.badRequest().build();
+        }
+        org.springframework.core.io.Resource resource = findSoundResource(filename);
+        if (resource == null || !resource.exists()) {
+            return ResponseEntity.notFound().build();
+        }
+        String lower = filename.toLowerCase();
+        org.springframework.http.MediaType mediaType = org.springframework.http.MediaType.APPLICATION_OCTET_STREAM;
+        if (lower.endsWith(".mp3")) {
+            mediaType = org.springframework.http.MediaType.parseMediaType("audio/mpeg");
+        } else if (lower.endsWith(".wav")) {
+            mediaType = org.springframework.http.MediaType.parseMediaType("audio/wav");
+        } else if (lower.endsWith(".ogg")) {
+            mediaType = org.springframework.http.MediaType.parseMediaType("audio/ogg");
+        }
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "no-cache")
+                .body(resource);
+    }
+
+    private org.springframework.core.io.Resource findSoundResource(String filename) {
+        try {
+            // 1. 외부 sounds/ 폴더 우선 탐색 (빌드 없이 파일만 넣어도 즉시 적용)
+            java.io.File[] externalDirs = new java.io.File[] {
+                    new java.io.File("sounds"),
+                    new java.io.File("src/main/resources/static/sounds"),
+                    new java.io.File("../sounds")
+            };
+            for (java.io.File dir : externalDirs) {
+                java.io.File f = new java.io.File(dir, filename);
+                if (f.exists() && f.isFile() && f.length() > 0) {
+                    return new org.springframework.core.io.FileSystemResource(f);
+                }
+            }
+            // 2. 패키징된 JAR 내부 classpath:/static/sounds/ 탐색
+            org.springframework.core.io.ClassPathResource cp = new org.springframework.core.io.ClassPathResource("static/sounds/" + filename);
+            if (cp.exists() && cp.contentLength() > 0) {
+                return cp;
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
     private synchronized void startInactivityMonitor() {
         if (monitorStarted) return;
         monitorStarted = true;
