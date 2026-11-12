@@ -1970,16 +1970,16 @@
         let isVisionEngineRunning = false;
         let isWebcamStarting = false;
         let isLandmarksVisible = true;
-        const PYTHON_STREAM_URL = 'http://localhost:28080/video_feed';
-        const PYTHON_CONTROL_URL = 'http://localhost:28080/api/control';
-        const PYTHON_STATE_URL = 'http://localhost:28080/api/state';
+        const PYTHON_STREAM_URL = 'http://127.0.0.1:28080/video_feed';
+        const PYTHON_CONTROL_URL = 'http://127.0.0.1:28080/api/control';
+        const PYTHON_STATE_URL = 'http://127.0.0.1:28080/api/state';
 
         async function sendVisionControl(payload) {
             const bodyStr = JSON.stringify(payload);
-            // 1차: 파이썬 스트리밍 서버(28080) 직접 호출 (CORS OPTIONS 프리플라이트 생략을 위해 text/plain 사용 + 1.2초 타임아웃)
+            // 1차: 파이썬 스트리밍 서버(127.0.0.1:28080) 직접 호출 (CORS OPTIONS 프리플라이트 생략을 위해 text/plain 사용 + 800ms 타임아웃)
             try {
                 const ctrl = new AbortController();
-                const timer = setTimeout(() => ctrl.abort(), 1200);
+                const timer = setTimeout(() => ctrl.abort(), 800);
                 const res = await fetch(PYTHON_CONTROL_URL, {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
@@ -1988,6 +1988,7 @@
                 });
                 clearTimeout(timer);
                 if (res.ok) {
+                    isVisionEngineRunning = true;
                     return await res.json();
                 }
             } catch (e) {}
@@ -1995,7 +1996,7 @@
             // 2차 폴백: 동일 출처 Spring Boot 백엔드 프록시(/api/vision/control) 경유
             try {
                 const ctrl2 = new AbortController();
-                const timer2 = setTimeout(() => ctrl2.abort(), 1200);
+                const timer2 = setTimeout(() => ctrl2.abort(), 2500);
                 const proxyRes = await fetch('/api/vision/control', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -2006,6 +2007,7 @@
                 if (proxyRes.ok) {
                     const data = await proxyRes.json();
                     if (data && data.success !== false) {
+                        isVisionEngineRunning = true;
                         return data;
                     }
                 }
@@ -3362,7 +3364,7 @@
         }
 
         // # 1.5초 준비 대기 + 5초 비전·센서 영점 보정 (파이썬 analyzer.py 및 ESP32 펌웨어 타이밍과 100% 동기화)
-        function calibrateZeroPoint() {
+        async function calibrateZeroPoint() {
             if (isCalibrating) return;
             clearCalibrationTimers();
             isCalibrating = true;
@@ -3370,26 +3372,47 @@
             calibSensorAngleSum = 0.0;
             calibSensorAngleCount = 0;
 
+            const modal = document.getElementById('calibrationModalOverlay');
+            const countdownNum = document.getElementById('calibCountdownNum');
+            const btn = document.getElementById('zeroCalibBtn');
+            const btnText = document.getElementById('zeroCalibBtnText');
+
+            if (btn) {
+                btn.disabled = true;
+                btn.classList.add('opacity-60', 'cursor-not-allowed');
+            }
+
             // 영점 재측정 시작 시 기존 진동이 울리고 있으면 즉시 중지
             if (currentVibration) {
                 currentVibration = false;
                 sendSerialCommand('VIB:OFF');
             }
 
+            // 파이썬 비전 엔진이 아직 켜져 있지 않은 상태에서 영점 맞추기를 누른 경우 자동으로 카메라/비전 엔진 기동
+            if (!isWebcamStreaming && !isVisionEngineRunning) {
+                if (btnText) btnText.innerText = '파이썬 카메라 연결 중...';
+                try {
+                    const stRes = await fetch('/api/vision/status');
+                    const stData = stRes.ok ? await stRes.json() : {};
+                    if (stData.streamReady) {
+                        isVisionEngineRunning = true;
+                        resumeWebcamStream();
+                    } else {
+                        const savedPref = parseInt(localStorage.getItem('aligncare-selected-camera') || '0', 10);
+                        const camIdx = (sessionChosenCameraIndex !== null) ? sessionChosenCameraIndex : (!isNaN(savedPref) ? savedPref : 0);
+                        await startWebcamWithCamera(camIdx, sessionChosenCameraName || '');
+                    }
+                } catch (e) {}
+            }
+
             // 파이썬 비전 엔진(analyzer.py) 및 ESP32 하드웨어에 즉시 영점 캘리브레이션 요청 전송
-            sendVisionControl({ action: 'calibrate' });
+            const calibStartState = await sendVisionControl({ action: 'calibrate' });
+            if (calibStartState) {
+                applyVisionStateSnapshot(calibStartState);
+            }
             sendSerialCommand('CALIB');
 
-            const modal = document.getElementById('calibrationModalOverlay');
-            const countdownNum = document.getElementById('calibCountdownNum');
-            const btn = document.getElementById('zeroCalibBtn');
-            const btnText = document.getElementById('zeroCalibBtnText');
-
             if (modal) modal.classList.remove('hidden');
-            if (btn) {
-                btn.disabled = true;
-                btn.classList.add('opacity-60', 'cursor-not-allowed');
-            }
 
             // 1단계: 파이썬 READY_DURATION(1.5초)과 동일하게 준비 대기
             if (countdownNum) {
@@ -3429,17 +3452,15 @@
                         calibCountdownTimerId = null;
                         isCalibMeasuringSensor = false;
 
-                        // 카메라가 켜져 있는 경우 파이썬 엔진의 관절 움직임 안정성 검증(표준편차 <= 임계치) 결과 확인
+                        // 파이썬 엔진의 관절 움직임 안정성 검증(표준편차 <= 임계치) 결과 확인
                         let visionCalibFailed = false;
                         let motionStdVal = null;
-                        if (isWebcamStreaming || isVisionEngineRunning) {
-                            const finishState = await sendVisionControl({ action: 'finish_calibration' });
-                            if (finishState) {
-                                applyVisionStateSnapshot(finishState);
-                                if (finishState.calibFailed === true || finishState.isCalibrated === false) {
-                                    visionCalibFailed = true;
-                                    motionStdVal = finishState.calibMotionStd;
-                                }
+                        const finishState = await sendVisionControl({ action: 'finish_calibration' });
+                        if (finishState) {
+                            applyVisionStateSnapshot(finishState);
+                            if (finishState.calibFailed === true || finishState.isCalibrated === false) {
+                                visionCalibFailed = true;
+                                motionStdVal = finishState.calibMotionStd;
                             }
                         }
 

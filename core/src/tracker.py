@@ -144,7 +144,10 @@ class HybridTracker:
             self.prev_sh_dist = None
             return None
 
-        is_tracking_ok = all(lm.visibility > 0.5 for lm in req_pose_lms)
+        nose_lm = pose_lms[self.mp_pose.PoseLandmark.NOSE.value]
+        sh_l_lm = pose_lms[self.mp_pose.PoseLandmark.LEFT_SHOULDER.value]
+        sh_r_lm = pose_lms[self.mp_pose.PoseLandmark.RIGHT_SHOULDER.value]
+        is_tracking_ok = (nose_lm.visibility > 0.45 and sh_l_lm.visibility > 0.30 and sh_r_lm.visibility > 0.30)
         if not is_tracking_ok:
             self.landmark_filter.reset()
             return {'is_tracking_ok': False, 'is_body_present': True}
@@ -244,14 +247,14 @@ class HybridTracker:
             if dist_from_calib > max(w * 0.30, self.calib_sh_dist * 1.15) or calib_scale_diff > 0.55:
                 return self._hold_or_reject_on_intruder(curr_time)
         
-        # 화면 이탈 판정 (원시 좌표 기준 마진 체크)
-        margin_x, margin_y = int(w * 0.05), int(h * 0.05)
+        # 화면 이탈 판정 (코/얼굴이 화면 경계를 벗어나거나 어깨가 프레임 하단 밖으로 완전히 내려간 경우만 이탈 처리)
+        margin_x, margin_y = int(w * 0.02), int(h * 0.02)
         is_out_of_bounds = (
             raw_pt1[1] < margin_y
-            or raw_pt11[1] > (h - margin_y)
-            or raw_pt12[1] > (h - margin_y)
-            or raw_pt11[0] < margin_x
-            or raw_pt12[0] > (w - margin_x)
+            or raw_pt1[1] > int(h * 0.93)
+            or raw_pt1[0] < margin_x
+            or raw_pt1[0] > (w - margin_x)
+            or min(raw_pt11[1], raw_pt12[1]) > int(h * 1.05)
         )
         if is_out_of_bounds:
             self.landmark_filter.reset()

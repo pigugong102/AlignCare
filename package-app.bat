@@ -81,7 +81,8 @@ if exist "core\dist\scv-core" (
     echo [AlignCare] Bundling compiled scv-core.exe into release\AlignCare\core...
     if not exist "release\AlignCare\core" mkdir "release\AlignCare\core"
     xcopy /e /i /y "core\dist\scv-core" "release\AlignCare\core\" > nul
-) else if exist "core\main.py" (
+)
+if exist "core\main.py" (
     echo [AlignCare] Bundling core python scripts into release\AlignCare\core...
     if not exist "release\AlignCare\core" mkdir "release\AlignCare\core"
     xcopy /e /i /y "core\src" "release\AlignCare\core\src\" > nul

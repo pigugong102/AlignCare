@@ -273,6 +273,20 @@ public class VisionProcessManager {
     }
 
     private File resolveCoreDirectory() {
+        File scriptFile = findMainScriptFile();
+        if (scriptFile != null) {
+            try {
+                File parent = scriptFile.getCanonicalFile().getParentFile();
+                if (parent != null && parent.isDirectory()) {
+                    return parent;
+                }
+            } catch (Exception ignored) {
+                File parent = scriptFile.getAbsoluteFile().getParentFile();
+                if (parent != null && parent.isDirectory()) {
+                    return parent;
+                }
+            }
+        }
         File c1 = new File("core");
         if (c1.isDirectory()) return c1;
         File c2 = new File("../core");
@@ -351,10 +365,9 @@ public class VisionProcessManager {
             if (pythonCmd != null) {
                 List<String> cmd = new ArrayList<>();
                 cmd.add(pythonCmd);
-                File coreDir = resolveCoreDirectory();
-                if (coreDir != null && scriptFile.getAbsolutePath().startsWith(coreDir.getAbsolutePath())) {
-                    cmd.add("main.py");
-                } else {
+                try {
+                    cmd.add(scriptFile.getCanonicalPath());
+                } catch (Exception e) {
                     cmd.add(scriptFile.getAbsolutePath());
                 }
                 return cmd;
@@ -422,24 +435,6 @@ public class VisionProcessManager {
 
         for (String candidate : pythonCandidates) {
             try {
-                File pyFile = new File(candidate);
-                // 가상환경(.venv)인 경우 site-packages 디렉토리 존재 여부로 즉시 검증 (무거운 import 대기 시간 없이 0초 판정)
-                if (pyFile.isFile()) {
-                    File scriptsDir = pyFile.getParentFile();
-                    if (scriptsDir != null && "Scripts".equalsIgnoreCase(scriptsDir.getName())) {
-                        File venvDir = scriptsDir.getParentFile();
-                        if (venvDir != null) {
-                            File mpDir = new File(venvDir, "Lib/site-packages/mediapipe");
-                            File cv2Dir = new File(venvDir, "Lib/site-packages/cv2");
-                            if (mpDir.isDirectory() && cv2Dir.isDirectory()) {
-                                log.info("[VisionProcessManager] Verified valid project .venv Python: {}", candidate);
-                                return candidate;
-                            }
-                        }
-                    }
-                }
-
-                // 일반 시스템 Python 또는 콘다 환경 검증: 버전 확인 후 가벼운 import 검증 (타임아웃 10초)
                 Process checkVer = new ProcessBuilder(candidate, "--version")
                         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                         .redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -448,6 +443,25 @@ public class VisionProcessManager {
                     continue;
                 }
 
+                File pyFile = new File(candidate);
+                // 가상환경(.venv)인 경우 실행 파일 정상 동작 확인 후 site-packages 디렉토리 존재 여부로 즉시 판정
+                if (pyFile.isFile()) {
+                    File scriptsDir = pyFile.getParentFile();
+                    if (scriptsDir != null && "Scripts".equalsIgnoreCase(scriptsDir.getName())) {
+                        File venvDir = scriptsDir.getParentFile();
+                        if (venvDir != null) {
+                            File mpDir = new File(venvDir, "Lib/site-packages/mediapipe");
+                            File cv2Dir = new File(venvDir, "Lib/site-packages/cv2");
+                            if (mpDir.isDirectory() && cv2Dir.isDirectory()) {
+                                String resolved = pyFile.getCanonicalPath();
+                                log.info("[VisionProcessManager] Verified valid project .venv Python: {}", resolved);
+                                return resolved;
+                            }
+                        }
+                    }
+                }
+
+                // 일반 시스템 Python 또는 콘다 환경 검증: 가벼운 import 검증 (타임아웃 10초)
                 Process checkLibs = new ProcessBuilder(candidate, "-c", "import mediapipe, cv2, flask; sys.exit(0)")
                         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                         .redirectError(ProcessBuilder.Redirect.DISCARD)

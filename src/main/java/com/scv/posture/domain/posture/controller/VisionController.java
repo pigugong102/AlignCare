@@ -128,6 +128,18 @@ public class VisionController {
 
     @PostMapping("/control")
     public ResponseEntity<String> proxyVisionControl(@RequestBody String rawJsonBody) {
+        if (rawJsonBody != null && rawJsonBody.contains("\"calibrate\"") && !VisionProcessManager.isStreamPortListening()) {
+            log.info("[VisionController] Calibration requested while vision stream is inactive. Auto-starting vision engine...");
+            visionProcessManager.startVisionProcess(null);
+            for (int i = 0; i < 12; i++) {
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException ignored) {}
+                if (VisionProcessManager.isStreamPortListening()) {
+                    break;
+                }
+            }
+        }
         try {
             HttpURLConnection conn = (HttpURLConnection) URI.create("http://127.0.0.1:28080/api/control").toURL().openConnection();
             conn.setRequestMethod("POST");
