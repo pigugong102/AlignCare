@@ -29,8 +29,8 @@ if errorlevel 1 (
     exit /b 1
 )
 
-:: Conda 가상환경에서 누락되는 C-Runtime DLL(ffi.dll 등 _ctypes 필수 파일) 자동 동기화
-"%PYTHON_EXE%" -c "import sys, shutil, os, glob; lib_bin = os.path.join(sys.base_prefix, 'Library', 'bin'); [shutil.copy(f, target) for target in ['dist/scv-core/_internal', 'dist/scv-core'] if os.path.isdir(target) for f in glob.glob(os.path.join(lib_bin, '*.dll')) if os.path.isdir(lib_bin)]"
+:: Conda 및 일반 Python 가상환경에서 다른 PC 배포 시 누락될 수 있는 C-Runtime/ffi DLL을 루트와 _internal 양쪽에 동기화
+"%PYTHON_EXE%" -c "import sys, shutil, os, glob; lib_bin = os.path.join(sys.base_prefix, 'Library', 'bin'); internal = 'dist/scv-core/_internal'; root = 'dist/scv-core'; [shutil.copy2(f, target) for target in [internal, root] if os.path.isdir(target) for f in glob.glob(os.path.join(lib_bin, '*.dll')) if os.path.isdir(lib_bin)]; [shutil.copy2(f, root) for f in glob.glob(os.path.join(internal, '*.dll')) if os.path.isdir(internal)]; ffi_src = os.path.join(internal, 'libffi-8.dll'); [shutil.copy2(ffi_src, os.path.join(d, name)) for d in (internal, root) if os.path.isfile(ffi_src) and os.path.isdir(d) for name in ('ffi.dll', 'ffi-8.dll', 'ffi-7.dll')]"
 
 echo [3/3] Build complete!
 echo Output folder: dist\scv-core\

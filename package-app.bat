@@ -90,6 +90,7 @@ if "%NEED_CORE_BUILD%"=="1" (
     pushd core
     if exist "..\.venv\Scripts\python.exe" (
         "..\.venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --name "scv-core" --paths "." --hidden-import src.config --hidden-import src.tracker --hidden-import src.analyzer --hidden-import src.renderer --hidden-import src.sender --hidden-import src.streamer --hidden-import src.buffer --hidden-import src.scorer --hidden-import src.filters --hidden-import requests --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask main.py
+        "..\.venv\Scripts\python.exe" -c "import sys, shutil, os, glob; internal='dist/scv-core/_internal'; root='dist/scv-core'; [shutil.copy2(f, root) for f in glob.glob(os.path.join(internal, '*.dll')) if os.path.isdir(internal)]; ffi_src=os.path.join(internal, 'libffi-8.dll'); [shutil.copy2(ffi_src, os.path.join(d, name)) for d in (internal, root) if os.path.isfile(ffi_src) and os.path.isdir(d) for name in ('ffi.dll', 'ffi-8.dll', 'ffi-7.dll')]"
     )
     popd
 )

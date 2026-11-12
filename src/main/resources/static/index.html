@@ -2298,27 +2298,7 @@
                 } catch (e) {}
 
                 // 3) 앱을 새로 켜서 이번 세션에서 아직 카메라를 고르지 않은 첫 켜기:
-                //    연결된 카메라가 1개뿐이면 모달 없이 자동 탐색하여 즉시 시작하고, 2개 이상이면 선택 모달 표출
-                try {
-                    const camRes = await fetch('/api/vision/cameras', { cache: 'no-store' });
-                    if (camRes.ok) {
-                        const camData = await camRes.json();
-                        const cams = Array.isArray(camData.cameras) ? camData.cameras : [];
-                        availableCameraDevices = cams;
-                        if (cams.length === 1) {
-                            const singleCam = cams[0];
-                            selectedCameraIndex = singleCam.index;
-                            hasUserChosenCameraInSession = true;
-                            sessionChosenCameraIndex = singleCam.index;
-                            sessionChosenCameraName = singleCam.name || `Camera #${singleCam.index}`;
-                            localStorage.setItem('aligncare-selected-camera', String(singleCam.index));
-                            showToast(`단일 카메라(${sessionChosenCameraName})가 자동 탐색되어 바로 시작합니다.`, 'info');
-                            await startWebcamWithCamera(singleCam.index, sessionChosenCameraName);
-                            return;
-                        }
-                    }
-                } catch (e) {}
-
+                //    카메라 선택 모달 표출 (선택 완료 시 세션 유지 및 시작)
                 openCameraSelectModal();
             }
         }
