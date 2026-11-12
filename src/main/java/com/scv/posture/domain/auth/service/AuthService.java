@@ -84,10 +84,10 @@ public class AuthService {
         }
     }
 
-    // # 회원가입 (아이디 또는 이메일 지원, 이메일 인증 없이 즉시 가입 및 활성화)
+    // # 회원가입 (아이디 또는 이메일 지원, 대소문자 엄격 구분, 이메일 인증 없이 즉시 가입 및 활성화)
     @Transactional
     public AuthResponseDto register(RegisterRequestDto dto) {
-        String input = dto.getEmail().trim().toLowerCase();
+        String input = dto.getEmail().trim();
         if (userRepository.existsByEmail(input) || userRepository.existsByUserId(input)) {
             throw new CustomException(ErrorCode.DUPLICATE_EMAIL, "이미 사용 중인 아이디 또는 이메일입니다: " + input);
         }
@@ -134,15 +134,16 @@ public class AuthService {
         );
     }
 
-    // # 로그인 (클라우드 최신 프로필/설정/자세 측정 로그 통합 동기화)
+    // # 로그인 (대소문자 엄격 구분 및 클라우드 최신 프로필/설정/자세 측정 로그 통합 동기화)
     @Transactional
     public AuthResponseDto login(LoginRequestDto dto) {
-        String input = dto.getEmail().trim().toLowerCase();
+        String input = dto.getEmail().trim();
 
-        // 1. 클라우드 Firestore에 계정 정보가 있으면 로컬 DB와 최신 상태 동기화 후 조회
+        // 1. 클라우드 Firestore에 계정 정보가 있으면 로컬 DB와 최신 상태 동기화 후 조회 (대소문자 정확히 일치 검증)
         User user = syncUserFromFirebaseIfPresent(input)
-                .or(() -> userRepository.findByEmail(input))
-                .or(() -> userRepository.findByUserId(input))
+                .filter(u -> input.equals(u.getUserId()) || input.equals(u.getEmail()))
+                .or(() -> userRepository.findByEmail(input).filter(u -> input.equals(u.getEmail())))
+                .or(() -> userRepository.findByUserId(input).filter(u -> input.equals(u.getUserId())))
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "등록되지 않은 아이디 또는 이메일입니다."));
 
         String inputHashed = hashPassword(dto.getPassword());
@@ -183,7 +184,8 @@ public class AuthService {
                     String firebaseUid = (String) data.get("firebaseUid");
 
                     Optional<User> existingOpt = userRepository.findByUserId(userId)
-                            .or(() -> email != null ? userRepository.findByEmail(email) : Optional.empty());
+                            .filter(u -> userId != null && userId.equals(u.getUserId()))
+                            .or(() -> email != null ? userRepository.findByEmail(email).filter(u -> email.equals(u.getEmail())) : Optional.empty());
 
                     User saved;
                     if (existingOpt.isPresent()) {
@@ -321,18 +323,20 @@ public class AuthService {
     @Transactional
     public AuthResponseDto updateUserId(String targetUserId, UpdateUserIdRequestDto dto) {
         String oldUserId = (targetUserId != null && !targetUserId.isBlank()) ? targetUserId.trim() : getActiveUserId();
-        String newUserId = dto.getNewUserId().trim().toLowerCase();
+        String newUserId = dto.getNewUserId().trim();
 
-        if (oldUserId.equalsIgnoreCase(newUserId)) {
+        if (oldUserId.equals(newUserId)) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "현재 사용 중인 아이디와 동일합니다.");
         }
 
-        if (userRepository.existsByUserId(newUserId) || userRepository.existsByEmail(newUserId)) {
-            throw new CustomException(ErrorCode.DUPLICATE_EMAIL, "이미 사용 중인 아이디입니다: " + newUserId);
-        }
+        if (!oldUserId.equalsIgnoreCase(newUserId)) {
+            if (userRepository.existsByUserId(newUserId) || userRepository.existsByEmail(newUserId)) {
+                throw new CustomException(ErrorCode.DUPLICATE_EMAIL, "이미 사용 중인 아이디입니다: " + newUserId);
+            }
 
-        if (firebaseFirestoreService.existsUser(newUserId)) {
-            throw new CustomException(ErrorCode.DUPLICATE_EMAIL, "클라우드에 이미 등록된 아이디입니다: " + newUserId);
+            if (firebaseFirestoreService.existsUser(newUserId)) {
+                throw new CustomException(ErrorCode.DUPLICATE_EMAIL, "클라우드에 이미 등록된 아이디입니다: " + newUserId);
+            }
         }
 
         User user = userRepository.findByUserId(oldUserId)

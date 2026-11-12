@@ -51,18 +51,16 @@ class PostureLogSender:
 
         self.last_sent_time = curr_time
 
-        # 1. 상태 판정
+        # 1. 상태 판정 (미인식·화면이탈·측면회전·지표부재 시 절대 GOOD으로 집계하지 않고 UNDETECTED로 기록)
         if (
                 landmarks_data is None
                 or not landmarks_data.get('is_tracking_ok', True)
                 or landmarks_data.get('is_out_of_bounds', False)
+                or landmarks_data.get('is_intruder_rejected', False)
+                or is_facing_side
+                or metrics is None
         ):
             posture_status = "UNDETECTED"
-            vision_angle = 0.0
-            vibration_triggered = False
-            vibration_level = 0
-        elif is_facing_side:
-            posture_status = "GOOD"
             vision_angle = 0.0
             vibration_triggered = False
             vibration_level = 0

@@ -36,6 +36,16 @@ public class ScvPostureApplication {
         System.setProperty("server.port", String.valueOf(selectedPort));
         log.info("[ScvPostureApplication] Allocated available port: {}", selectedPort);
 
+        // 기존 인스턴스가 실행 중이지 않을 때 이전 실행/타 PC 압축본에서 남은 잔여 H2 락 파일 정리
+        if (selectedPort == BASE_PORT) {
+            try {
+                java.io.File staleLock = new java.io.File("data/posture.lock.db");
+                if (staleLock.isFile()) {
+                    staleLock.delete();
+                }
+            } catch (Exception ignored) {}
+        }
+
         // # 3. 배포된 데스크톱 앱(AlignCare.exe)일 때만 스플래시 화면 표시
         if (isStandaloneApp) {
             AppSplashWindow.show();

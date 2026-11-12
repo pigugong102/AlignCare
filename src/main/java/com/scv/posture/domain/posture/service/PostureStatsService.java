@@ -455,8 +455,29 @@ public class PostureStatsService {
 
             long hGA = (pA != null && pA.getGoodCount() != null) ? pA.getGoodCount() : 0L;
             long hBA = (pA != null && pA.getBadCount() != null) ? pA.getBadCount() : 0L;
+            if (hGA == 0L && pA != null && pA.getGoodRate() != null && pA.getGoodRate() > 0.0) {
+                double grA = pA.getGoodRate();
+                double brA = pA.getBadRate() != null ? pA.getBadRate() : Math.max(0.0, 100.0 - grA);
+                if (hBA > 0L && grA < 100.0) {
+                    hGA = Math.max(1L, Math.round(hBA * grA / (100.0 - grA)));
+                } else {
+                    hGA = Math.max(1L, Math.round(grA));
+                    if (hBA == 0L && brA > 0.0) hBA = Math.round(brA);
+                }
+            }
+
             long hGB = (pB != null && pB.getGoodCount() != null) ? pB.getGoodCount() : 0L;
             long hBB = (pB != null && pB.getBadCount() != null) ? pB.getBadCount() : 0L;
+            if (hGB == 0L && pB != null && pB.getGoodRate() != null && pB.getGoodRate() > 0.0) {
+                double grB = pB.getGoodRate();
+                double brB = pB.getBadRate() != null ? pB.getBadRate() : Math.max(0.0, 100.0 - grB);
+                if (hBB > 0L && grB < 100.0) {
+                    hGB = Math.max(1L, Math.round(hBB * grB / (100.0 - grB)));
+                } else {
+                    hGB = Math.max(1L, Math.round(grB));
+                    if (hBB == 0L && brB > 0.0) hBB = Math.round(brB);
+                }
+            }
 
             long hGood = hGA + hGB;
             long hBad = hBA + hBB;
@@ -885,6 +906,7 @@ public class PostureStatsService {
                                 .label(label)
                                 .goodRate(goodRate)
                                 .badRate(badRate)
+                                .goodCount(good)
                                 .badCount(bad)
                                 .detailTime(detailTime)
                                 .isMajorPoint(false)
@@ -949,6 +971,7 @@ public class PostureStatsService {
                                 .label(label)
                                 .goodRate(goodRate)
                                 .badRate(badRate)
+                                .goodCount(good)
                                 .badCount(bad)
                                 .detailTime(detailTime)
                                 .isMajorPoint(false)
@@ -1023,13 +1046,16 @@ public class PostureStatsService {
         Long totalCount = asLong(data.get("totalCount"), 0L);
         Long totalSeconds = asLong(data.get("totalMeasurementSeconds"), 0L);
         String formattedTime = asString(data.get("formattedTime"), "0초");
-        Double goodRate = asDouble(data.get("goodPostureRate"), 0.0);
         Long vibrationCount = asLong(data.get("vibrationCount"), 0L);
         Double avgVisionAngle = asDouble(data.get("avgVisionAngle"), 0.0);
         Double avgSensorAngle = asDouble(data.get("avgSensorAngle"), 0.0);
         Long goodCount = asLong(data.get("goodCount"), 0L);
         Long badCount = asLong(data.get("badCount"), 0L);
         Long undetectedCount = asLong(data.get("undetectedCount"), 0L);
+        long validTotal = goodCount + badCount;
+        Double goodRate = validTotal > 0
+                ? Math.round((goodCount * 100.0 / validTotal) * 10.0) / 10.0
+                : 0.0;
         Double morningGoodRate = asDouble(data.get("morningGoodRate"), 0.0);
         Double afternoonGoodRate = asDouble(data.get("afternoonGoodRate"), 0.0);
         Double eveningGoodRate = asDouble(data.get("eveningGoodRate"), 0.0);
@@ -1063,12 +1089,27 @@ public class PostureStatsService {
             for (Object item : list) {
                 if (item instanceof Map) {
                     Map<?, ?> tpMap = (Map<?, ?>) item;
+                    Long gc = tpMap.get("goodCount") != null ? asLong(tpMap.get("goodCount"), null) : null;
+                    Long bc = tpMap.get("badCount") != null ? asLong(tpMap.get("badCount"), null) : null;
+                    Double gr = tpMap.get("goodRate") != null ? asDouble(tpMap.get("goodRate"), null) : null;
+                    Double br = tpMap.get("badRate") != null ? asDouble(tpMap.get("badRate"), null) : null;
+                    if (gr != null && br != null && (gr + br) > 0.0) {
+                        double sum = gr + br;
+                        gr = Math.round((gr * 100.0 / sum) * 10.0) / 10.0;
+                        br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
+                    } else if (gr != null && br == null) {
+                        br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
+                    } else if (gr == null && gc != null && bc != null && (gc + bc) > 0L) {
+                        long vVal = gc + bc;
+                        gr = Math.round((gc * 100.0 / vVal) * 10.0) / 10.0;
+                        br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
+                    }
                     trendPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
                             .label(asString(tpMap.get("label"), ""))
-                            .goodRate(tpMap.get("goodRate") != null ? asDouble(tpMap.get("goodRate"), 0.0) : null)
-                            .badRate(tpMap.get("badRate") != null ? asDouble(tpMap.get("badRate"), 0.0) : null)
-                            .goodCount(tpMap.get("goodCount") != null ? asLong(tpMap.get("goodCount"), 0L) : null)
-                            .badCount(tpMap.get("badCount") != null ? asLong(tpMap.get("badCount"), 0L) : null)
+                            .goodRate(gr)
+                            .badRate(br)
+                            .goodCount(gc)
+                            .badCount(bc)
                             .detailTime(asString(tpMap.get("detailTime"), null))
                             .isMajorPoint(Boolean.TRUE.equals(tpMap.get("isMajorPoint")))
                             .dailyAvgRate(tpMap.get("dailyAvgRate") != null ? asDouble(tpMap.get("dailyAvgRate"), null) : null)
@@ -1202,8 +1243,6 @@ public class PostureStatsService {
                     long dValid = dGood + dBad;
                     if (dValid > 0) {
                         dayAvg = Math.round((dGood * 100.0 / dValid) * 10.0) / 10.0;
-                    } else if (asLong(dData.get("totalCount"), 0L) > 0) {
-                        dayAvg = asDouble(dData.get("goodPostureRate"), null);
                     }
                     Object tpObj = dData.get("trendPoints");
                     if (tpObj instanceof List<?> list && !list.isEmpty()) {
@@ -1237,6 +1276,13 @@ public class PostureStatsService {
                             gr = (hPoint.get("goodRate") != null) ? asDouble(hPoint.get("goodRate"), null) : null;
                             br = (hPoint.get("badRate") != null) ? asDouble(hPoint.get("badRate"), null) : null;
                             bc = asLong(hPoint.get("badCount"), null);
+                            if (gr != null && br != null && (gr + br) > 0.0) {
+                                double sum = gr + br;
+                                gr = Math.round((gr * 100.0 / sum) * 10.0) / 10.0;
+                                br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
+                            } else if (gr != null && br == null) {
+                                br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
+                            }
                         }
                     } else if (!hasHourlyData && dayAvg != null && h == 12) {
                         // 세부 시간대 로그가 없는 과거 클라우드 데이터인 경우 정오(12시)에 일평균 수치를 부여하여 메인 추세선이 단절되지 않도록 보장
@@ -1271,8 +1317,6 @@ public class PostureStatsService {
                     long dValid = dGood + dBad;
                     if (dValid > 0) {
                         dayAvg = Math.round((dGood * 100.0 / dValid) * 10.0) / 10.0;
-                    } else if (asLong(dData.get("totalCount"), 0L) > 0) {
-                        dayAvg = asDouble(dData.get("goodPostureRate"), null);
                     }
                     Object tpObj = dData.get("trendPoints");
                     if (tpObj instanceof List<?> list && !list.isEmpty()) {
@@ -1308,6 +1352,13 @@ public class PostureStatsService {
                             gr = (hPoint.get("goodRate") != null) ? asDouble(hPoint.get("goodRate"), null) : null;
                             br = (hPoint.get("badRate") != null) ? asDouble(hPoint.get("badRate"), null) : null;
                             bc = asLong(hPoint.get("badCount"), null);
+                            if (gr != null && br != null && (gr + br) > 0.0) {
+                                double sum = gr + br;
+                                gr = Math.round((gr * 100.0 / sum) * 10.0) / 10.0;
+                                br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
+                            } else if (gr != null && br == null) {
+                                br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
+                            }
                         }
                     } else if (!hasHourlyData && dayAvg != null && h == 12) {
                         // 세부 시간대 로그가 없는 과거 클라우드 데이터인 경우 정오(12시)에 일평균 수치를 부여하여 메인 추세선이 단절되지 않도록 보장

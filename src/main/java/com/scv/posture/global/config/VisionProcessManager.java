@@ -124,8 +124,28 @@ public class VisionProcessManager {
             pb.redirectOutput(ProcessBuilder.Redirect.DISCARD); // 콘솔 버퍼 블로킹 방지
 
             visionProcess = pb.start();
-            log.info("[VisionProcessManager] Vision AI process started successfully (PID: {}) on port {}, camera #{}",
+            log.info("[VisionProcessManager] Vision AI process started (PID: {}) on port {}, camera #{}",
                     visionProcess.pid(), serverPort, targetCam);
+
+            // 만약 scv-core.exe 단독 실행파일이 DLL 누락 등으로 시작 직후(1.2초 이내) 비정상 종료된 경우 Python 스크립트 폴백 시도
+            if (command.get(0).toLowerCase().endsWith("scv-core.exe")) {
+                if (visionProcess.waitFor(1200, TimeUnit.MILLISECONDS) && !visionProcess.isAlive()) {
+                    int crashCode = visionProcess.exitValue();
+                    log.warn("[VisionProcessManager] scv-core.exe exited immediately (code={}). Attempting Python script fallback...", crashCode);
+                    List<String> pyFallbackCmd = resolvePythonVisionCommand(serverPort, targetCam);
+                    if (pyFallbackCmd != null && !pyFallbackCmd.isEmpty()) {
+                        ProcessBuilder pyPb = new ProcessBuilder(pyFallbackCmd);
+                        if (coreDir != null && coreDir.isDirectory()) {
+                            pyPb.directory(coreDir);
+                        }
+                        pyPb.redirectErrorStream(true);
+                        pyPb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+                        visionProcess = pyPb.start();
+                        log.info("[VisionProcessManager] Fallback Python Vision AI process started (PID: {}): {}",
+                                visionProcess.pid(), pyFallbackCmd);
+                    }
+                }
+            }
 
             // 프로세스 비정상 종료 모니터링
             visionProcess.onExit().thenAccept(proc -> {
@@ -320,6 +340,11 @@ public class VisionProcessManager {
         }
         File c1 = new File("core");
         if (c1.isDirectory()) return c1;
+        File installDir = resolveAppInstallDir();
+        if (installDir != null) {
+            File installCore = new File(installDir, "core");
+            if (installCore.isDirectory()) return installCore;
+        }
         File c2 = new File("../core");
         if (c2.isDirectory()) return c2;
         File c3 = new File("../../core");
@@ -361,11 +386,32 @@ public class VisionProcessManager {
         return null;
     }
 
+    private File resolveAppInstallDir() {
+        try {
+            String cmdPath = ProcessHandle.current().info().command().orElse(null);
+            if (cmdPath != null) {
+                File exe = new File(cmdPath).getAbsoluteFile();
+                File parent = exe.getParentFile();
+                if (parent != null) {
+                    if ("bin".equalsIgnoreCase(parent.getName()) && parent.getParentFile() != null) {
+                        File runtimeDir = parent.getParentFile();
+                        if ("runtime".equalsIgnoreCase(runtimeDir.getName()) && runtimeDir.getParentFile() != null) {
+                            return runtimeDir.getParentFile();
+                        }
+                    }
+                    return parent;
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
     /**
      * 실행 가능한 기본 비전 실행 파일([scv-core.exe] 또는 [python, main.py])을 반환합니다.
      */
     private List<String> resolveBaseExecutableCommand() {
         File scriptFile = findMainScriptFile();
+        File installDir = resolveAppInstallDir();
 
         // 1. 패키징된 배포판: scv-core.exe 탐색 (단, 개발 환경에서 최신 main.py 소스가 더 새로우면 python 스크립트 우선)
         String[] candidateExePaths = {
@@ -382,18 +428,57 @@ public class VisionProcessManager {
                 foundExe = exeFile;
                 break;
             }
+            if (installDir != null) {
+                File installExeFile = new File(installDir, path);
+                if (installExeFile.isFile() && installExeFile.canExecute()) {
+                    foundExe = installExeFile;
+                    break;
+                }
+            }
         }
 
         boolean hasLocalProjectVenv = new File(".venv/Scripts/python.exe").isFile()
                 || new File("../../.venv/Scripts/python.exe").isFile();
 
-        if (foundExe != null && (!hasLocalProjectVenv || !isPythonSourceNewerThanExe(foundExe, scriptFile))) {
+        if (foundExe != null && isStandaloneExeHealthy(foundExe) && (!hasLocalProjectVenv || !isPythonSourceNewerThanExe(foundExe, scriptFile))) {
             List<String> cmd = new ArrayList<>();
             cmd.add(foundExe.getAbsolutePath());
             return cmd;
         }
 
         // 2. 개발 환경 / 소스 실행 환경: python main.py 탐색
+        List<String> pyCmd = resolvePythonBaseCommand(scriptFile);
+        if (pyCmd != null) {
+            return pyCmd;
+        }
+
+        // 3. 파이썬 런타임이 없는 배포 PC라면 exe 폴백
+        if (foundExe != null) {
+            List<String> cmd = new ArrayList<>();
+            cmd.add(foundExe.getAbsolutePath());
+            return cmd;
+        }
+
+        return null;
+    }
+
+    private boolean isStandaloneExeHealthy(File exeFile) {
+        if (exeFile == null || !exeFile.isFile()) return false;
+        File parent = exeFile.getParentFile();
+        if (parent == null) return true;
+        File internalDir = new File(parent, "_internal");
+        if (!internalDir.isDirectory()) return true;
+        return new File(internalDir, "ffi-8.dll").isFile()
+                || new File(internalDir, "libffi-8.dll").isFile()
+                || new File(internalDir, "ffi.dll").isFile()
+                || new File(parent, "ffi-8.dll").isFile()
+                || new File(parent, "ffi.dll").isFile();
+    }
+
+    private List<String> resolvePythonBaseCommand(File scriptFile) {
+        if (scriptFile == null) {
+            scriptFile = findMainScriptFile();
+        }
         if (scriptFile != null) {
             String pythonCmd = findPythonExecutable();
             if (pythonCmd != null) {
@@ -407,15 +492,20 @@ public class VisionProcessManager {
                 return cmd;
             }
         }
-
-        // 3. 파이썬 런타임이 없는 배포 PC라면 exe 폴백
-        if (foundExe != null) {
-            List<String> cmd = new ArrayList<>();
-            cmd.add(foundExe.getAbsolutePath());
-            return cmd;
-        }
-
         return null;
+    }
+
+    private List<String> resolvePythonVisionCommand(int port, int cameraIndex) {
+        List<String> cmd = resolvePythonBaseCommand(findMainScriptFile());
+        if (cmd == null || cmd.isEmpty()) {
+            return null;
+        }
+        cmd.add("--port");
+        cmd.add(String.valueOf(port));
+        cmd.add("--camera");
+        cmd.add(String.valueOf(Math.max(0, cameraIndex)));
+        cmd.add("--headless");
+        return cmd;
     }
 
     /**

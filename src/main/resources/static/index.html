@@ -100,21 +100,21 @@
         }
 
         /* ========================================================== */
-        /* # 라이트 모드 (화이트 기본 테마) 전용 세밀 스타일 오버라이드 */
+        /* # 라이트 모드 (눈부심 방지 소프트 웜그레이/슬레이트 테마) 오버라이드 */
         /* ========================================================== */
         html:not(.dark) {
-            background-color: #f8fafc;
-            color: #0f172a;
+            background-color: #e4e8f0;
+            color: #1e293b;
         }
         html:not(.dark) body {
-            background-color: #f8fafc !important;
-            color: #0f172a !important;
+            background-color: #e4e8f0 !important;
+            color: #1e293b !important;
         }
         html:not(.dark) ::-webkit-scrollbar-track {
-            background: #f1f5f9;
+            background: #dce2ec;
         }
         html:not(.dark) ::-webkit-scrollbar-thumb {
-            background: #cbd5e1;
+            background: #b6c0cf;
             border-radius: 4px;
         }
         html:not(.dark) ::-webkit-scrollbar-thumb:hover {
@@ -123,68 +123,77 @@
 
         /* 헤더 & 푸터 */
         html:not(.dark) header {
-            background-color: rgba(255, 255, 255, 0.95) !important;
-            border-bottom-color: #e2e8f0 !important;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+            background-color: rgba(236, 240, 246, 0.96) !important;
+            border-bottom-color: #cfd6e2 !important;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
         }
         html:not(.dark) footer {
-            background-color: #ffffff !important;
-            border-top-color: #e2e8f0 !important;
-            color: #64748b !important;
+            background-color: #ecf0f6 !important;
+            border-top-color: #cfd6e2 !important;
+            color: #475569 !important;
         }
 
         /* 상단 탭 네비게이션 */
         html:not(.dark) header nav {
-            background-color: #f1f5f9 !important;
-            border-color: #e2e8f0 !important;
+            background-color: #dde3ec !important;
+            border-color: #cfd6e2 !important;
         }
         html:not(.dark) header nav button:not(.bg-blue-600) {
-            color: #64748b !important;
+            color: #475569 !important;
         }
         html:not(.dark) header nav button:not(.bg-blue-600):hover {
             color: #0f172a !important;
-            background-color: #e2e8f0 !important;
+            background-color: #d0d8e4 !important;
         }
 
-        /* 메인 카드 박스 */
+        /* 메인 카드 박스 (순백색 대신 눈이 편안한 소프트 오프화이트/웜그레이) */
         html:not(.dark) .bg-\[\#13161f\] {
-            background-color: #ffffff !important;
-            border-color: #e2e8f0 !important;
-            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04) !important;
+            background-color: #eef1f6 !important;
+            border-color: #cfd6e2 !important;
+            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05) !important;
         }
 
         /* 서브 카드 & 인라인 박스 */
         html:not(.dark) .bg-\[\#0f1117\],
         html:not(.dark) .bg-\[\#141720\],
+        html:not(.dark) .bg-\[\#141722\],
         html:not(.dark) .bg-\[\#161a24\],
         html:not(.dark) .bg-\[\#181c26\],
         html:not(.dark) .bg-zinc-900,
         html:not(.dark) .bg-zinc-900\/60,
         html:not(.dark) .bg-zinc-950 {
-            background-color: #f8fafc !important;
-            border-color: #e2e8f0 !important;
+            background-color: #e3e7ef !important;
+            border-color: #cfd6e2 !important;
+        }
+
+        /* 인라인 입력/코드 배경 */
+        html:not(.dark) .bg-\[\#0a0c12\] {
+            background-color: #f2f4f8 !important;
+            border-color: #cbd5e1 !important;
+            color: #1e293b !important;
         }
 
         /* 회색 버튼류 */
         html:not(.dark) .bg-zinc-800,
         html:not(.dark) .bg-zinc-800\/80 {
-            background-color: #f1f5f9 !important;
-            border-color: #cbd5e1 !important;
+            background-color: #dde3ec !important;
+            border-color: #c2cbd8 !important;
             color: #334155 !important;
         }
         html:not(.dark) .bg-zinc-800:hover,
         html:not(.dark) .bg-zinc-800\/80:hover {
-            background-color: #e2e8f0 !important;
+            background-color: #d0d8e4 !important;
             color: #0f172a !important;
         }
 
         /* 테두리 오버라이드 */
         html:not(.dark) .border-zinc-800,
         html:not(.dark) .border-zinc-800\/80,
+        html:not(.dark) .border-zinc-800\/60,
         html:not(.dark) .border-zinc-700,
         html:not(.dark) .border-zinc-700\/80,
         html:not(.dark) .border-zinc-700\/60 {
-            border-color: #e2e8f0 !important;
+            border-color: #cfd6e2 !important;
         }
 
         /* 텍스트 색상 계조 */
@@ -198,30 +207,35 @@
             color: #334155 !important;
         }
         html:not(.dark) .text-zinc-400 {
-            color: #64748b !important;
+            color: #475569 !important;
         }
         html:not(.dark) .text-zinc-500 {
-            color: #94a3b8 !important;
+            color: #64748b !important;
         }
 
-        /* 통계 상태 카드 */
+        /* 통계 상태 카드 (채도/명도를 낮춰 눈부심 방지) */
         html:not(.dark) .bg-emerald-950\/20 {
-            background-color: #ecfdf5 !important;
-            border-color: #a7f3d0 !important;
+            background-color: #dcefe6 !important;
+            border-color: #9bd6ba !important;
         }
         html:not(.dark) .bg-rose-950\/20 {
-            background-color: #fff1f2 !important;
-            border-color: #fecdd3 !important;
+            background-color: #f5e1e4 !important;
+            border-color: #ebb5be !important;
         }
         html:not(.dark) .bg-blue-950\/20 {
-            background-color: #eff6ff !important;
-            border-color: #bfdbfe !important;
+            background-color: #dfe9f7 !important;
+            border-color: #adc8f0 !important;
         }
 
-        /* 입력 인풋 */
+        /* 입력 인풋 & 셀렉트 */
         html:not(.dark) input[type="number"],
-        html:not(.dark) input[type="text"] {
-            background-color: #ffffff !important;
+        html:not(.dark) input[type="text"],
+        html:not(.dark) input[type="password"],
+        html:not(.dark) input[type="email"],
+        html:not(.dark) input[type="date"],
+        html:not(.dark) select {
+            background-color: #f2f4f8 !important;
+            border-color: #cbd5e1 !important;
             color: #0f172a !important;
         }
 
@@ -231,23 +245,23 @@
         html:not(.dark) .preset-vib,
         html:not(.dark) .preset-sens,
         html:not(.dark) .preset-conf {
-            background-color: #f8fafc;
-            border-color: #e2e8f0;
-            color: #475569;
+            background-color: #e6eaf2;
+            border-color: #cfd6e2;
+            color: #334155;
         }
         html:not(.dark) .preset-pitch:hover,
         html:not(.dark) .preset-duration:hover,
         html:not(.dark) .preset-vib:hover,
         html:not(.dark) .preset-sens:hover,
         html:not(.dark) .preset-conf:hover {
-            background-color: #e2e8f0;
+            background-color: #d5dce8;
             color: #0f172a;
         }
 
         /* 카메라 뷰포트 내부 유지 */
         html:not(.dark) #videoContainer {
-            border-color: #cbd5e1 !important;
-            background-color: #f1f5f9 !important;
+            border-color: #c2cbd8 !important;
+            background-color: #dfe4ed !important;
         }
         html:not(.dark) #cameraPlaceholder p {
             color: #475569 !important;
@@ -256,64 +270,65 @@
             color: #0f172a !important;
         }
         html:not(.dark) #cameraPlaceholder div {
-            background-color: #e2e8f0 !important;
-            border-color: #cbd5e1 !important;
-            color: #64748b !important;
+            background-color: #d3dae6 !important;
+            border-color: #b8c2d1 !important;
+            color: #475569 !important;
         }
         /* 모달 창 라이트 스타일 */
         html:not(.dark) #settingsModalOverlay .bg-\[\#13161f\],
         html:not(.dark) #confirmModalOverlay .bg-\[\#13161f\],
         html:not(.dark) #appCloseModalOverlay .bg-\[\#13161f\],
-        html:not(.dark) #cameraSelectModalOverlay .bg-\[\#13161f\] {
-            background-color: #ffffff !important;
-            border-color: #e2e8f0 !important;
+        html:not(.dark) #cameraSelectModalOverlay .bg-\[\#13161f\],
+        html:not(.dark) #logoutConfirmModal .bg-\[\#13161f\] {
+            background-color: #eef1f6 !important;
+            border-color: #cfd6e2 !important;
         }
         html:not(.dark) #settingsModalOverlay .border-zinc-800,
         html:not(.dark) #confirmModalOverlay .border-zinc-800,
         html:not(.dark) #appCloseModalOverlay .border-zinc-800,
         html:not(.dark) #cameraSelectModalOverlay .border-zinc-800 {
-            border-color: #e2e8f0 !important;
+            border-color: #cfd6e2 !important;
         }
         html:not(.dark) #settingsModalOverlay .bg-\[\#0f1117\]\/50,
         html:not(.dark) #confirmModalOverlay .bg-\[\#0f1117\]\/50,
         html:not(.dark) #appCloseModalOverlay .bg-\[\#0f1117\]\/50,
         html:not(.dark) #cameraSelectModalOverlay .bg-\[\#0f1117\]\/50 {
-            background-color: #f8fafc !important;
+            background-color: #e3e7ef !important;
         }
         html:not(.dark) #cameraSelectModalOverlay .camera-option-card:not(.camera-option-selected) {
-            background-color: #f8fafc !important;
-            border-color: #e2e8f0 !important;
+            background-color: #e3e7ef !important;
+            border-color: #cfd6e2 !important;
         }
         html:not(.dark) #cameraSelectModalOverlay .camera-option-card:not(.camera-option-selected):hover {
-            background-color: #f1f5f9 !important;
-            border-color: #cbd5e1 !important;
+            background-color: #d8dee9 !important;
+            border-color: #b8c2d1 !important;
         }
         html:not(.dark) #cameraSelectModalOverlay .camera-option-selected {
-            background-color: #eff6ff !important;
+            background-color: #dfe9f7 !important;
             border-color: #3b82f6 !important;
         }
         html:not(.dark) #cameraSelectModalOverlay .camera-option-name {
             color: #0f172a !important;
         }
         html:not(.dark) #cameraSelectModalOverlay .bg-zinc-800\/80 {
-            background-color: #f1f5f9 !important;
-            border-color: #cbd5e1 !important;
+            background-color: #dde3ec !important;
+            border-color: #c2cbd8 !important;
             color: #334155 !important;
         }
         html:not(.dark) #cameraSelectModalOverlay .bg-zinc-800\/80:hover {
-            background-color: #e2e8f0 !important;
+            background-color: #d0d8e4 !important;
         }
         html:not(.dark) #appCloseModalOverlay .bg-\[\#0f1117\] {
-            background-color: #f8fafc !important;
-            border-color: #e2e8f0 !important;
+            background-color: #e3e7ef !important;
+            border-color: #cfd6e2 !important;
         }
         html:not(.dark) #confirmModalOverlay .bg-zinc-800\/80 {
-            background-color: #f1f5f9 !important;
-            border-color: #cbd5e1 !important;
+            background-color: #dde3ec !important;
+            border-color: #c2cbd8 !important;
             color: #334155 !important;
         }
         html:not(.dark) #confirmModalOverlay .bg-zinc-800\/80:hover {
-            background-color: #e2e8f0 !important;
+            background-color: #d0d8e4 !important;
         }
         html:not(.dark) #confirmModalTitle {
             color: #0f172a !important;
@@ -322,32 +337,32 @@
             color: #334155 !important;
         }
         html:not(.dark) #confirmModalSubMessage {
-            color: #64748b !important;
+            color: #475569 !important;
         }
 
         /* 하단 플로팅 토스트 라이트 스타일 */
         html:not(.dark) #toastContainer .toast-success {
-            background-color: rgba(255, 255, 255, 0.96) !important;
+            background-color: rgba(238, 241, 246, 0.97) !important;
             color: #0f172a !important;
-            border-color: #e2e8f0 !important;
+            border-color: #cfd6e2 !important;
             box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.12), 0 8px 10px -6px rgba(0, 0, 0, 0.08) !important;
         }
         html:not(.dark) #toastContainer .toast-error {
-            background-color: #fff1f2 !important;
+            background-color: #f5e1e4 !important;
             color: #9f1239 !important;
-            border-color: #fecdd3 !important;
+            border-color: #ebb5be !important;
             box-shadow: 0 10px 25px -5px rgba(225, 29, 72, 0.15) !important;
         }
         html:not(.dark) #toastContainer .toast-info {
-            background-color: #eff6ff !important;
+            background-color: #dfe9f7 !important;
             color: #1e40af !important;
-            border-color: #bfdbfe !important;
+            border-color: #adc8f0 !important;
             box-shadow: 0 10px 25px -5px rgba(37, 99, 235, 0.15) !important;
         }
         html:not(.dark) #toastContainer .toast-warning {
-            background-color: #fffbeb !important;
+            background-color: #f7eed6 !important;
             color: #92400e !important;
-            border-color: #fde68a !important;
+            border-color: #e8cf8c !important;
             box-shadow: 0 10px 25px -5px rgba(245, 158, 11, 0.15) !important;
         }
 
@@ -1216,13 +1231,7 @@
                         <span>설정</span>
                     </button>
 
-                    <!-- 3. 아이디변경 탭 -->
-                    <button type="button" id="mypageNavBtnUserId" onclick="switchMypageSubTab('userId')" class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 whitespace-nowrap text-left">
-                        <i class="fa-solid fa-id-badge text-xs w-4 text-center"></i>
-                        <span>아이디변경</span>
-                    </button>
-
-                    <!-- 4. 비밀번호변경 탭 -->
+                    <!-- 3. 비밀번호변경 탭 -->
                     <button type="button" id="mypageNavBtnPassword" onclick="switchMypageSubTab('password')" class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 whitespace-nowrap text-left">
                         <i class="fa-solid fa-key text-xs w-4 text-center"></i>
                         <span>비밀번호변경</span>
@@ -1359,36 +1368,7 @@
                         </div>
                     </div>
 
-                    <!-- [서브패널 3] 아이디변경 -->
-                    <div id="mypagePanelUserId" class="hidden space-y-6">
-                        <div class="border-b border-zinc-800/80 pb-3 mb-5">
-                            <h3 class="text-sm font-bold text-zinc-100 flex items-center gap-2">
-                                <i class="fa-solid fa-id-badge text-blue-400 text-xs"></i>
-                                <span>아이디 변경</span>
-                            </h3>
-                            <p class="text-xs text-zinc-400 mt-0.5">로그인 시 사용할 아이디를 변경합니다. 기존 통계 및 설정 데이터는 모두 새 아이디로 자동 이관됩니다.</p>
-                        </div>
-
-                        <div class="bg-[#0f1117] p-5 rounded-2xl border border-zinc-800/80 space-y-4 max-w-md">
-                            <div class="p-3 bg-[#0a0c12] rounded-xl border border-zinc-800 flex items-center justify-between text-xs">
-                                <span class="text-zinc-400">현재 아이디</span>
-                                <span id="mypageCurrentIdDisplay" class="font-mono text-blue-400 font-bold">user1</span>
-                            </div>
-
-                            <form id="mypageChangeUserIdForm" onsubmit="submitChangeUserId(event)" class="space-y-3.5">
-                                <div>
-                                    <label class="text-[11px] font-semibold text-zinc-300 block mb-1">새로운 아이디</label>
-                                    <input type="text" id="inputNewUserId" required placeholder="영문, 숫자 3자 이상" autocomplete="username" class="w-full px-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-blue-500 transition-colors">
-                                </div>
-                                <button type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-sm transition-all border border-blue-500/30 active:scale-95 flex items-center justify-center gap-1.5">
-                                    <i class="fa-solid fa-check text-xs"></i>
-                                    <span>아이디 변경 적용</span>
-                                </button>
-                            </form>
-                        </div>
-                    </div>
-
-                    <!-- [서브패널 4] 비밀번호변경 -->
+                    <!-- [서브패널 3] 비밀번호변경 -->
                     <div id="mypagePanelPassword" class="hidden space-y-6">
                         <div class="border-b border-zinc-800/80 pb-3 mb-5">
                             <h3 class="text-sm font-bold text-zinc-100 flex items-center gap-2">
@@ -2642,6 +2622,9 @@
             if (typeof visionState.isUserAway === 'boolean') {
                 isVisionUserAway = visionState.isUserAway;
             }
+            if (typeof visionState.isUndetected === 'boolean') {
+                isVisionUndetected = visionState.isUndetected;
+            }
         }
 
         function pushSensorAngleToVision(calibratedAngleOrNull) {
@@ -3164,13 +3147,13 @@
                 return;
             }
 
-            // [자리비움(5초 이상 몸통 완전 이탈) 보호]
-            // 카메라가 켜진 상태에서 사용자의 몸통까지 완전히 사라진 지 5초가 지나 자리비움(isVisionUserAway)으로 확정되면
-            // 이전 불량 자세 판정 및 진동을 즉시 해제하고 대기 상태로 전환
+            // [자리비움/미인식 보호]
+            // 카메라가 켜진 상태에서 사용자의 몸통 이탈(자리비움) 또는 화면 미인식(isVisionUndetected) 상태일 때
+            // 절대 바른 자세(GOOD)로 오집계하지 않고 미인식(UNDETECTED) 상태로 전환
             const visionActive = (isWebcamStreaming || isVisionEngineRunning) && isVisionCalibrated;
-            if (visionActive && isVisionUserAway) {
+            if (visionActive && (isVisionUserAway || isVisionUndetected)) {
                 currentPostureType = 'NORMAL';
-                currentStatus = 'GOOD';
+                currentStatus = 'UNDETECTED';
                 badPostureDurationCount = 0;
                 badPostureStartTime = 0;
                 goodPostureStreakCount = 0;
@@ -3322,6 +3305,7 @@
         let currentPostureType = 'NORMAL'; // 'NORMAL' | 'TURTLE_NECK' | 'BENT_BACK'
         let latestCrossVerifiedPosture = 'NORMAL';
         let isVisionUserAway = false;
+        let isVisionUndetected = false;
         let latestVisionProtruded = false;
         let latestVisionRawIssues = [];
         let latestVisionConfirmedIssues = [];
@@ -3529,6 +3513,7 @@
             isVisionCalibrated = false;
             latestCrossVerifiedPosture = 'NORMAL';
             isVisionUserAway = false;
+            isVisionUndetected = false;
             latestVisionProtruded = false;
             latestVisionRawIssues = [];
             latestVisionConfirmedIssues = [];
@@ -3694,17 +3679,22 @@
                 if (!res.ok) throw new Error('통계 데이터를 불러오지 못했습니다.');
                 const data = await res.json();
 
+                const gVal = Number(data.goodCount) || 0;
+                const bVal = Number(data.badCount) || 0;
+                const validTotal = gVal + bVal;
+                const pureGoodRate = validTotal > 0 ? (gVal / validTotal) * 100 : 0;
+
                 const statRateEl = document.getElementById('statRate');
-                if (statRateEl) statRateEl.innerText = `${data.goodPostureRate.toFixed(1)}%`;
+                if (statRateEl) statRateEl.innerText = `${pureGoodRate.toFixed(1)}%`;
                 const statRateBarEl = document.getElementById('statRateBar');
-                if (statRateBarEl) statRateBarEl.style.width = `${data.goodPostureRate}%`;
+                if (statRateBarEl) statRateBarEl.style.width = `${pureGoodRate}%`;
 
                 const badge = document.getElementById('statRateBadge');
                 if (badge) {
-                    if (data.goodPostureRate >= 70) {
+                    if (pureGoodRate >= 70) {
                         badge.className = 'text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
                         badge.innerText = '우수';
-                    } else if (data.goodPostureRate >= 50) {
+                    } else if (pureGoodRate >= 50) {
                         badge.className = 'text-[10px] font-medium px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20';
                         badge.innerText = '보통';
                     } else {
@@ -3727,7 +3717,7 @@
             }
         }
 
-        // # 차트 렌더링
+        // # 차트 렌더링 (우측 카드는 바른자세·불량자세·미인식 각각의 %, 원형 그래프는 미인식 제외 후 바른자세+불량자세를 100%로 환산)
         function updateChart(good, bad, undetected) {
             const chartCanvas = document.getElementById('postureChart');
             if (!chartCanvas) return;
@@ -3737,14 +3727,10 @@
             const u = Number(undetected) || 0;
             const total = g + b + u;
 
-            const validCount = g + b;
-            const rate = validCount > 0 ? ((g / validCount) * 100).toFixed(1) : (total > 0 ? ((g / total) * 100).toFixed(1) : '0.0');
+            // 우측 3개 수치 카드: 전체 측정 대비 바른 자세 / 불량 자세 / 미인식 각각의 비율(%) 표시 (예: 80.0%, 18.0%, 2.0%)
             const gPct = total > 0 ? ((g / total) * 100).toFixed(1) : '0.0';
             const bPct = total > 0 ? ((b / total) * 100).toFixed(1) : '0.0';
             const uPct = total > 0 ? ((u / total) * 100).toFixed(1) : '0.0';
-
-            const centerRate = document.getElementById('postureChartCenterRate');
-            if (centerRate) centerRate.innerText = `${rate}%`;
 
             const dGoodPct = document.getElementById('detailGoodPct');
             if (dGoodPct) dGoodPct.innerText = `${gPct}%`;
@@ -3753,10 +3739,22 @@
             const dUndetPct = document.getElementById('detailUndetectedPct');
             if (dUndetPct) dUndetPct.innerText = `${uPct}%`;
 
-            const chartData = total === 0 ? [1] : [g, b, u];
-            const bgColors = total === 0 ? ['#27272a'] : ['#22c55e', '#ef4444', '#52525b'];
+            // 원형 그래프: 미인식을 제외하고 바른 자세와 불량 자세를 100% 기준으로 늘려서 퍼센트 산출 및 렌더링
+            const validCount = g + b;
+            const scaledGoodPct = validCount > 0 ? Number(((g / validCount) * 100).toFixed(1)) : 0;
+            const scaledBadPct = validCount > 0 ? Number((100 - scaledGoodPct).toFixed(1)) : 0;
+            const rate = validCount > 0 ? scaledGoodPct.toFixed(1) : '0.0';
+
+            const centerRate = document.getElementById('postureChartCenterRate');
+            if (centerRate) centerRate.innerText = `${rate}%`;
+
+            const chartLabels = validCount === 0 ? ['데이터 없음'] : ['바른 자세', '불량 자세'];
+            const chartData = validCount === 0 ? [1] : [scaledGoodPct, scaledBadPct];
+            const bgColors = validCount === 0 ? ['#27272a'] : ['#22c55e', '#ef4444'];
 
             if (postureChartInstance) {
+                postureChartInstance.$validCount = validCount;
+                postureChartInstance.data.labels = chartLabels;
                 postureChartInstance.data.datasets[0].data = chartData;
                 postureChartInstance.data.datasets[0].backgroundColor = bgColors;
                 postureChartInstance.update('none');
@@ -3764,7 +3762,7 @@
                 postureChartInstance = new Chart(ctx, {
                     type: 'doughnut',
                     data: {
-                        labels: total === 0 ? ['데이터 없음'] : ['바른 자세', '불량 자세', '미인식'],
+                        labels: chartLabels,
                         datasets: [{
                             data: chartData,
                             backgroundColor: bgColors,
@@ -3791,10 +3789,10 @@
                                 padding: 10,
                                 callbacks: {
                                     label: function(context) {
-                                        if (total === 0) return ' 측정 데이터 없음';
-                                        const val = context.parsed;
-                                        const pct = ((val / total) * 100).toFixed(1);
-                                        return ` ${context.label}: ${pct}%`;
+                                        const vc = context.chart.$validCount ?? validCount;
+                                        if (!vc || vc === 0) return ' 측정 데이터 없음';
+                                        const val = Number(context.parsed || 0).toFixed(1);
+                                        return ` ${context.label}: ${val}%`;
                                     }
                                 }
                             }
@@ -3802,6 +3800,7 @@
                         cutout: '74%'
                     }
                 });
+                postureChartInstance.$validCount = validCount;
             }
         }
 
@@ -3981,8 +3980,8 @@
             }
 
             const isLight = document.documentElement.classList.contains('light');
-            tooltipEl.style.backgroundColor = isLight ? '#ffffff' : '#161922';
-            tooltipEl.style.border = isLight ? '2px solid #cbd5e1' : '2px solid #52525b';
+            tooltipEl.style.backgroundColor = isLight ? '#eef1f6' : '#161922';
+            tooltipEl.style.border = isLight ? '2px solid #b8c2d1' : '2px solid #52525b';
             tooltipEl.style.boxShadow = isLight
                 ? '0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1)'
                 : '0 25px 50px -12px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.08)';
@@ -4168,17 +4167,32 @@
             let badRateData = [];
             let dailyAvgRateData = [];
 
-            // 1. 백엔드 DB에서 전달받은 실제 시계열 포인트(trendPoints) 최우선 매핑
+            // 1. 백엔드 DB에서 전달받은 실제 시계열 포인트(trendPoints) 최우선 매핑 (미인식 제외, 바른 자세 + 불량 자세 = 100% 환산)
             if (data && Array.isArray(data.trendPoints) && data.trendPoints.length > 0) {
-                currentTrendPoints = data.trendPoints;
-                labels = data.trendPoints.map(p => p.label || '');
-                goodRateData = data.trendPoints.map(p => (p.goodRate != null && !isNaN(p.goodRate)) ? Math.round(p.goodRate) : null);
-                badRateData = data.trendPoints.map(p => {
-                    if (p.badRate != null && !isNaN(p.badRate)) return Math.round(p.badRate);
-                    if (p.goodRate != null && !isNaN(p.goodRate)) return Math.max(0, 100 - Math.round(p.goodRate));
-                    return null;
+                currentTrendPoints = data.trendPoints.map(p => {
+                    let gr = (p.goodRate != null && !isNaN(p.goodRate)) ? Number(p.goodRate) : null;
+                    let br = (p.badRate != null && !isNaN(p.badRate)) ? Number(p.badRate) : null;
+                    if (gr != null && br != null && (gr + br) > 0) {
+                        const sum = gr + br;
+                        gr = Math.round((gr / sum) * 100);
+                        br = Math.max(0, 100 - gr);
+                    } else if (gr != null && br == null) {
+                        gr = Math.round(gr);
+                        br = Math.max(0, 100 - gr);
+                    } else {
+                        gr = null;
+                        br = null;
+                    }
+                    return {
+                        ...p,
+                        goodRate: gr,
+                        badRate: br
+                    };
                 });
-                dailyAvgRateData = data.trendPoints.map(p => (p.dailyAvgRate != null && !isNaN(p.dailyAvgRate)) ? Math.round(p.dailyAvgRate) : null);
+                labels = currentTrendPoints.map(p => p.label || '');
+                goodRateData = currentTrendPoints.map(p => p.goodRate);
+                badRateData = currentTrendPoints.map(p => p.badRate);
+                dailyAvgRateData = currentTrendPoints.map(p => (p.dailyAvgRate != null && !isNaN(p.dailyAvgRate)) ? Math.round(p.dailyAvgRate) : null);
             } else {
                 // 2. 오프라인 폴백 (데이터가 없는 구간은 절대 0이 아닌 null로 설정)
                 currentTrendPoints = [];
@@ -4294,14 +4308,19 @@
             const rEBar = document.getElementById('rateEveningBar');
             if (rEBar) rEBar.style.width = `${eRate}%`;
 
-            const overallRate = Math.round(data?.goodPostureRate != null ? data.goodPostureRate : (good / validCount) * 100);
+            const overallRate = Math.round((good / validCount) * 100);
+            const badPartsObj = (data && data.badPartCounts) ? data.badPartCounts : {};
+            const totalBadPartCount = Object.values(badPartsObj).reduce((acc, v) => acc + (Number(v) || 0), 0);
             const recText = document.getElementById('recommendActionText');
-            if (overallRate >= 70) {
-                if (recText) recText.innerText = '현재의 바른 자세를 꾸준히 유지해주세요';
-            } else if (overallRate >= 50) {
-                if (recText) recText.innerText = '50분 작업 후 10분 스트레칭 권장';
-            } else {
-                if (recText) recText.innerText = '모니터 높이 조절 및 목·어깨 교정 권장';
+            // 취약 부위가 감지되지 않은 경우(0건)에만 전체 유지율 기준 기본 권장 행동 표시 (취약 부위가 있으면 부위별 맞춤 교정 가이드 유지)
+            if (totalBadPartCount === 0) {
+                if (overallRate >= 70) {
+                    if (recText) recText.innerText = '현재의 바른 자세를 꾸준히 유지해주세요';
+                } else if (overallRate >= 50) {
+                    if (recText) recText.innerText = '50분 작업 후 10분 스트레칭 권장';
+                } else {
+                    if (recText) recText.innerText = '모니터 높이 조절 및 목·어깨 교정 권장';
+                }
             }
 
             // 차트 렌더링 또는 업데이트
@@ -4888,14 +4907,14 @@
                     quickIcon.className = 'fa-solid fa-sun text-xs text-amber-500';
                 }
                 if (cardLight && cardDark) {
-                    cardLight.className = 'p-3.5 rounded-xl border-2 border-blue-500 bg-blue-50/70 shadow-sm text-left flex flex-col justify-between';
-                    cardDark.className = 'p-3.5 rounded-xl border border-zinc-300 bg-white hover:border-zinc-400 transition-all text-left flex flex-col justify-between';
+                    cardLight.className = 'p-3.5 rounded-xl border-2 border-blue-500 bg-[#dfe9f7] shadow-sm text-left flex flex-col justify-between';
+                    cardDark.className = 'p-3.5 rounded-xl border border-zinc-300 bg-[#e6eaf2] hover:border-zinc-400 transition-all text-left flex flex-col justify-between';
                     if (checkLight) checkLight.classList.remove('hidden');
                     if (checkDark) checkDark.classList.add('hidden');
                 }
                 if (mypageCardLight && mypageCardDark) {
-                    mypageCardLight.className = 'p-3.5 rounded-xl border-2 border-blue-500 bg-blue-50/70 shadow-sm text-left flex items-center justify-between group active:scale-95';
-                    mypageCardDark.className = 'p-3.5 rounded-xl border border-zinc-300 bg-white hover:border-zinc-400 transition-all text-left flex items-center justify-between group active:scale-95';
+                    mypageCardLight.className = 'p-3.5 rounded-xl border-2 border-blue-500 bg-[#dfe9f7] shadow-sm text-left flex items-center justify-between group active:scale-95';
+                    mypageCardDark.className = 'p-3.5 rounded-xl border border-zinc-300 bg-[#e6eaf2] hover:border-zinc-400 transition-all text-left flex items-center justify-between group active:scale-95';
                     if (mypageCheckLight) mypageCheckLight.classList.remove('hidden');
                     if (mypageCheckDark) mypageCheckDark.classList.add('hidden');
                 }
@@ -4921,10 +4940,10 @@
 
             // 차트 툴팁 스타일 동기화
             if (postureChartInstance && postureChartInstance.options && postureChartInstance.options.plugins) {
-                postureChartInstance.options.plugins.tooltip.backgroundColor = theme === 'light' ? '#ffffff' : '#18181b';
+                postureChartInstance.options.plugins.tooltip.backgroundColor = theme === 'light' ? '#eef1f6' : '#18181b';
                 postureChartInstance.options.plugins.tooltip.titleColor = theme === 'light' ? '#0f172a' : '#f4f4f5';
-                postureChartInstance.options.plugins.tooltip.bodyColor = theme === 'light' ? '#64748b' : '#a1a1aa';
-                postureChartInstance.options.plugins.tooltip.borderColor = theme === 'light' ? '#e2e8f0' : '#27272a';
+                postureChartInstance.options.plugins.tooltip.bodyColor = theme === 'light' ? '#334155' : '#a1a1aa';
+                postureChartInstance.options.plugins.tooltip.borderColor = theme === 'light' ? '#b8c2d1' : '#27272a';
                 postureChartInstance.update('none');
             }
 
@@ -5184,15 +5203,19 @@
 
         function saveCloseActionPref(val) {
             localStorage.setItem('aligncare-close-action', val);
-            const select = document.getElementById('cfgCloseActionSelect');
-            if (select && select.value !== val) select.value = val;
+            const cfgSelect = document.getElementById('cfgCloseActionSelect');
+            if (cfgSelect && cfgSelect.value !== val) cfgSelect.value = val;
+            const mypageSelect = document.getElementById('mypageCloseActionSelect');
+            if (mypageSelect && mypageSelect.value !== val) mypageSelect.value = val;
             showToast(`앱 닫기 동작이 '${val === 'tray' ? '시스템 트레이로 최소화' : val === 'exit' ? '프로그램 완전 종료' : '항상 선택 창 묻기'}'(으)로 설정되었습니다.`);
         }
 
         function initCloseActionPref() {
             const saved = localStorage.getItem('aligncare-close-action') || 'ask';
-            const select = document.getElementById('cfgCloseActionSelect');
-            if (select) select.value = saved;
+            const cfgSelect = document.getElementById('cfgCloseActionSelect');
+            if (cfgSelect) cfgSelect.value = saved;
+            const mypageSelect = document.getElementById('mypageCloseActionSelect');
+            if (mypageSelect) mypageSelect.value = saved;
         }
 
         // # 트레이 복원 시 부드러운 열림(Open Reveal) 애니메이션 실행
@@ -5273,18 +5296,22 @@
             syncWindowFocusStateToBackend();
         }
 
+        let appEventsSource = null;
         function initAppEvents() {
             try {
+                if (appEventsSource) {
+                    try { appEventsSource.close(); } catch (e) {}
+                }
                 const sse = new EventSource('/api/app/events');
+                appEventsSource = sse;
                 sse.addEventListener('posture-voice-alert', (ev) => {
                     playPostureVoiceAlert(ev.data || 'TURTLE_NECK');
                 });
                 sse.addEventListener('show-close-modal', () => {
-                    if (!isDesktopAppMode) return;
+                    isDesktopAppMode = true;
                     openAppCloseModal(true); // 사용자가 직접 X를 누른 즉각 이벤트이므로 지연 없이 바로 오픈
                 });
                 sse.addEventListener('hide-close-modal', () => {
-                    if (!isDesktopAppMode) return;
                     closeAppCloseModal();
                 });
                 sse.addEventListener('window-minimized', () => {
@@ -5296,6 +5323,11 @@
                     closeAppCloseModal();
                     triggerWindowOpenAnimation();
                 });
+                sse.onerror = () => {
+                    try { sse.close(); } catch (e) {}
+                    appEventsSource = null;
+                    setTimeout(initAppEvents, 2000);
+                };
             } catch (e) {}
         }
 
@@ -5321,7 +5353,6 @@
 
             if (!isDesktopAppMode) return; // 웹 브라우저 환경에서는 창 최소화 애니메이션을 처리하지 않음
             if (!document.hidden) {
-                closeAppCloseModal();
                 document.body.classList.remove('tray-minimized');
                 triggerWindowOpenAnimation();
             }
@@ -5349,6 +5380,8 @@
             const mainApp = document.getElementById('mainAppWrapper');
             if (authScreen) authScreen.classList.add('hidden');
             if (mainApp) mainApp.classList.remove('hidden');
+            switchTab('monitor');
+            switchMypageSubTab('profile');
         }
 
         function switchAuthScreenTab(tab) {
@@ -5756,19 +5789,18 @@
 
             closeAuthModal();
             stopDashboardPolling();
+            switchTab('monitor');
+            switchMypageSubTab('profile');
             showLoginScreen();
             showToast('로그아웃되었습니다.');
         }
 
-        
-        
-        
         // # 마이페이지 내부 서브 탭 전환
         let currentMypageSubTab = 'profile';
 
         function switchMypageSubTab(subTab) {
             currentMypageSubTab = subTab;
-            const subTabs = ['profile', 'settings', 'userId', 'password'];
+            const subTabs = ['profile', 'settings', 'password'];
 
             subTabs.forEach(t => {
                 const panel = document.getElementById(`mypagePanel${capitalize(t)}`);
@@ -5818,7 +5850,7 @@
             e.preventDefault();
             const input = document.getElementById('inputNewUserId');
             if (!input) return;
-            const newUserId = input.value.trim().toLowerCase();
+            const newUserId = input.value.trim();
 
             if (!newUserId || newUserId.length < 3) {
                 showToast('아이디는 3자 이상이어야 합니다.', 'error');
@@ -5960,11 +5992,11 @@
                 if (res.ok) {
                     const data = await res.json();
                     if (data && data.closeRequested) {
-                        openAppCloseModal(false);
+                        openAppCloseModal(true);
                     }
                 }
             } catch (e) {}
-        }, 3000);
+        }, 1000);
     </script>
 </body>
 </html>

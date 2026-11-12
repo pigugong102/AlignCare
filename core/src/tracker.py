@@ -1,7 +1,9 @@
+import os
 import sys
 import types
 import time
 import math
+import shutil
 import cv2
 
 # MediaPipe(drawing_utils.py)가 사용하지 않는 3D 차트 함수(plot_landmarks) 때문에
@@ -10,6 +12,45 @@ sys.modules.setdefault("matplotlib", types.ModuleType("matplotlib"))
 sys.modules.setdefault("matplotlib.pyplot", types.ModuleType("matplotlib.pyplot"))
 
 import mediapipe as mp
+
+
+def _ensure_ascii_mediapipe_modules():
+    """Windows 환경에서 한글/유니코드 경로(예: 바탕 화면, 한글 사용자명)에 압축 해제 시
+    MediaPipe C++ 그래프 로더가 비-ASCII 경로의 .binarypb / .tflite 파일을 열지 못하는 문제를 우회합니다."""
+    try:
+        import mediapipe.python.solution_base as sb
+        sb_file = os.path.abspath(sb.__file__)
+        if sb_file.isascii():
+            return
+        mp_dir = os.path.dirname(os.path.dirname(sb_file))
+        src_modules = os.path.join(mp_dir, "modules")
+        if not os.path.isdir(src_modules):
+            return
+        ascii_candidates = [
+            os.path.join(os.environ.get("PROGRAMDATA", "C:\\ProgramData"), "AlignCare", "mp_cache"),
+            "C:\\Users\\Public\\AlignCare\\mp_cache",
+            "C:\\Temp\\AlignCare\\mp_cache",
+        ]
+        for base in ascii_candidates:
+            if not base.isascii():
+                continue
+            try:
+                dst_mp = os.path.join(base, "mediapipe")
+                dst_modules = os.path.join(dst_mp, "modules")
+                dst_py = os.path.join(dst_mp, "python")
+                os.makedirs(dst_py, exist_ok=True)
+                marker = os.path.join(dst_modules, "pose_landmark", "pose_landmark_cpu.binarypb")
+                if not os.path.isfile(marker):
+                    shutil.copytree(src_modules, dst_modules, dirs_exist_ok=True)
+                sb.__file__ = os.path.join(dst_py, "solution_base.py")
+                return
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+
+_ensure_ascii_mediapipe_modules()
 from src.filter import LandmarkFilter
 from src.config import (
     FILTER_METHOD,

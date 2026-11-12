@@ -45,6 +45,7 @@ class PostureAnalyzer:
         self.latest_shoulder_side = 'LEFT_SHOULDER'
         self.latest_raw_detected = []
         self.latest_detailed_confirmed = []
+        self.latest_is_undetected = True
         self.calib_tracking_lost_frames = 0
         self.last_calib_failed = False
         self.last_calib_motion_std = 0.0
@@ -254,6 +255,7 @@ class PostureAnalyzer:
             
     def evaluate(self, landmarks_data):
         curr_time = time.time()
+        self.latest_is_undetected = True
 
         # 0. 캘리브레이션 시퀀스 최우선 처리 (일시적 관절 미인식/경계 프레임이 있어도 타이머와 HUD가 멈추지 않도록 보장)
         if self.calib_state == 'READY':
@@ -440,6 +442,7 @@ class PostureAnalyzer:
                     self.is_facing_side = True
                     
             if self.is_facing_side:
+                self.latest_is_undetected = True
                 self.latest_vision_protruded = False
                 self.latest_raw_detected = []
                 self.latest_detailed_confirmed = []
@@ -451,6 +454,7 @@ class PostureAnalyzer:
                 status_texts.append("Trunk: --.-% | Tilt: --.-%")
                 status_texts.append(self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False))
             else:
+                self.latest_is_undetected = bool(landmarks_data.get('is_intruder_rejected', False))
                 # 4대 지표 실시간 편차 계산 (%)
                 scale_diff = (face_scale_ratio - 1.0) * 100
                 sh_diff = ((raw['curr_sh_dist'] / max(1e-5, self.base_sh_dist)) - 1.0) * 100

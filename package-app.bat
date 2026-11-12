@@ -80,6 +80,8 @@ echo [6/6] Bundling Vision AI module (core) into release...
 set "NEED_CORE_BUILD=0"
 if not exist "core\dist\scv-core\scv-core.exe" (
     set "NEED_CORE_BUILD=1"
+) else if not exist "core\dist\scv-core\_internal\ffi-8.dll" (
+    set "NEED_CORE_BUILD=1"
 ) else (
     powershell -NoProfile -Command "$exe = (Get-Item 'core\dist\scv-core\scv-core.exe').LastWriteTime; $src = Get-ChildItem 'core\main.py','core\src\*.py' | Where-Object { $_.LastWriteTime -gt $exe }; if ($src) { exit 1 } else { exit 0 }"
     if errorlevel 1 set "NEED_CORE_BUILD=1"
@@ -89,10 +91,13 @@ if "%NEED_CORE_BUILD%"=="1" (
     echo [AlignCare] Building standalone scv-core.exe for portable multi-PC deployment...
     pushd core
     if exist "..\.venv\Scripts\python.exe" (
-        "..\.venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --name "scv-core" --paths "." --hidden-import src.config --hidden-import src.tracker --hidden-import src.analyzer --hidden-import src.renderer --hidden-import src.sender --hidden-import src.streamer --hidden-import src.buffer --hidden-import src.scorer --hidden-import src.filters --hidden-import requests --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask main.py
-        "..\.venv\Scripts\python.exe" -c "import sys, shutil, os, glob; internal='dist/scv-core/_internal'; root='dist/scv-core'; [shutil.copy2(f, root) for f in glob.glob(os.path.join(internal, '*.dll')) if os.path.isdir(internal)]; ffi_src=os.path.join(internal, 'libffi-8.dll'); [shutil.copy2(ffi_src, os.path.join(d, name)) for d in (internal, root) if os.path.isfile(ffi_src) and os.path.isdir(d) for name in ('ffi.dll', 'ffi-8.dll', 'ffi-7.dll')]"
+        "..\.venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --disable-windowed-traceback --name "scv-core" --paths "." --hidden-import src.config --hidden-import src.tracker --hidden-import src.analyzer --hidden-import src.renderer --hidden-import src.sender --hidden-import src.streamer --hidden-import src.buffer --hidden-import src.scorer --hidden-import src.filter --hidden-import src.posture_cross_verifier --hidden-import src.sensor_interface --hidden-import requests --exclude-module matplotlib --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask main.py
     )
     popd
+)
+
+if exist ".venv\Scripts\python.exe" if exist "core\dist\scv-core\_internal" (
+    ".venv\Scripts\python.exe" -c "import sys, shutil, os, glob; lib_bin = os.path.join(sys.base_prefix, 'Library', 'bin'); dlls_dir = os.path.join(sys.base_prefix, 'DLLs'); internal = 'core/dist/scv-core/_internal'; root = 'core/dist/scv-core'; [shutil.copy2(f, target) for src_d in (lib_bin, dlls_dir) if os.path.isdir(src_d) for f in glob.glob(os.path.join(src_d, '*.dll')) for target in (internal, root) if os.path.isdir(target)]; [shutil.copy2(f, root) for f in glob.glob(os.path.join(internal, '*.dll')) if os.path.isdir(internal)]; ffi_src = next((os.path.join(internal, n) for n in ('ffi-8.dll', 'libffi-8.dll', 'ffi.dll', 'ffi-7.dll', 'libffi-7.dll') if os.path.isfile(os.path.join(internal, n))), None); [shutil.copy2(ffi_src, os.path.join(d, name)) for d in (internal, root) if ffi_src and os.path.isdir(d) for name in ('ffi.dll', 'ffi-8.dll', 'ffi-7.dll', 'libffi-8.dll', 'libffi-7.dll') if os.path.abspath(ffi_src) != os.path.abspath(os.path.join(d, name))]"
 )
 
 if exist "core\dist\scv-core\scv-core.exe" (
@@ -114,7 +119,9 @@ if exist "firebase-service-account.json" (
 if exist "data" (
     echo [AlignCare] Preserving local database into release\AlignCare\data...
     if not exist "release\AlignCare\data" mkdir "release\AlignCare\data"
-    copy /y "data\posture.mv.db" "release\AlignCare\data\" > nul
+    if exist "data\posture.mv.db" copy /y "data\posture.mv.db" "release\AlignCare\data\" > nul
+    if exist "release\AlignCare\data\posture.lock.db" del /f /q "release\AlignCare\data\posture.lock.db" > nul 2>&1
+    if exist "release\AlignCare\data\posture.trace.db" del /f /q "release\AlignCare\data\posture.trace.db" > nul 2>&1
 )
 
 if exist "sounds" (

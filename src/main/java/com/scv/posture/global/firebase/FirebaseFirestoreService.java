@@ -126,15 +126,15 @@ public class FirebaseFirestoreService {
         try {
             String target = userIdOrEmail.trim();
 
-            // 1. Document ID(userId)로 직접 조회
+            // 1. Document ID(userId)로 직접 조회 (대소문자 정확히 일치)
             DocumentSnapshot doc = firestore.collection("users").document(target).get().get();
             if (doc.exists() && doc.getData() != null) {
                 return Optional.of(doc.getData());
             }
 
-            // 2. email 필드로 쿼리 조회
+            // 2. email 필드로 쿼리 조회 (대소문자 정확히 일치)
             QuerySnapshot query = firestore.collection("users")
-                    .whereEqualTo("email", target.toLowerCase())
+                    .whereEqualTo("email", target)
                     .limit(1)
                     .get().get();
             if (!query.isEmpty() && query.getDocuments().get(0).getData() != null) {
@@ -505,8 +505,22 @@ public class FirebaseFirestoreService {
                         for (int h = 0; h < Math.min(24, tps.size()); h++) {
                             Object hItem = tps.get(h);
                             if (hItem instanceof Map<?, ?> hMap) {
-                                hourlyGood[h] += asLong(hMap.get("goodCount"), 0L);
-                                hourlyBad[h] += asLong(hMap.get("badCount"), 0L);
+                                long hG = asLong(hMap.get("goodCount"), 0L);
+                                long hB = asLong(hMap.get("badCount"), 0L);
+                                Double hGr = hMap.get("goodRate") != null ? asDouble(hMap.get("goodRate"), 0.0) : null;
+                                Double hBr = hMap.get("badRate") != null ? asDouble(hMap.get("badRate"), 0.0) : null;
+                                if (hG == 0L && hGr != null && hGr > 0.0) {
+                                    if (hB > 0L && hGr < 100.0) {
+                                        hG = Math.max(1L, Math.round(hB * hGr / (100.0 - hGr)));
+                                    } else {
+                                        hG = Math.max(1L, Math.round(hGr));
+                                        if (hB == 0L && hBr != null && hBr > 0.0) {
+                                            hB = Math.round(hBr);
+                                        }
+                                    }
+                                }
+                                hourlyGood[h] += hG;
+                                hourlyBad[h] += hB;
                                 if (hMap.get("detailTime") != null) hourlyDetail[h] = hMap.get("detailTime").toString();
                                 if (hMap.get("label") != null) hourlyLabel[h] = hMap.get("label").toString();
                             }

@@ -1,20 +1,35 @@
 import os
 import sys
 import json
+import types
 import threading
 
-# Windows 콘솔 UTF-8 입출력 인코딩 보장 및 PyInstaller --windowed 모드(stdout=None) 안전 처리
-if sys.stdout is None:
-    sys.stdout = open(os.devnull, "w", encoding="utf-8")
-if sys.stderr is None:
-    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+# MediaPipe(drawing_utils.py)가 최상단에서 matplotlib.pyplot을 강제 import하는 현상 우회
+# (PyInstaller 실행 시 pyi_rth_mplconfig 훅 및 불필요한 matplotlib 의존성 로드 방지)
+sys.modules.setdefault("matplotlib", types.ModuleType("matplotlib"))
+sys.modules.setdefault("matplotlib.pyplot", types.ModuleType("matplotlib.pyplot"))
 
-if sys.platform.startswith('win'):
-    import io
-    if hasattr(sys.stdout, 'buffer') and sys.stdout is not None and getattr(sys.stdout, 'buffer', None) is not None:
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace', line_buffering=True)
-    if hasattr(sys.stderr, 'buffer') and sys.stderr is not None and getattr(sys.stderr, 'buffer', None) is not None:
-        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace', line_buffering=True)
+# Windows 콘솔 UTF-8 입출력 인코딩 보장 및 PyInstaller --windowed 모드(stdout=None) 안전 처리
+# (주의: TextIOWrapper 재할당 시 기존 래퍼가 GC되면서 하위 buffer가 닫히는 'I/O operation on closed file' 방지)
+_devnull_out = None
+_devnull_err = None
+if sys.stdout is None:
+    _devnull_out = open(os.devnull, "w", encoding="utf-8", errors="replace")
+    sys.stdout = _devnull_out
+elif hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+    except Exception:
+        pass
+
+if sys.stderr is None:
+    _devnull_err = open(os.devnull, "w", encoding="utf-8", errors="replace")
+    sys.stderr = _devnull_err
+elif hasattr(sys.stderr, "reconfigure"):
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+    except Exception:
+        pass
 
 
 def enumerate_cameras():
@@ -253,7 +268,8 @@ def main():
             "rawDetectedIssues": list(analyzer.latest_raw_detected),
             "detailedIssues": list(analyzer.latest_detailed_confirmed),
             "confirmedIssues": analyzer.buffer.get_confirmed_bad_issues(),
-            "isUserAway": bool(analyzer.buffer.is_user_away)
+            "isUserAway": bool(analyzer.buffer.is_user_away),
+            "isUndetected": bool(getattr(analyzer, "latest_is_undetected", False))
         }
 
     def handle_web_control(data: dict):
