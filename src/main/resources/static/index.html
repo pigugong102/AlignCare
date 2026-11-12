@@ -2382,9 +2382,9 @@
                 }
 
                 if (!alreadyReady) {
-                    // 스트리밍 포트(28080)가 준비될 때까지 대기 폴링 (최대 12초)
+                    // 스트리밍 포트(28080)가 준비될 때까지 대기 폴링 (다른 PC 첫 실행 시 Windows Defender 스캔 고려 최대 20초)
                     let ready = false;
-                    for (let i = 0; i < 30; i++) {
+                    for (let i = 0; i < 50; i++) {
                         await new Promise(r => setTimeout(r, 400));
                         try {
                             const statusRes = await fetch('/api/vision/status');

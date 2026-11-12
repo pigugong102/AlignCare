@@ -3,7 +3,12 @@ import sys
 import json
 import threading
 
-# Windows 콘솔 UTF-8 입출력 인코딩 보장 (cp949 문자 깨짐 및 인코딩 오류 방지)
+# Windows 콘솔 UTF-8 입출력 인코딩 보장 및 PyInstaller --windowed 모드(stdout=None) 안전 처리
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
 if sys.platform.startswith('win'):
     import io
     if hasattr(sys.stdout, 'buffer') and sys.stdout is not None and getattr(sys.stdout, 'buffer', None) is not None:
@@ -135,8 +140,12 @@ def enumerate_cameras():
             import cv2 as _cv2
             for idx in range(4):
                 cap = _cv2.VideoCapture(idx, _cv2.CAP_DSHOW) if sys.platform.startswith('win') else _cv2.VideoCapture(idx)
+                if cap is None or not cap.isOpened():
+                    if cap is not None:
+                        cap.release()
+                    cap = _cv2.VideoCapture(idx)
                 if cap is not None and cap.isOpened():
-                    cameras.append({"index": idx, "name": f"Camera {idx}"})
+                    cameras.append({"index": idx, "name": f"카메라 {idx}"})
                     cap.release()
                 elif cap is not None:
                     cap.release()

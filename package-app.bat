@@ -77,20 +77,32 @@ if errorlevel 1 (
 
 
 echo [6/6] Bundling Vision AI module (core) into release...
-if exist "core\dist\scv-core" (
-    echo [AlignCare] Bundling compiled scv-core.exe into release\AlignCare\core...
+set "NEED_CORE_BUILD=0"
+if not exist "core\dist\scv-core\scv-core.exe" (
+    set "NEED_CORE_BUILD=1"
+) else (
+    powershell -NoProfile -Command "$exe = (Get-Item 'core\dist\scv-core\scv-core.exe').LastWriteTime; $src = Get-ChildItem 'core\main.py','core\src\*.py' | Where-Object { $_.LastWriteTime -gt $exe }; if ($src) { exit 1 } else { exit 0 }"
+    if errorlevel 1 set "NEED_CORE_BUILD=1"
+)
+
+if "%NEED_CORE_BUILD%"=="1" (
+    echo [AlignCare] Building standalone scv-core.exe for portable multi-PC deployment...
+    pushd core
+    if exist "..\.venv\Scripts\python.exe" (
+        "..\.venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --name "scv-core" --paths "." --hidden-import src.config --hidden-import src.tracker --hidden-import src.analyzer --hidden-import src.renderer --hidden-import src.sender --hidden-import src.streamer --hidden-import src.buffer --hidden-import src.scorer --hidden-import src.filters --hidden-import requests --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask main.py
+    )
+    popd
+)
+
+if exist "core\dist\scv-core\scv-core.exe" (
+    echo [AlignCare] Bundling compiled standalone scv-core.exe into release\AlignCare\core...
     if not exist "release\AlignCare\core" mkdir "release\AlignCare\core"
     xcopy /e /i /y "core\dist\scv-core" "release\AlignCare\core\" > nul
-)
-if exist "core\main.py" (
+) else if exist "core\main.py" (
     echo [AlignCare] Bundling core python scripts into release\AlignCare\core...
     if not exist "release\AlignCare\core" mkdir "release\AlignCare\core"
     xcopy /e /i /y "core\src" "release\AlignCare\core\src\" > nul
     copy /y "core\main.py" "release\AlignCare\core\" > nul
-    if exist ".venv" if not exist "release\AlignCare\.venv" (
-        echo [AlignCare] Linking Python .venv environment into release\AlignCare\.venv...
-        mklink /j "release\AlignCare\.venv" ".venv" > nul 2>&1
-    )
 )
 
 if exist "firebase-service-account.json" (

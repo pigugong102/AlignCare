@@ -184,31 +184,32 @@ public class VisionProcessManager {
         File tempOut = null;
         try {
             List<String> baseCmd = resolveBaseExecutableCommand();
-            if (baseCmd == null || baseCmd.isEmpty()) {
-                return "{\"cameras\":[]}";
-            }
+            if (baseCmd != null && !baseCmd.isEmpty()) {
+                tempOut = File.createTempFile("aligncare-cameras-", ".json");
+                List<String> cmd = new ArrayList<>(baseCmd);
+                cmd.add("--list-cameras-out");
+                cmd.add(tempOut.getAbsolutePath());
 
-            tempOut = File.createTempFile("aligncare-cameras-", ".json");
-            List<String> cmd = new ArrayList<>(baseCmd);
-            cmd.add("--list-cameras-out");
-            cmd.add(tempOut.getAbsolutePath());
+                ProcessBuilder pb = new ProcessBuilder(cmd);
+                File coreDir = resolveCoreDirectory();
+                if (coreDir != null && coreDir.isDirectory()) {
+                    pb.directory(coreDir);
+                }
+                pb.redirectErrorStream(true);
+                pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
 
-            ProcessBuilder pb = new ProcessBuilder(cmd);
-            File coreDir = resolveCoreDirectory();
-            if (coreDir != null && coreDir.isDirectory()) {
-                pb.directory(coreDir);
-            }
-            pb.redirectErrorStream(true);
-            pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+                Process p = pb.start();
+                p.waitFor(15000, TimeUnit.MILLISECONDS);
 
-            Process p = pb.start();
-            p.waitFor(5000, TimeUnit.MILLISECONDS);
-
-            if (tempOut.isFile() && tempOut.length() > 0) {
-                return Files.readString(tempOut.toPath(), StandardCharsets.UTF_8);
+                if (tempOut.isFile() && tempOut.length() > 0) {
+                    String json = Files.readString(tempOut.toPath(), StandardCharsets.UTF_8).trim();
+                    if (!json.isEmpty() && !json.replace(" ", "").contains("\"cameras\":[]")) {
+                        return json;
+                    }
+                }
             }
         } catch (Exception e) {
-            log.warn("[VisionProcessManager] Camera enumeration failed: {}", e.getMessage());
+            log.warn("[VisionProcessManager] Camera enumeration via vision executable failed: {}", e.getMessage());
         } finally {
             if (tempOut != null && tempOut.exists()) {
                 try {
@@ -217,7 +218,37 @@ public class VisionProcessManager {
             }
         }
 
+        // 3. 다른 PC 첫 실행 시 Windows Defender 검사 지연이나 DirectShow 미등록 카메라 대비 Windows PnP 직접 조회 폴백
+        String fallbackJson = detectWindowsCamerasViaPowerShell();
+        if (fallbackJson != null && !fallbackJson.isBlank()) {
+            return fallbackJson;
+        }
+
         return "{\"cameras\":[]}";
+    }
+
+    private String detectWindowsCamerasViaPowerShell() {
+        try {
+            String psScript = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+                    + "$cams = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | "
+                    + "Where-Object { ($_.PNPClass -eq 'Camera' -or $_.PNPClass -eq 'Image') -and $_.Status -eq 'OK' }); "
+                    + "$idx = 0; $list = foreach ($c in $cams) { @{ index = $idx; name = [string]$c.Name }; $idx++ }; "
+                    + "@{ cameras = @($list) } | ConvertTo-Json -Compress";
+            Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", psScript)
+                    .redirectErrorStream(true)
+                    .start();
+            byte[] outBytes = p.getInputStream().readAllBytes();
+            if (p.waitFor(6000, TimeUnit.MILLISECONDS) && outBytes.length > 0) {
+                String out = new String(outBytes, StandardCharsets.UTF_8).trim();
+                int idx = out.indexOf("{\"cameras\"");
+                if (idx >= 0) {
+                    return out.substring(idx);
+                }
+            }
+        } catch (Exception e) {
+            log.debug("[VisionProcessManager] PowerShell PnP camera fallback failed: {}", e.getMessage());
+        }
+        return null;
     }
 
     public static synchronized void stopVisionProcess() {
@@ -353,7 +384,10 @@ public class VisionProcessManager {
             }
         }
 
-        if (foundExe != null && !isPythonSourceNewerThanExe(foundExe, scriptFile)) {
+        boolean hasLocalProjectVenv = new File(".venv/Scripts/python.exe").isFile()
+                || new File("../../.venv/Scripts/python.exe").isFile();
+
+        if (foundExe != null && (!hasLocalProjectVenv || !isPythonSourceNewerThanExe(foundExe, scriptFile))) {
             List<String> cmd = new ArrayList<>();
             cmd.add(foundExe.getAbsolutePath());
             return cmd;
