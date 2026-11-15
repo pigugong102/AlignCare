@@ -32,7 +32,7 @@ elif hasattr(sys.stderr, "reconfigure"):
         pass
 
 
-def enumerate_cameras():
+def enumerate_cameras(active_cam_index: int = None):
     """
     Windows DirectShow(ICreateDevEnum)를 통해 OpenCV CAP_DSHOW 인덱스와 100% 동일한 순서로
     연결된 카메라 목록([{index, name}, ...])을 카메라 LED 점등 없이 즉시 조회합니다.
@@ -104,46 +104,54 @@ def enumerate_cameras():
                     )(vtbl[3])
                     ReleaseDev = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(vtbl[2])
 
-                    pEnum = ctypes.c_void_p()
-                    if CreateClassEnumerator(pDevEnum, ctypes.byref(CLSID_VideoInputDeviceCategory), ctypes.byref(pEnum), 0) == 0 and pEnum:
-                        evtbl = ctypes.cast(ctypes.cast(pEnum, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
-                        Next = ctypes.WINFUNCTYPE(
-                            ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint32)
-                        )(evtbl[3])
-                        ReleaseEnum = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(evtbl[2])
+                    try:
+                        pEnum = ctypes.c_void_p()
+                        if CreateClassEnumerator(pDevEnum, ctypes.byref(CLSID_VideoInputDeviceCategory), ctypes.byref(pEnum), 0) == 0 and pEnum:
+                            evtbl = ctypes.cast(ctypes.cast(pEnum, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+                            Next = ctypes.WINFUNCTYPE(
+                                ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint32)
+                            )(evtbl[3])
+                            ReleaseEnum = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(evtbl[2])
 
-                        pMoniker = ctypes.c_void_p()
-                        fetched = ctypes.c_uint32()
-                        idx = 0
-                        while Next(pEnum, 1, ctypes.byref(pMoniker), ctypes.byref(fetched)) == 0 and pMoniker:
-                            mvtbl = ctypes.cast(ctypes.cast(pMoniker, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
-                            BindToStorage = ctypes.WINFUNCTYPE(
-                                ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)
-                            )(mvtbl[9])
-                            ReleaseM = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(mvtbl[2])
+                            try:
+                                pMoniker = ctypes.c_void_p()
+                                fetched = ctypes.c_uint32()
+                                idx = 0
+                                while Next(pEnum, 1, ctypes.byref(pMoniker), ctypes.byref(fetched)) == 0 and pMoniker:
+                                    mvtbl = ctypes.cast(ctypes.cast(pMoniker, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+                                    BindToStorage = ctypes.WINFUNCTYPE(
+                                        ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)
+                                    )(mvtbl[9])
+                                    ReleaseM = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(mvtbl[2])
 
-                            cam_name = f"카메라 {idx}"
-                            pBag = ctypes.c_void_p()
-                            if BindToStorage(pMoniker, None, None, ctypes.byref(IID_IPropertyBag), ctypes.byref(pBag)) == 0 and pBag:
-                                bvtbl = ctypes.cast(ctypes.cast(pBag, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
-                                Read = ctypes.WINFUNCTYPE(
-                                    ctypes.c_int32, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.POINTER(VARIANT), ctypes.c_void_p
-                                )(bvtbl[3])
-                                ReleaseB = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(bvtbl[2])
+                                    try:
+                                        cam_name = f"카메라 {idx}"
+                                        pBag = ctypes.c_void_p()
+                                        if BindToStorage(pMoniker, None, None, ctypes.byref(IID_IPropertyBag), ctypes.byref(pBag)) == 0 and pBag:
+                                            bvtbl = ctypes.cast(ctypes.cast(pBag, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+                                            Read = ctypes.WINFUNCTYPE(
+                                                ctypes.c_int32, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.POINTER(VARIANT), ctypes.c_void_p
+                                            )(bvtbl[3])
+                                            ReleaseB = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(bvtbl[2])
 
-                                var = VARIANT()
-                                var.vt = 8  # VT_BSTR
-                                if Read(pBag, 'FriendlyName', ctypes.byref(var), None) == 0 and var.u.bstrVal:
-                                    cam_name = ctypes.wstring_at(var.u.bstrVal).strip() or cam_name
-                                    oleaut32.SysFreeString(ctypes.c_void_p(var.u.bstrVal))
-                                ReleaseB(pBag)
+                                            try:
+                                                var = VARIANT()
+                                                var.vt = 8  # VT_BSTR
+                                                if Read(pBag, 'FriendlyName', ctypes.byref(var), None) == 0 and var.u.bstrVal:
+                                                    cam_name = ctypes.wstring_at(var.u.bstrVal).strip() or cam_name
+                                                    oleaut32.SysFreeString(ctypes.c_void_p(var.u.bstrVal))
+                                            finally:
+                                                ReleaseB(pBag)
 
-                            cameras.append({"index": idx, "name": cam_name})
-                            idx += 1
-                            ReleaseM(pMoniker)
-                            pMoniker = ctypes.c_void_p()
-                        ReleaseEnum(pEnum)
-                    ReleaseDev(pDevEnum)
+                                        cameras.append({"index": idx, "name": cam_name})
+                                        idx += 1
+                                    finally:
+                                        ReleaseM(pMoniker)
+                                        pMoniker = ctypes.c_void_p()
+                            finally:
+                                ReleaseEnum(pEnum)
+                    finally:
+                        ReleaseDev(pDevEnum)
             finally:
                 if need_uninit:
                     ole32.CoUninitialize()
@@ -154,16 +162,20 @@ def enumerate_cameras():
         try:
             import cv2 as _cv2
             for idx in range(4):
+                if active_cam_index is not None and idx == active_cam_index:
+                    cameras.append({"index": idx, "name": f"카메라 {idx}"})
+                    continue
                 cap = _cv2.VideoCapture(idx, _cv2.CAP_DSHOW) if sys.platform.startswith('win') else _cv2.VideoCapture(idx)
-                if cap is None or not cap.isOpened():
+                try:
+                    if cap is None or not cap.isOpened():
+                        if cap is not None:
+                            cap.release()
+                        cap = _cv2.VideoCapture(idx)
+                    if cap is not None and cap.isOpened():
+                        cameras.append({"index": idx, "name": f"카메라 {idx}"})
+                finally:
                     if cap is not None:
                         cap.release()
-                    cap = _cv2.VideoCapture(idx)
-                if cap is not None and cap.isOpened():
-                    cameras.append({"index": idx, "name": f"카메라 {idx}"})
-                    cap.release()
-                elif cap is not None:
-                    cap.release()
         except Exception:
             pass
 
@@ -200,7 +212,7 @@ warnings.filterwarnings('ignore')
 import argparse
 import time
 import cv2
-from src.config import *
+from src.config import CAM_WIDTH, CAM_HEIGHT, CAM_FPS
 from src.tracker import HybridTracker
 from src.analyzer import PostureAnalyzer
 from src.renderer import DualViewRenderer
@@ -222,9 +234,11 @@ def parse_args():
 
 def open_camera_device(cam_index: int):
     cap = cv2.VideoCapture(cam_index, cv2.CAP_DSHOW) if sys.platform.startswith('win') else cv2.VideoCapture(cam_index)
-    if not cap.isOpened():
+    if cap is None or not cap.isOpened():
+        if cap is not None:
+            cap.release()
         cap = cv2.VideoCapture(cam_index)
-    if cap.isOpened():
+    if cap is not None and cap.isOpened():
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAM_WIDTH)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAM_HEIGHT)
         cap.set(cv2.CAP_PROP_FPS, CAM_FPS)
@@ -334,7 +348,7 @@ def main():
             port=args.stream_port,
             control_handler=handle_web_control,
             state_provider=get_engine_state,
-            cameras_provider=enumerate_cameras
+            cameras_provider=lambda: enumerate_cameras(state["camera_index"])
         )
         streamer.start()
 
@@ -472,7 +486,11 @@ def main():
     finally:
         if cap is not None:
             cap.release()
-        cv2.destroyAllWindows()
+        if not args.headless:
+            try:
+                cv2.destroyAllWindows()
+            except Exception:
+                pass
         tracker.close()
         if sender is not None:
             sender.close()

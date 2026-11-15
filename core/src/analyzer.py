@@ -1,10 +1,13 @@
+import math
 import time
+import threading
 from src.config import *
 from src.buffer import PostureConfig, PostureStateBuffer
 from src.scorer import PostureScorer
 
 class PostureAnalyzer:
     def __init__(self):
+        self._lock = threading.RLock()
         self.calib_state = 'IDLE'
         self.timer_start = 0.0
         self.calib_samples = []
@@ -56,7 +59,7 @@ class PostureAnalyzer:
         수집된 랜드마크 프레임 샘플의 표준편차(Standard Deviation) 및 분산(Variance)을 계산하여
         움직임 안정성 검증 (True: 안정 확정, False: 과도한 움직임으로 실패)
         """
-        import math
+        samples = tuple(samples)
         n = len(samples)
         if n < 5:
             return True, 0.0, {}
@@ -111,56 +114,62 @@ class PostureAnalyzer:
 
     def set_sensitivity(self, level: str):
         """민감도 실시간 변경 ('high', 'medium', 'low') 및 스코어러 임계치 동기화"""
-        self.config.set_sensitivity(level)
-        self.scorer.update_thresholds(self.config.get_all_thresholds())
-        print(f"[설정 변경] 민감도: {level.upper()} (임계치: {self.config.get_all_thresholds()})")
+        with self._lock:
+            self.config.set_sensitivity(level)
+            self.scorer.update_thresholds(self.config.get_all_thresholds())
+            print(f"[설정 변경] 민감도: {level.upper()} (임계치: {self.config.get_all_thresholds()})")
         
     def set_buffer_duration(self, seconds: float):
         """버퍼 지속 시간 실시간 변경 (1.0 ~ 60.0초)"""
-        self.buffer.set_buffer_duration(seconds)
-        print(f"[설정 변경] 시간 버퍼: {seconds:.1f}초")
+        with self._lock:
+            self.buffer.set_buffer_duration(seconds)
+            print(f"[설정 변경] 시간 버퍼: {seconds:.1f}초")
         
     def request_calibration(self):
         """영점 캘리브레이션 요청 (READY 1.5초 -> CALIBRATING 5.0초 -> 검증 후 확정/롤백)"""
-        self.calib_state = 'READY'
-        self.timer_start = time.time()
-        self.calib_samples.clear()
-        self.calib_banner_msg = None
-        self.calib_tracking_lost_frames = 0
-        self.last_calib_failed = False
-        self.last_calib_motion_std = 0.0
-        self.latest_vision_protruded = False
-        self.latest_raw_detected = []
-        self.latest_detailed_confirmed = []
-        self.buffer.reset()
-        self.scorer.reset()
-        print(f"[캘리브레이션] 영점 설정 시작: {READY_DURATION}초 준비 후 {CALIB_DURATION}초간 안정성 검증 데이터를 수집합니다.")
+        with self._lock:
+            self.calib_state = 'READY'
+            self.timer_start = time.time()
+            self.calib_samples.clear()
+            self.calib_banner_msg = None
+            self.calib_tracking_lost_frames = 0
+            self.last_calib_failed = False
+            self.last_calib_motion_std = 0.0
+            self.latest_vision_protruded = False
+            self.latest_raw_detected = []
+            self.latest_detailed_confirmed = []
+            self.buffer.reset()
+            self.scorer.reset()
+            print(f"[캘리브레이션] 영점 설정 시작: {READY_DURATION}초 준비 후 {CALIB_DURATION}초간 안정성 검증 데이터를 수집합니다.")
 
     def update_external_sensor(self, sensor_pitch, pitch_threshold=15.0):
         """웹 UI(블루투스 BLE)에서 수신된 실시간 등 센서 Pitch 각도 주입"""
-        if sensor_pitch is not None:
-            try:
-                self.external_sensor_pitch = float(sensor_pitch)
-                self.external_sensor_updated_at = time.time()
-            except (ValueError, TypeError):
-                pass
-        if pitch_threshold is not None:
-            try:
-                self.back_pitch_threshold = float(pitch_threshold)
-            except (ValueError, TypeError):
-                pass
+        with self._lock:
+            if sensor_pitch is not None:
+                try:
+                    self.external_sensor_pitch = float(sensor_pitch)
+                    self.external_sensor_updated_at = time.time()
+                except (ValueError, TypeError):
+                    pass
+            if pitch_threshold is not None:
+                try:
+                    self.back_pitch_threshold = float(pitch_threshold)
+                except (ValueError, TypeError):
+                    pass
 
     def clear_external_sensor(self):
         """블루투스 기기 연결 해제 시 외부 센서 각도 즉시 초기화"""
-        self.external_sensor_pitch = None
-        self.external_sensor_updated_at = 0.0
+        with self._lock:
+            self.external_sensor_pitch = None
+            self.external_sensor_updated_at = 0.0
 
     def is_external_sensor_active(self, curr_time: float = None) -> bool:
-        now_t = time.time() if curr_time is None else curr_time
-        return (
-            self.external_sensor_pitch is not None
-            and (now_t - self.external_sensor_updated_at) < 15.0
-        )
+        with self._lock:
+            now_t = time.time() if curr_time is None else curr_time
+            return (
+                self.external_sensor_pitch is not None
+                and (now_t - self.external_sensor_updated_at) < 15.0
+            )
 
     def _get_sensor_angle_hud_text(self, curr_time: float, allow_vision_fallback: bool = True) -> str:
         """HUD 내 Sensor Angle 실시간 각도 문자열 반환 (블루투스 센서 연결 시 실시간 각도 표출)"""
@@ -170,25 +179,26 @@ class PostureAnalyzer:
 
     def reset_calibration(self):
         """영점 기준값 초기화 (IDLE 상태로 복원)"""
-        self.calib_state = 'IDLE'
-        self.calib_samples.clear()
-        self.base_face_width = None
-        self.base_sh_dist = None
-        self.base_neck_drop = None
-        self.base_sh_tilt = None
-        self.base_sh_tilt_signed = None
-        self.base_neck_anchor = None
-        self.latest_vision_angle = 0.0
-        self.latest_vision_protruded = False
-        self.latest_cross_verified_posture = 'NORMAL'
-        self.latest_raw_detected = []
-        self.latest_detailed_confirmed = []
-        self.calib_banner_msg = None
-        self.calib_banner_expire = 0.0
-        self.calib_banner_color = (0, 255, 255)
-        self.buffer.reset()
-        self.scorer.reset()
-        print("[캘리브레이션] 영점 기준값이 초기화되었습니다.")
+        with self._lock:
+            self.calib_state = 'IDLE'
+            self.calib_samples.clear()
+            self.base_face_width = None
+            self.base_sh_dist = None
+            self.base_neck_drop = None
+            self.base_sh_tilt = None
+            self.base_sh_tilt_signed = None
+            self.base_neck_anchor = None
+            self.latest_vision_angle = 0.0
+            self.latest_vision_protruded = False
+            self.latest_cross_verified_posture = 'NORMAL'
+            self.latest_raw_detected = []
+            self.latest_detailed_confirmed = []
+            self.calib_banner_msg = None
+            self.calib_banner_expire = 0.0
+            self.calib_banner_color = (0, 255, 255)
+            self.buffer.reset()
+            self.scorer.reset()
+            print("[캘리브레이션] 영점 기준값이 초기화되었습니다.")
 
     def _abort_calibration_on_undetected(self, curr_time, force=False):
         """캘리브레이션(READY / CALIBRATING) 도중 화면 이탈/미인식 발생 시 즉시 중단 및 기존 영점 롤백"""
@@ -211,49 +221,54 @@ class PostureAnalyzer:
 
     def confirm_calibration(self):
         """웹 UI 완료 시점에 수집된 샘플의 움직임 안정성(표준편차)을 검증한 뒤 영점 확정 또는 롤백"""
-        if self.calib_state not in ('READY', 'CALIBRATING'):
-            return (self.calib_state == 'DONE') and not self.last_calib_failed
+        with self._lock:
+            if self.calib_state not in ('READY', 'CALIBRATING'):
+                return (self.calib_state == 'DONE') and not self.last_calib_failed
 
-        is_final_stable, final_std, _ = self._check_calibration_stability(self.calib_samples)
-        has_enough_samples = len(self.calib_samples) >= 3
-        self.last_calib_motion_std = final_std
+            is_final_stable, final_std, _ = self._check_calibration_stability(self.calib_samples)
+            has_enough_samples = len(self.calib_samples) >= 3
+            self.last_calib_motion_std = final_std
 
-        if is_final_stable and has_enough_samples:
-            n_samples = len(self.calib_samples)
-            self.base_face_width = sum(s['face_width'] for s in self.calib_samples) / n_samples
-            self.base_sh_dist = sum(s['sh_dist'] for s in self.calib_samples) / n_samples
-            self.base_neck_drop = sum(s['neck_drop'] for s in self.calib_samples) / n_samples
-            self.base_sh_tilt = sum(s['sh_tilt'] for s in self.calib_samples) / n_samples
-            self.base_sh_tilt_signed = sum(s.get('sh_tilt_signed', s['sh_tilt']) for s in self.calib_samples) / n_samples
-            avg_sh_x = sum(s['sh_x'] for s in self.calib_samples) / n_samples
-            avg_sh_y = sum(s['sh_y'] for s in self.calib_samples) / n_samples
-            self.base_neck_anchor = (int(avg_sh_x), int(avg_sh_y))
-            self.calib_samples.clear()
-            self.calib_state = 'DONE'
-            self.last_calib_failed = False
-            self.buffer.reset()
-            self.scorer.reset()
-            self.calib_banner_msg = None
-            self.calib_banner_expire = time.time() + 3.0
-            self.calib_banner_color = (0, 255, 0)
-            print(f"[성공] 영점 확정 저장 (Face={self.base_face_width:.1f}, Sh={self.base_sh_dist:.1f}, Neck={self.base_neck_drop:.1f}, Std={final_std:.1f}px)")
-            return True
-        else:
-            self.calib_samples.clear()
-            self.last_calib_failed = True
-            self.calib_banner_msg = f"Motion Std: {final_std:.1f}px / {CALIB_MOTION_THRESHOLD:.1f}px"
-            self.calib_banner_expire = time.time() + 5.0
-            self.calib_banner_color = (0, 0, 255)
-            print(f"[실패] 움직임이 심해 영점 설정에 실패했습니다 (표준편차: {final_std:.1f}px > 임계치: {CALIB_MOTION_THRESHOLD:.1f}px). 바른 자세 유지 후 다시 시도해주세요.")
-            if self.base_face_width is not None:
+            if is_final_stable and has_enough_samples:
+                n_samples = len(self.calib_samples)
+                self.base_face_width = sum(s['face_width'] for s in self.calib_samples) / n_samples
+                self.base_sh_dist = sum(s['sh_dist'] for s in self.calib_samples) / n_samples
+                self.base_neck_drop = sum(s['neck_drop'] for s in self.calib_samples) / n_samples
+                self.base_sh_tilt = sum(s['sh_tilt'] for s in self.calib_samples) / n_samples
+                self.base_sh_tilt_signed = sum(s.get('sh_tilt_signed', s['sh_tilt']) for s in self.calib_samples) / n_samples
+                avg_sh_x = sum(s['sh_x'] for s in self.calib_samples) / n_samples
+                avg_sh_y = sum(s['sh_y'] for s in self.calib_samples) / n_samples
+                self.base_neck_anchor = (int(avg_sh_x), int(avg_sh_y))
+                self.calib_samples.clear()
                 self.calib_state = 'DONE'
+                self.last_calib_failed = False
+                self.buffer.reset()
+                self.scorer.reset()
+                self.calib_banner_msg = None
+                self.calib_banner_expire = time.time() + 3.0
+                self.calib_banner_color = (0, 255, 0)
+                print(f"[성공] 영점 확정 저장 (Face={self.base_face_width:.1f}, Sh={self.base_sh_dist:.1f}, Neck={self.base_neck_drop:.1f}, Std={final_std:.1f}px)")
+                return True
             else:
-                self.calib_state = 'IDLE'
-            self.buffer.reset()
-            self.scorer.reset()
-            return False
+                self.calib_samples.clear()
+                self.last_calib_failed = True
+                self.calib_banner_msg = f"Motion Std: {final_std:.1f}px / {CALIB_MOTION_THRESHOLD:.1f}px"
+                self.calib_banner_expire = time.time() + 5.0
+                self.calib_banner_color = (0, 0, 255)
+                print(f"[실패] 움직임이 심해 영점 설정에 실패했습니다 (표준편차: {final_std:.1f}px > 임계치: {CALIB_MOTION_THRESHOLD:.1f}px). 바른 자세 유지 후 다시 시도해주세요.")
+                if self.base_face_width is not None:
+                    self.calib_state = 'DONE'
+                else:
+                    self.calib_state = 'IDLE'
+                self.buffer.reset()
+                self.scorer.reset()
+                return False
             
     def evaluate(self, landmarks_data):
+        with self._lock:
+            return self._evaluate_locked(landmarks_data)
+
+    def _evaluate_locked(self, landmarks_data):
         curr_time = time.time()
         self.latest_is_undetected = True
 
@@ -282,6 +297,7 @@ class PostureAnalyzer:
                 and landmarks_data.get('is_tracking_ok')
                 and not landmarks_data.get('is_out_of_bounds')
                 and 'metrics_raw' in landmarks_data
+                and landmarks_data['metrics_raw'].get('curr_neck_drop', 0.0) > 15.0
             )
             if has_valid_frame:
                 self.calib_tracking_lost_frames = 0
@@ -425,21 +441,25 @@ class PostureAnalyzer:
             corrected_neck_drop = raw['curr_neck_drop'] / scale_comp
             neck_diff = ((corrected_neck_drop / max(1e-5, self.base_neck_drop)) - 1.0) * 100
             
-            # 고개 숙임에 따른 Yaw 임계치 적응형 보정
-            if neck_diff < PITCH_DROP_THRESHOLD:
-                enter_th = TH_YAW_ENTER * YAW_PITCH_COMP_RATIO
-                exit_th = TH_YAW_EXIT * YAW_PITCH_COMP_RATIO
+            # 고개 푹 숙임 상태(코가 어깨선에 근접/하강)에서는 원근 왜곡으로 Yaw가 크게 계산되므로 회전 판정을 생략
+            if neck_diff < -35.0:
+                self.is_facing_side = False
             else:
-                enter_th = TH_YAW_ENTER
-                exit_th = TH_YAW_EXIT
-                
-            # 듀얼 모니터 회전(Yaw) 히스테리시스 판정
-            if self.is_facing_side:
-                if curr_yaw_ratio < exit_th:
-                    self.is_facing_side = False
-            else:
-                if curr_yaw_ratio > enter_th:
-                    self.is_facing_side = True
+                # 고개 숙임에 따른 Yaw 임계치 적응형 보정
+                if neck_diff < PITCH_DROP_THRESHOLD:
+                    enter_th = TH_YAW_ENTER * YAW_PITCH_COMP_RATIO
+                    exit_th = TH_YAW_EXIT * YAW_PITCH_COMP_RATIO
+                else:
+                    enter_th = TH_YAW_ENTER
+                    exit_th = TH_YAW_EXIT
+
+                # 듀얼 모니터 회전(Yaw) 히스테리시스 판정
+                if self.is_facing_side:
+                    if curr_yaw_ratio < exit_th:
+                        self.is_facing_side = False
+                else:
+                    if curr_yaw_ratio > enter_th:
+                        self.is_facing_side = True
                     
             if self.is_facing_side:
                 self.latest_is_undetected = True
@@ -511,14 +531,16 @@ class PostureAnalyzer:
                         self.latest_vision_protruded = False
                         self.latest_cross_verified_posture = 'NORMAL'
                     else:
-                        # 센서에서 전방 굴곡(임계치 이상)이 감지된 경우, 카메라 지표와 교차검증하여 거북목 vs 상체(허리) 굽힘 분리
+                        # 센서에서 전방 굴곡(임계치 이상)이 감지된 경우, 카메라 지표와 교차검증하여 거북목과 상체(허리) 굽힘을 독립/동시 판정
                         self.latest_vision_protruded = bool(is_vision_protruded)
-                        if is_vision_trunk and not (is_vision_neck and abs(neck_diff) > scale_diff * 1.1):
+                        if is_vision_trunk:
                             raw_detected.append('trunk_flexion')
-                            self.latest_cross_verified_posture = 'BENT_BACK'
-                        else:
+                        if is_vision_neck or not is_vision_trunk:
                             raw_detected.append('turtle_neck')
+                        if 'turtle_neck' in raw_detected:
                             self.latest_cross_verified_posture = 'TURTLE_NECK'
+                        else:
+                            self.latest_cross_verified_posture = 'BENT_BACK'
                 else:
                     # 센서 미연결 시 비전 단독 4대 지표 판정 수행 (미세 노이즈 오판 방지를 위해 거북목 단독 임계치 마진 보강)
                     self.latest_vision_protruded = bool(is_vision_protruded)

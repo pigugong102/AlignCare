@@ -65,22 +65,22 @@ class DualViewRenderer:
         pt1, pt234, pt454 = points['pt1'], points['pt234'], points['pt454']
         pt11, pt12 = points['pt11'], points['pt12']
         
-        lines = [
+        lines = (
             (pt234, pt1, (0, 255, 255), 2),
             (pt1, pt454, (0, 255, 255), 2),
             (pt1, pt11, (255, 255, 255), 2),
             (pt1, pt12, (255, 255, 255), 2),
-            (pt11, pt12, (255, 255, 255), 2)
-        ]
+            (pt11, pt12, (255, 255, 255), 2),
+        )
         
         for p1, p2, color, thick in lines:
             cv2.line(canvas, p1, p2, color, thick)
-        for pt in [pt1, pt234, pt454, pt11, pt12]:
+        for pt in (pt1, pt234, pt454, pt11, pt12):
             cv2.circle(canvas, pt, 4, (0, 0, 255), -1)
 
     def _draw_hud(self, canvas, status_texts, status_color, show_landmarks, pitch_threshold=15.0):
         """HUD 정보창 렌더링 (수치 전용)"""
-        text_list = [status_texts] if isinstance(status_texts, str) else (status_texts or []).copy()
+        text_list = [status_texts] if isinstance(status_texts, str) else (status_texts or ())
         
         box_h = max(140, 52 + len(text_list) * 25 + 10)
         cv2.rectangle(canvas, (10, 45), (320, box_h), (25, 25, 25), -1)

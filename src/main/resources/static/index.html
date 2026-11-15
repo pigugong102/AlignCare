@@ -3136,6 +3136,7 @@
                 badPostureDurationCount = 0;
                 badPostureStartTime = 0;
                 goodPostureStreakCount = 0;
+                hasVoiceAlertedInCurrentBadEpisode = false;
                 if (currentVibration || data.vibrating === true) {
                     currentVibration = false;
                     if ((nowEvalMs - lastVibCmdSentTime) >= 350) {
@@ -3157,6 +3158,9 @@
                 badPostureDurationCount = 0;
                 badPostureStartTime = 0;
                 goodPostureStreakCount = 0;
+                if (isVisionUserAway) {
+                    hasVoiceAlertedInCurrentBadEpisode = false;
+                }
                 if (currentVibration || data.vibrating === true) {
                     currentVibration = false;
                     if ((nowEvalMs - lastVibCmdSentTime) >= 300) {
@@ -3218,6 +3222,9 @@
             const isSensorVibrationReady = isBackBent && (badPostureStartTime > 0) && (elapsedSensorBadMs >= (durationSec * 1000));
             const isVisionVibrationReady = hasVisionConfirmed;
             currentVibration = isSensorVibrationReady || isVisionVibrationReady;
+            if (currentStatus === 'GOOD' && !currentVibration) {
+                hasVoiceAlertedInCurrentBadEpisode = false;
+            }
             if (currentVibration) {
                 lastBatteryVibrationMs = nowEvalMs;
             }
@@ -3226,7 +3233,10 @@
             if (currentVibration && !prevVibration) {
                 lastVibCmdSentTime = nowEvalMs;
                 sendSerialCommand(`VIB:ON:${vibLevel}`);
-                playPostureVoiceAlert(currentPostureType);
+                if (!hasVoiceAlertedInCurrentBadEpisode) {
+                    hasVoiceAlertedInCurrentBadEpisode = true;
+                    playPostureVoiceAlert(currentPostureType);
+                }
             } else if (!currentVibration && prevVibration) {
                 lastVibCmdSentTime = nowEvalMs;
                 sendSerialCommand('VIB:OFF');
@@ -3310,6 +3320,7 @@
         let latestVisionRawIssues = [];
         let latestVisionConfirmedIssues = [];
         let currentVibration = false;
+        let hasVoiceAlertedInCurrentBadEpisode = false;
         let lastPostureLogPostTime = 0;
 
         function clearCalibrationTimers() {
@@ -3332,6 +3343,7 @@
             if (isCalibrating) return;
             clearCalibrationTimers();
             isCalibrating = true;
+            hasVoiceAlertedInCurrentBadEpisode = false;
             isCalibMeasuringSensor = false;
             calibSensorAngleSum = 0.0;
             calibSensorAngleCount = 0;
@@ -3523,6 +3535,7 @@
             badPostureStartTime = 0;
             goodPostureStreakCount = 0;
             currentVibration = false;
+            hasVoiceAlertedInCurrentBadEpisode = false;
             lastVibCmdSentTime = Date.now();
 
             // 진동 중 초기화 클릭 시에도 즉시 모터 정지 및 하드웨어 영점 상태 초기화

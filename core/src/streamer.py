@@ -1,5 +1,4 @@
 import threading
-import time
 import cv2
 import logging
 from flask import Flask, Response, request, jsonify
@@ -9,6 +8,7 @@ class VideoStreamServer:
     OpenCV에서 분석/렌더링된 프레임을 앱(HTML index.html)으로
     실시간 MJPEG 스트리밍(포트 28080)해주고 웹 UI 제어 명령을 수신하는 초경량 Flask 서버
     """
+    _JPEG_PARAMS = [int(cv2.IMWRITE_JPEG_QUALITY), 80]
     def __init__(self, host='0.0.0.0', port=28080, control_handler=None, state_provider=None, cameras_provider=None):
         self.host = host
         self.port = port
@@ -92,7 +92,7 @@ class VideoStreamServer:
                 return
 
         # 퀄리티 80으로 가볍고 빠르게 JPEG 압축 (네트워크 지연 최소화)
-        ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        ret, buffer = cv2.imencode('.jpg', frame, self._JPEG_PARAMS)
         if ret:
             with self.condition:
                 self.latest_frame_bytes = buffer.tobytes()
@@ -111,8 +111,8 @@ class VideoStreamServer:
         try:
             while self.running:
                 with self.condition:
-                    if self.frame_id == last_sent_id:
-                        self.condition.wait(timeout=0.05)
+                    while self.running and self.frame_id == last_sent_id:
+                        self.condition.wait(timeout=0.5)
                     frame_bytes = self.latest_frame_bytes
                     curr_id = self.frame_id
 

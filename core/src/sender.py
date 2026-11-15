@@ -15,6 +15,7 @@ class PostureLogSender:
         self.default_vibration_level = default_vibration_level
         self.last_sent_time = 0.0
         self.lock = threading.Lock()
+        self._wake_event = threading.Event()
         self._pending_payload = None
         self._running = True
         self._session = requests.Session()
@@ -128,9 +129,16 @@ class PostureLogSender:
 
         with self.lock:
             self._pending_payload = payload
+        self._wake_event.set()
 
     def _worker_loop(self):
         while self._running:
+            self._wake_event.wait(timeout=0.5)
+            self._wake_event.clear()
+
+            if not self._running:
+                break
+
             payload = None
             with self.lock:
                 if self._pending_payload is not None:
@@ -139,17 +147,16 @@ class PostureLogSender:
 
             if payload:
                 try:
-                    response = self._session.post(self.endpoint, json=payload, timeout=0.8)
-                    if response.status_code not in (200, 201):
-                        pass
-                except requests.exceptions.RequestException:
+                    self._session.post(self.endpoint, json=payload, timeout=0.8)
+                except Exception:
                     # 백엔드 서버가 아직 켜지지 않았거나 일시적 통신 불가 시 조용히 대기 (카메라 중단 방지)
                     pass
 
-            time.sleep(0.1)
-
     def close(self):
         self._running = False
+        self._wake_event.set()
+        if self.worker_thread is not None and self.worker_thread.is_alive():
+            self.worker_thread.join(timeout=0.3)
         try:
             self._session.close()
         except Exception:
