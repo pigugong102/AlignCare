@@ -154,6 +154,36 @@ public class RootController {
         return ResponseEntity.ok(Map.of("status", "OK"));
     }
 
+    // # 화면 우측 하단 팝업 알림 (트레이 배너) 설정 조회
+    @org.springframework.web.bind.annotation.GetMapping("/api/app/config/tray-notification")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> getTrayNotificationConfig() {
+        return ResponseEntity.ok(Map.of(
+                "enabled", com.scv.posture.global.config.AppSystemTray.isTrayNotificationEnabled()
+        ));
+    }
+
+    // # 화면 우측 하단 팝업 알림 (트레이 배너) On/Off 설정
+    @org.springframework.web.bind.annotation.PostMapping("/api/app/config/tray-notification")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> setTrayNotificationConfig(
+            @org.springframework.web.bind.annotation.RequestBody(required = false) Map<String, Object> body) {
+        boolean enabled = true;
+        if (body != null && body.containsKey("enabled")) {
+            enabled = Boolean.parseBoolean(String.valueOf(body.get("enabled")));
+        }
+        com.scv.posture.global.config.AppSystemTray.setTrayNotificationEnabled(enabled);
+        return ResponseEntity.ok(Map.of("status", "OK", "enabled", enabled));
+    }
+
+    // # 팝업 알림 (트레이 배너) 즉시 테스트 발송
+    @org.springframework.web.bind.annotation.PostMapping("/api/app/notify/test")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> testTrayNotification() {
+        com.scv.posture.global.config.AppSystemTray.showTestNotification();
+        return ResponseEntity.ok(Map.of("status", "OK"));
+    }
+
     // # 음성 알림 파일 탐색 API (외부 sounds/ 폴더 및 static/sounds/ 폴더 자동 탐색)
     @org.springframework.web.bind.annotation.GetMapping("/api/sounds/resolve")
     @ResponseBody

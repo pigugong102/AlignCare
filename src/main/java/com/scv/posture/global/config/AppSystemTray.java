@@ -36,6 +36,33 @@ public class AppSystemTray {
     private static volatile boolean wasBadPostureActive = false;
     private static volatile long lastPostureAlertTime = 0L;
     private static final long POSTURE_ALERT_COOLDOWN_MS = 20_000L; // 불량 지속 시 20초 주기 재알림
+    private static volatile boolean trayNotificationEnabled = true;
+
+    public static void setTrayNotificationEnabled(boolean enabled) {
+        trayNotificationEnabled = enabled;
+        log.info("[AppSystemTray] Tray notification enabled set to: {}", enabled);
+    }
+
+    public static boolean isTrayNotificationEnabled() {
+        return trayNotificationEnabled;
+    }
+
+    public static void showTestNotification() {
+        try {
+            if (!isInitialized) {
+                init();
+            }
+            if (trayIcon != null) {
+                trayIcon.displayMessage(
+                        "AlignCare 알림 테스트",
+                        "우측 하단 팝업 알림(트레이 배너)이 정상적으로 작동하고 있습니다.",
+                        TrayIcon.MessageType.INFO
+                );
+            }
+        } catch (Exception e) {
+            log.warn("[AppSystemTray] Failed to display test notification: {}", e.getMessage());
+        }
+    }
 
     @jakarta.annotation.PostConstruct
     public void autoInitOnStartup() {
@@ -100,7 +127,7 @@ public class AppSystemTray {
         } catch (Exception ignored) {}
 
         // 2. 창이 최소화되어 있거나 다른 창에 가려진(백그라운드/비활성) 상태일 때만 윈도우 우측 하단 시스템 알림 표출
-        if (isWindowMinimizedOrCovered()) {
+        if (trayNotificationEnabled && isWindowMinimizedOrCovered()) {
             try {
                 if (!isInitialized) {
                     init();
