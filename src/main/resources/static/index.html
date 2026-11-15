@@ -1105,21 +1105,35 @@
                             </div>
 
                             <div class="grid grid-cols-5 gap-1.5">
-                                <button type="button" onclick="setDuration(1)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="1">1초</button>
+                                <button type="button" onclick="setDuration(3)" class="preset-duration py-1 text-[11px] rounded-lg border border-blue-500/40 bg-blue-950/20 text-blue-300 transition-all font-semibold" data-val="3">3초</button>
                                 <button type="button" onclick="setDuration(5)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="5">5초</button>
-                                <button type="button" onclick="setDuration(15)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="15">15초</button>
+                                <button type="button" onclick="setDuration(10)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="10">10초</button>
                                 <button type="button" onclick="setDuration(30)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="30">30초</button>
                                 <button type="button" onclick="setDuration(60)" class="preset-duration py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="60">60초</button>
                             </div>
                         </div>
 
-                        <!-- 3. 진동 강도 설정 (Vibration Level 1~5 슬라이더 및 단계 선택) -->
+                        <!-- 2. 진동 강도 및 무진동 모드 설정 (Vibration Level & Test) -->
                         <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-3">
-                            <div class="flex items-center justify-between">
+                            <div class="flex items-center justify-between gap-2">
                                 <div>
-                                    <label class="text-xs font-semibold text-zinc-200 block">진동 강도 설정 (진동 세기)</label>
-                                    <p class="text-[11px] text-zinc-400 mt-0.5">불량 자세 감지 시 작동하는 진동 모터의 강도를 1~5단계로 조절합니다.</p>
+                                    <label class="text-xs font-semibold text-zinc-200 block">진동 알림</label>
                                 </div>
+                                <div class="flex items-center gap-2">
+                                    <button type="button" onclick="testVibration()" class="px-2.5 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 border border-blue-500/40 text-[11px] font-semibold transition-all active:scale-95 flex items-center gap-1">
+                                        <i class="fa-solid fa-wave-square text-[10px]"></i>
+                                        <span>진동 테스트</span>
+                                    </button>
+                                    <label class="relative inline-flex items-center cursor-pointer select-none">
+                                        <input type="checkbox" id="cfgVibrationToggle" checked onchange="toggleVibrationEnable(this.checked)" class="sr-only peer">
+                                        <div class="w-9 h-5 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
+                                        <span id="labelVibrationToggle" class="ml-1.5 text-xs font-semibold text-blue-400 min-w-[32px]">켜짐</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center justify-between pt-1">
+                                <span class="text-[11px] text-zinc-400">진동 세기 레벨</span>
                                 <span id="badgeVibVal" class="text-xs font-bold text-blue-400">3단계 (보통)</span>
                             </div>
 
@@ -1154,7 +1168,61 @@
                             <input type="hidden" id="cfgVibrationLevel" value="3">
                         </div>
 
-                        <!-- 3-2. 비전 자세 교정 판정 강도 (Sensitivity: 강 / 중 / 약) -->
+                        <!-- 3. 음성 알림 (보이스 안내) 및 볼륨 설정 -->
+                        <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-3">
+                            <div class="flex items-center justify-between gap-2">
+                                <div>
+                                    <label class="text-xs font-semibold text-zinc-200 block">음성 알림 (보이스 안내)</label>
+                                    <p class="text-[11px] text-zinc-400 mt-0.5">불량 자세 감지 시 목소리 음성 코칭 가이드를 재생합니다.</p>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <button type="button" onclick="testVoiceAlert()" class="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/40 text-[11px] font-semibold transition-all active:scale-95 flex items-center gap-1">
+                                        <i class="fa-solid fa-volume-high text-[10px]"></i>
+                                        <span>음성 테스트</span>
+                                    </button>
+                                    <label class="relative inline-flex items-center cursor-pointer select-none">
+                                        <input type="checkbox" id="cfgVoiceToggle" checked onchange="toggleVoiceAlertEnable(this.checked)" class="sr-only peer">
+                                        <div class="w-9 h-5 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
+                                        <span id="labelVoiceToggle" class="ml-1.5 text-xs font-semibold text-emerald-400 min-w-[32px]">켜짐</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="space-y-1.5 pt-1">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-[11px] text-zinc-400">음성 볼륨 조절</span>
+                                    <span id="badgeVoiceVolume" class="text-xs font-bold text-emerald-400 font-mono">80%</span>
+                                </div>
+                                <div class="flex items-center gap-3 px-1">
+                                    <i class="fa-solid fa-volume-low text-zinc-500 text-xs"></i>
+                                    <input type="range" id="cfgVoiceVolumeSlider" min="0" max="100" step="5" value="80" oninput="setVoiceVolume(this.value)" class="flex-1 h-1.5 bg-zinc-800 rounded-lg cursor-pointer accent-emerald-500">
+                                    <i class="fa-solid fa-volume-high text-zinc-500 text-xs"></i>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 4. 화면 우측 하단 팝업 알림 (트레이 배너) 설정 -->
+                        <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <div>
+                                    <label class="text-xs font-semibold text-zinc-200 block">화면 우측 하단 팝업 알림 (트레이 배너)</label>
+                                    <p class="text-[11px] text-zinc-400 mt-0.5">창이 최소화되거나 가려진 상태일 때 윈도우 시스템 팝업 배너로 안내합니다.</p>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <button type="button" onclick="testTrayNotification()" class="px-2.5 py-1 rounded-lg bg-purple-600/20 hover:bg-purple-600/30 text-purple-400 border border-purple-500/40 text-[11px] font-semibold transition-all active:scale-95 flex items-center gap-1">
+                                        <i class="fa-solid fa-bell text-[10px]"></i>
+                                        <span>알림 테스트</span>
+                                    </button>
+                                    <label class="relative inline-flex items-center cursor-pointer select-none">
+                                        <input type="checkbox" id="cfgTrayToggle" checked onchange="toggleTrayNotificationEnable(this.checked)" class="sr-only peer">
+                                        <div class="w-9 h-5 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-purple-600"></div>
+                                        <span id="labelTrayToggle" class="ml-1.5 text-xs font-semibold text-purple-400 min-w-[32px]">켜짐</span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 5. 비전 자세 교정 판정 강도 (Sensitivity: 강 / 중 / 약) -->
                         <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
                             <div class="flex items-center justify-between">
                                 <div>
@@ -3136,7 +3204,6 @@
                 badPostureDurationCount = 0;
                 badPostureStartTime = 0;
                 goodPostureStreakCount = 0;
-                hasVoiceAlertedInCurrentBadEpisode = false;
                 if (currentVibration || data.vibrating === true) {
                     currentVibration = false;
                     if ((nowEvalMs - lastVibCmdSentTime) >= 350) {
@@ -3158,9 +3225,6 @@
                 badPostureDurationCount = 0;
                 badPostureStartTime = 0;
                 goodPostureStreakCount = 0;
-                if (isVisionUserAway) {
-                    hasVoiceAlertedInCurrentBadEpisode = false;
-                }
                 if (currentVibration || data.vibrating === true) {
                     currentVibration = false;
                     if ((nowEvalMs - lastVibCmdSentTime) >= 300) {
@@ -3222,36 +3286,40 @@
             const isSensorVibrationReady = isBackBent && (badPostureStartTime > 0) && (elapsedSensorBadMs >= (durationSec * 1000));
             const isVisionVibrationReady = hasVisionConfirmed;
             currentVibration = isSensorVibrationReady || isVisionVibrationReady;
-            if (currentStatus === 'GOOD' && !currentVibration) {
-                hasVoiceAlertedInCurrentBadEpisode = false;
-            }
             if (currentVibration) {
                 lastBatteryVibrationMs = nowEvalMs;
             }
 
-            // 실제 하드웨어(ESP32) 진동 모터 On/Off 무선 블루투스 명령 전송 (엣지 트리거 + 1초 주기 워치독 keepalive + 유실 복구)
-            if (currentVibration && !prevVibration) {
-                lastVibCmdSentTime = nowEvalMs;
-                sendSerialCommand(`VIB:ON:${vibLevel}`);
-                if (!hasVoiceAlertedInCurrentBadEpisode) {
-                    hasVoiceAlertedInCurrentBadEpisode = true;
-                    playPostureVoiceAlert(currentPostureType);
-                }
-            } else if (!currentVibration && prevVibration) {
-                lastVibCmdSentTime = nowEvalMs;
-                sendSerialCommand('VIB:OFF');
-            } else if (currentVibration && (nowEvalMs - lastVibCmdSentTime) >= 1000) {
-                // 진동 유지 중 1초마다 keepalive 전송 (웹/앱 강제 종료 시 ESP32가 2.8초 내로 진동을 자동 차단하도록 보장)
-                lastVibCmdSentTime = nowEvalMs;
-                sendSerialCommand(`VIB:ON:${vibLevel}`);
-            } else if (typeof data.vibrating === 'boolean' && (nowEvalMs - lastVibCmdSentTime) >= 1200) {
-                if (currentVibration && !data.vibrating) {
+            // 실제 하드웨어(ESP32) 진동 모터 On/Off 무선 블루투스 명령 전송 (무진동 모드 지원, 엣지 트리거 + 1초 주기 워치독 keepalive + 유실 복구)
+            if (isVibrationEnabled) {
+                if (currentVibration && !prevVibration) {
                     lastVibCmdSentTime = nowEvalMs;
                     sendSerialCommand(`VIB:ON:${vibLevel}`);
-                } else if (!currentVibration && data.vibrating) {
+                } else if (!currentVibration && prevVibration) {
                     lastVibCmdSentTime = nowEvalMs;
                     sendSerialCommand('VIB:OFF');
+                } else if (currentVibration && (nowEvalMs - lastVibCmdSentTime) >= 1000) {
+                    // 진동 유지 중 1초마다 keepalive 전송 (웹/앱 강제 종료 시 ESP32가 2.8초 내로 진동을 자동 차단하도록 보장)
+                    lastVibCmdSentTime = nowEvalMs;
+                    sendSerialCommand(`VIB:ON:${vibLevel}`);
+                } else if (typeof data.vibrating === 'boolean' && (nowEvalMs - lastVibCmdSentTime) >= 1200) {
+                    if (currentVibration && !data.vibrating) {
+                        lastVibCmdSentTime = nowEvalMs;
+                        sendSerialCommand(`VIB:ON:${vibLevel}`);
+                    } else if (!currentVibration && data.vibrating) {
+                        lastVibCmdSentTime = nowEvalMs;
+                        sendSerialCommand('VIB:OFF');
+                    }
                 }
+            } else if (prevVibration || (typeof data.vibrating === 'boolean' && data.vibrating)) {
+                // 무진동 모드(진동 꺼짐)일 때는 작동 중인 모터 즉시 차단
+                lastVibCmdSentTime = nowEvalMs;
+                sendSerialCommand('VIB:OFF');
+            }
+
+            // 음성 알림은 불량 자세 진입 시 독립적으로 실행 (음성 알림 설정 적용)
+            if (currentVibration && !prevVibration) {
+                playPostureVoiceAlert(currentPostureType);
             }
 
             syncStatusToOverlay();
@@ -3320,7 +3388,6 @@
         let latestVisionRawIssues = [];
         let latestVisionConfirmedIssues = [];
         let currentVibration = false;
-        let hasVoiceAlertedInCurrentBadEpisode = false;
         let lastPostureLogPostTime = 0;
 
         function clearCalibrationTimers() {
@@ -3343,7 +3410,6 @@
             if (isCalibrating) return;
             clearCalibrationTimers();
             isCalibrating = true;
-            hasVoiceAlertedInCurrentBadEpisode = false;
             isCalibMeasuringSensor = false;
             calibSensorAngleSum = 0.0;
             calibSensorAngleCount = 0;
@@ -3535,7 +3601,6 @@
             badPostureStartTime = 0;
             goodPostureStreakCount = 0;
             currentVibration = false;
-            hasVoiceAlertedInCurrentBadEpisode = false;
             lastVibCmdSentTime = Date.now();
 
             // 진동 중 초기화 클릭 시에도 즉시 모터 정지 및 하드웨어 영점 상태 초기화
@@ -4584,8 +4649,206 @@
             updateAllConfigHighlights();
         }
 
+        // ==========================================
+        // # 알림 모드 제어 (진동 무진동 모드, 음성 알림, 팝업 배너)
+        // ==========================================
+        let isVibrationEnabled = true;          // 진동 알림 On/Off (무진동 모드)
+        let isVoiceAlertEnabled = true;         // 음성 알림 On/Off
+        let voiceAlertVolume = 80;              // 음성 알림 볼륨 (0~100)
+        let isTrayNotificationEnabled = true;   // 우하단 팝업(트레이 배너) On/Off
+
+        function toggleVibrationEnable(checked) {
+            isVibrationEnabled = Boolean(checked);
+            const label = document.getElementById('labelVibrationToggle');
+            if (label) {
+                label.innerText = isVibrationEnabled ? '켜짐' : '꺼짐';
+                label.className = isVibrationEnabled ? 'ml-1.5 text-xs font-semibold text-blue-400 min-w-[32px]' : 'ml-1.5 text-xs font-semibold text-rose-400 min-w-[32px]';
+            }
+            if (!isVibrationEnabled && isBleConnected()) {
+                sendSerialCommand('VIB:OFF');
+            }
+            updateAllConfigHighlights();
+            saveAlertPreferences();
+            showToast(`진동 알림이 '${isVibrationEnabled ? '켜짐' : '무진동 모드(꺼짐)'}'(으)로 설정되었습니다.`);
+        }
+
+        async function testVibration() {
+            if (!isBleConnected()) {
+                showToast('블루투스 센서(ESP32)가 연결되어 있지 않습니다. 모니터링 화면에서 기기를 먼저 연결해주세요.', 'error');
+                return;
+            }
+            const rawVib = parseInt(document.getElementById('cfgVibrationLevel')?.value || appliedUserConfig.defaultVibrationLevel || 3, 10);
+            const vibLv = Math.max(1, Math.min(5, isNaN(rawVib) ? 3 : rawVib));
+            showToast(`진동 테스트 시작: ${vibLv}단계로 0.8초간 진동합니다.`);
+            await sendSerialCommand(`SET:LVL:${vibLv}`);
+            setTimeout(() => sendSerialCommand(`VIB:ON:${vibLv}`), 50);
+            setTimeout(() => {
+                sendSerialCommand('VIB:OFF');
+            }, 850);
+        }
+
+        function toggleVoiceAlertEnable(checked) {
+            isVoiceAlertEnabled = Boolean(checked);
+            const label = document.getElementById('labelVoiceToggle');
+            if (label) {
+                label.innerText = isVoiceAlertEnabled ? '켜짐' : '꺼짐';
+                label.className = isVoiceAlertEnabled ? 'ml-1.5 text-xs font-semibold text-emerald-400 min-w-[32px]' : 'ml-1.5 text-xs font-semibold text-zinc-400 min-w-[32px]';
+            }
+            if (!isVoiceAlertEnabled && currentVoiceAudio) {
+                try {
+                    currentVoiceAudio.pause();
+                    currentVoiceAudio.currentTime = 0;
+                } catch (e) {}
+            }
+            saveAlertPreferences();
+            showToast(`음성 알림이 '${isVoiceAlertEnabled ? '켜짐' : '꺼짐'}'(으)로 설정되었습니다.`);
+        }
+
+        function setVoiceVolume(val) {
+            const num = Math.max(0, Math.min(100, parseInt(val, 10) || 0));
+            voiceAlertVolume = num;
+            const badge = document.getElementById('badgeVoiceVolume');
+            if (badge) badge.innerText = `${num}%`;
+            const slider = document.getElementById('cfgVoiceVolumeSlider');
+            if (slider && parseInt(slider.value, 10) !== num) slider.value = num;
+            if (currentVoiceAudio) {
+                currentVoiceAudio.volume = num / 100.0;
+            }
+            saveAlertPreferences();
+        }
+
+        async function testVoiceAlert() {
+            if (!isVoiceAlertEnabled) {
+                toggleVoiceAlertEnable(true);
+                const toggle = document.getElementById('cfgVoiceToggle');
+                if (toggle) toggle.checked = true;
+            }
+            showToast(`음성 안내 테스트 재생 중 (볼륨 ${voiceAlertVolume}%)...`);
+            playPostureVoiceAlert('TURTLE_NECK', true);
+        }
+
+        async function toggleTrayNotificationEnable(checked) {
+            isTrayNotificationEnabled = Boolean(checked);
+            const label = document.getElementById('labelTrayToggle');
+            if (label) {
+                label.innerText = isTrayNotificationEnabled ? '켜짐' : '꺼짐';
+                label.className = isTrayNotificationEnabled ? 'ml-1.5 text-xs font-semibold text-purple-400 min-w-[32px]' : 'ml-1.5 text-xs font-semibold text-zinc-400 min-w-[32px]';
+            }
+            try {
+                await fetch('/api/app/config/tray-notification', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled: isTrayNotificationEnabled })
+                });
+            } catch (e) {}
+
+            if (isTrayNotificationEnabled && 'Notification' in window && Notification.permission === 'default') {
+                Notification.requestPermission().catch(() => {});
+            }
+
+            saveAlertPreferences();
+            showToast(`화면 우측 하단 팝업 알림이 '${isTrayNotificationEnabled ? '켜짐' : '꺼짐'}'(으)로 설정되었습니다.`);
+        }
+
+        async function testTrayNotification() {
+            if (!isTrayNotificationEnabled) {
+                showToast('우측 하단 팝업 알림이 꺼져 있습니다. 알림 스위치를 켠 후 테스트해주세요.', 'warning');
+                return;
+            }
+            showToast('우측 하단 팝업 알림(트레이 배너) 테스트를 전송했습니다.');
+            try {
+                await fetch('/api/app/notify/test', { method: 'POST' });
+            } catch (e) {}
+
+            if ('Notification' in window) {
+                if (Notification.permission === 'granted') {
+                    try {
+                        new Notification('AlignCare 알림 테스트', {
+                            body: '우측 하단 팝업 알림(트레이 배너)이 정상적으로 작동하고 있습니다.',
+                            icon: 'icon.ico'
+                        });
+                    } catch (e) {}
+                } else if (Notification.permission === 'default') {
+                    Notification.requestPermission().then(perm => {
+                        if (perm === 'granted') {
+                            try {
+                                new Notification('AlignCare 알림 테스트', {
+                                    body: '우측 하단 팝업 알림(트레이 배너)이 정상적으로 작동하고 있습니다.',
+                                    icon: 'icon.ico'
+                                });
+                            } catch (e) {}
+                        }
+                    }).catch(() => {});
+                }
+            }
+        }
+
+        function saveAlertPreferences() {
+            const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
+            const prefs = {
+                isVibrationEnabled,
+                isVoiceAlertEnabled,
+                voiceAlertVolume,
+                isTrayNotificationEnabled
+            };
+            localStorage.setItem(`aligncare_alert_prefs_${uid}`, JSON.stringify(prefs));
+            localStorage.setItem('aligncare_alert_prefs', JSON.stringify(prefs));
+        }
+
+        function loadAlertPreferences() {
+            const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
+            let prefs = null;
+            try {
+                prefs = JSON.parse(localStorage.getItem(`aligncare_alert_prefs_${uid}`) || localStorage.getItem('aligncare_alert_prefs') || 'null');
+            } catch (e) {}
+
+            if (prefs) {
+                if (typeof prefs.isVibrationEnabled === 'boolean') isVibrationEnabled = prefs.isVibrationEnabled;
+                if (typeof prefs.isVoiceAlertEnabled === 'boolean') isVoiceAlertEnabled = prefs.isVoiceAlertEnabled;
+                if (typeof prefs.voiceAlertVolume === 'number') voiceAlertVolume = Math.max(0, Math.min(100, prefs.voiceAlertVolume));
+                if (typeof prefs.isTrayNotificationEnabled === 'boolean') isTrayNotificationEnabled = prefs.isTrayNotificationEnabled;
+            }
+
+            // UI 엘리먼트 상태 동기화
+            const vibToggle = document.getElementById('cfgVibrationToggle');
+            if (vibToggle) vibToggle.checked = isVibrationEnabled;
+            const vibLabel = document.getElementById('labelVibrationToggle');
+            if (vibLabel) {
+                vibLabel.innerText = isVibrationEnabled ? '켜짐' : '꺼짐';
+                vibLabel.className = isVibrationEnabled ? 'ml-1.5 text-xs font-semibold text-blue-400 min-w-[32px]' : 'ml-1.5 text-xs font-semibold text-rose-400 min-w-[32px]';
+            }
+
+            const voiceToggle = document.getElementById('cfgVoiceToggle');
+            if (voiceToggle) voiceToggle.checked = isVoiceAlertEnabled;
+            const voiceLabel = document.getElementById('labelVoiceToggle');
+            if (voiceLabel) {
+                voiceLabel.innerText = isVoiceAlertEnabled ? '켜짐' : '꺼짐';
+                voiceLabel.className = isVoiceAlertEnabled ? 'ml-1.5 text-xs font-semibold text-emerald-400 min-w-[32px]' : 'ml-1.5 text-xs font-semibold text-zinc-400 min-w-[32px]';
+            }
+
+            const voiceSlider = document.getElementById('cfgVoiceVolumeSlider');
+            if (voiceSlider) voiceSlider.value = voiceAlertVolume;
+            const voiceBadge = document.getElementById('badgeVoiceVolume');
+            if (voiceBadge) voiceBadge.innerText = `${voiceAlertVolume}%`;
+
+            const trayToggle = document.getElementById('cfgTrayToggle');
+            if (trayToggle) trayToggle.checked = isTrayNotificationEnabled;
+            const trayLabel = document.getElementById('labelTrayToggle');
+            if (trayLabel) {
+                trayLabel.innerText = isTrayNotificationEnabled ? '켜짐' : '꺼짐';
+                trayLabel.className = isTrayNotificationEnabled ? 'ml-1.5 text-xs font-semibold text-purple-400 min-w-[32px]' : 'ml-1.5 text-xs font-semibold text-zinc-400 min-w-[32px]';
+            }
+
+            // 백엔드 SystemTray에 설정 동기화
+            fetch('/api/app/config/tray-notification', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enabled: isTrayNotificationEnabled })
+            }).catch(() => {});
+        }
+
         function updateAllConfigHighlights() {
-            // 1. 진동 알림 지연 시간 (1초 ~ 60초)
+            // 1. 진동 알림 지연 시간 (3초, 5초, 10초, 30초, 60초)
             const rawDur = parseInt(document.getElementById('cfgDurationSec')?.value || 3, 10);
             const durVal = Math.max(1, Math.min(60, isNaN(rawDur) ? 3 : rawDur));
             const badgeDur = document.getElementById('badgeDurationVal');
@@ -4602,10 +4865,13 @@
             // 2. 진동 세기 (기기 설정 탭 + 모달 동기화, 기본값: 3단계 보통)
             const vibVal = Math.max(1, Math.min(5, parseInt(document.getElementById('cfgVibrationLevel')?.value || 3, 10)));
             const vibLabels = ['', '1단계 (미세)', '2단계 (약함)', '3단계 (보통)', '4단계 (강함)', '5단계 (강력)'];
-            const vibText = vibLabels[vibVal] || `${vibVal}단계`;
+            const vibText = isVibrationEnabled ? (vibLabels[vibVal] || `${vibVal}단계`) : `${vibLabels[vibVal] || vibVal + '단계'} (무진동 설정됨)`;
             ['badgeVibVal', 'mypageBadgeVibVal', 'modalBadgeVibVal'].forEach(id => {
                 const el = document.getElementById(id);
-                if (el) el.innerText = vibText;
+                if (el) {
+                    el.innerText = vibText;
+                    el.className = isVibrationEnabled ? 'text-xs font-bold text-blue-400' : 'text-xs font-bold text-rose-400';
+                }
             });
             ['cfgVibrationSlider', 'mypageVibSlider'].forEach(id => {
                 const slider = document.getElementById(id);
@@ -4649,6 +4915,7 @@
             if (document.getElementById('cfgVibrationLevel')) document.getElementById('cfgVibrationLevel').value = vibLv;
             if (document.getElementById('cfgSensitivity')) document.getElementById('cfgSensitivity').value = sens;
             updateAllConfigHighlights();
+            saveAlertPreferences();
 
             appliedUserConfig = {
                 pitchThreshold: pitchVal,
@@ -4673,8 +4940,10 @@
             syncVisionConfigToPython();
             if (isBleConnected()) {
                 await sendSerialCommand(`SET:LVL:${vibLv}`);
-                if (currentVibration) {
+                if (currentVibration && isVibrationEnabled) {
                     setTimeout(() => sendSerialCommand(`VIB:ON:${vibLv}`), 80);
+                } else if (!isVibrationEnabled) {
+                    sendSerialCommand('VIB:OFF');
                 }
             }
 
@@ -4691,17 +4960,26 @@
             }
         }
 
-        // # 기본값 복원 (지연 시간 3초 · 진동 강도 3단계(보통) · 판정 강도 중(표준) 즉시 복원 및 기기 반영)
+        // # 기본값 복원 (지연 시간 3초 · 진동 강도 3단계(보통) · 판정 강도 중(표준) · 진동/음성/팝업 모두 켜짐 즉시 복원)
         async function resetUserConfigToDefaults() {
             if (document.getElementById('cfgDurationSec')) document.getElementById('cfgDurationSec').value = 3;
             if (document.getElementById('cfgVibrationLevel')) document.getElementById('cfgVibrationLevel').value = 3;
             if (document.getElementById('cfgSensitivity')) document.getElementById('cfgSensitivity').value = 'medium';
+
+            isVibrationEnabled = true;
+            isVoiceAlertEnabled = true;
+            voiceAlertVolume = 80;
+            isTrayNotificationEnabled = true;
+            saveAlertPreferences();
+            loadAlertPreferences();
+
             updateAllConfigHighlights();
-            await persistAndApplyCurrentConfig('기기 설정이 기본값(3초 · 3단계 보통 · 중)으로 복원되었습니다.');
+            await persistAndApplyCurrentConfig('기기 설정이 기본값(3초 · 3단계 보통 · 중 · 모든 알림 켜짐)으로 복원되었습니다.');
         }
 
         // # 기기 설정 로드 및 저장
         async function loadUserConfig() {
+            loadAlertPreferences();
             try {
                 const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
                 const res = await fetch(`/api/config?userId=${encodeURIComponent(uid)}`);
@@ -5256,17 +5534,28 @@
         let lastVoiceAlertPlayedAt = 0;
         let currentVoiceAudio = null;
 
-        // # 불량 자세 음성 알림 재생 (sounds/ 폴더 내 음성 파일 자동 탐색 후 재생)
-        async function playPostureVoiceAlert(postureType = 'TURTLE_NECK') {
+        // # 불량 자세 음성 알림 재생 (sounds/ 폴더 내 팀원 제작 음성 파일 자동 탐색 및 재생)
+        async function playPostureVoiceAlert(postureType = 'TURTLE_NECK', isTest = false) {
+            if (!isVoiceAlertEnabled && !isTest) return; // 음성 알림 비활성화 시 차단
             const now = Date.now();
-            if (now - lastVoiceAlertPlayedAt < 3000) return; // 중복 재생 방지
+            if (!isTest && now - lastVoiceAlertPlayedAt < 3000) return; // 중복 재생 방지
             lastVoiceAlertPlayedAt = now;
+
+            const vol = typeof voiceAlertVolume === 'number' ? voiceAlertVolume : 80;
 
             try {
                 const res = await fetch(`/api/sounds/resolve?type=${encodeURIComponent(postureType || 'TURTLE_NECK')}`, { cache: 'no-store' });
-                if (!res.ok) return;
+                if (!res.ok) {
+                    if (isTest) showToast('음성 파일을 불러올 수 없습니다. sounds 폴더를 확인해주세요.', 'warning');
+                    return;
+                }
                 const data = await res.json();
-                if (!data || !data.available || !data.url) return;
+                if (!data || !data.available || !data.url) {
+                    if (isTest) {
+                        showToast('sounds 폴더에 음성 파일(.mp3, .m4a 등)이 없습니다.', 'warning');
+                    }
+                    return;
+                }
 
                 if (currentVoiceAudio) {
                     try {
@@ -5275,8 +5564,16 @@
                     } catch (e) {}
                 }
                 currentVoiceAudio = new Audio(data.url);
-                currentVoiceAudio.play().catch(() => {});
-            } catch (e) {}
+                currentVoiceAudio.volume = Math.max(0, Math.min(1, vol / 100.0));
+                await currentVoiceAudio.play();
+                if (isTest) {
+                    showToast(`음성 파일 재생: ${data.filename || 'alert'} (볼륨 ${vol}%)`);
+                }
+            } catch (e) {
+                if (isTest) {
+                    showToast('음성 파일 재생에 실패했습니다.', 'error');
+                }
+            }
         }
 
         function syncWindowFocusStateToBackend() {
@@ -5424,6 +5721,17 @@
             const pwInput = document.getElementById('screenLoginPw')?.value || '';
             const rememberMe = document.getElementById('screenLoginRemember')?.checked ?? true;
 
+            if (!idInput) {
+                showToast('아이디 또는 이메일을 입력해주세요.', 'warning');
+                document.getElementById('screenLoginId')?.focus();
+                return;
+            }
+            if (!pwInput) {
+                showToast('비밀번호를 입력해주세요.', 'warning');
+                document.getElementById('screenLoginPw')?.focus();
+                return;
+            }
+
             // 1. Firebase Client SDK 연동 시
             if (window.fbManager && window.fbManager.isInitialized && window.fbManager.auth) {
                 try {
@@ -5459,7 +5767,14 @@
 
                 const data = await res.json();
                 if (!res.ok) {
-                    throw new Error(data.message || '아이디 또는 비밀번호가 올바르지 않습니다.');
+                    let errMsg = data.message || '아이디 또는 비밀번호가 올바르지 않습니다.';
+                    if (data.data && typeof data.data === 'object') {
+                        const firstKey = Object.keys(data.data)[0];
+                        if (firstKey && data.data[firstKey]) {
+                            errMsg = data.data[firstKey];
+                        }
+                    }
+                    throw new Error(errMsg);
                 }
 
                 currentUser = {
@@ -5482,13 +5797,29 @@
 
         async function submitScreenRegister(e) {
             e.preventDefault();
-            const name = document.getElementById('screenRegName').value.trim();
-            const idInput = document.getElementById('screenRegId').value.trim();
-            const pw = document.getElementById('screenRegPw').value;
-            const pwConfirm = document.getElementById('screenRegPwConfirm').value;
+            const name = document.getElementById('screenRegName')?.value.trim() || '';
+            const idInput = document.getElementById('screenRegId')?.value.trim() || '';
+            const pw = document.getElementById('screenRegPw')?.value || '';
+            const pwConfirm = document.getElementById('screenRegPwConfirm')?.value || '';
 
+            if (!name) {
+                showToast('이름(닉네임)을 입력해주세요.', 'warning');
+                document.getElementById('screenRegName')?.focus();
+                return;
+            }
+            if (!idInput) {
+                showToast('아이디 또는 이메일을 입력해주세요.', 'warning');
+                document.getElementById('screenRegId')?.focus();
+                return;
+            }
+            if (!pw) {
+                showToast('비밀번호를 입력해주세요.', 'warning');
+                document.getElementById('screenRegPw')?.focus();
+                return;
+            }
             if (pw !== pwConfirm) {
                 showToast('비밀번호와 비밀번호 확인이 일치하지 않습니다.', 'error');
+                document.getElementById('screenRegPwConfirm')?.focus();
                 return;
             }
 
@@ -5536,7 +5867,14 @@
 
                 const data = await res.json();
                 if (!res.ok) {
-                    throw new Error(data.message || '회원가입에 실패했습니다.');
+                    let errMsg = data.message || '회원가입에 실패했습니다.';
+                    if (data.data && typeof data.data === 'object') {
+                        const firstKey = Object.keys(data.data)[0];
+                        if (firstKey && data.data[firstKey]) {
+                            errMsg = data.data[firstKey];
+                        }
+                    }
+                    throw new Error(errMsg);
                 }
 
                 currentUser = {
