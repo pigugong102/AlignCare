@@ -5534,71 +5534,7 @@
         let lastVoiceAlertPlayedAt = 0;
         let currentVoiceAudio = null;
 
-        // # Web Audio API 기반 알림 차임벨(딩동 사운드)
-        function playChimeBeep(volume = 80) {
-            try {
-                const AudioCtx = window.AudioContext || window.webkitAudioContext;
-                if (!AudioCtx) return;
-                const ctx = new AudioCtx();
-                if (ctx.state === 'suspended') {
-                    ctx.resume().catch(() => {});
-                }
-                const now = ctx.currentTime;
-                const vol = Math.max(0.01, Math.min(1, volume / 100.0)) * 0.25;
-
-                // 2단계 차임벨 톤 (E5 659Hz -> A5 880Hz)
-                const tones = [
-                    { freq: 659.25, start: 0, dur: 0.12 },
-                    { freq: 880.00, start: 0.13, dur: 0.28 }
-                ];
-
-                tones.forEach(t => {
-                    const osc = ctx.createOscillator();
-                    const gain = ctx.createGain();
-                    osc.type = 'sine';
-                    osc.frequency.setValueAtTime(t.freq, now + t.start);
-
-                    gain.gain.setValueAtTime(0.001, now + t.start);
-                    gain.gain.linearRampToValueAtTime(vol, now + t.start + 0.02);
-                    gain.gain.exponentialRampToValueAtTime(0.0001, now + t.start + t.dur);
-
-                    osc.connect(gain);
-                    gain.connect(ctx.destination);
-                    osc.start(now + t.start);
-                    osc.stop(now + t.start + t.dur);
-                });
-            } catch (e) {
-                console.warn('Chime playback error:', e);
-            }
-        }
-
-        // # Web Speech API (TTS) 자연스러운 한국어 보이스 안내
-        function speakVoiceText(text, volume = 80) {
-            if (!('speechSynthesis' in window)) return false;
-            try {
-                window.speechSynthesis.cancel(); // 이전 발화 중단
-                const utterance = new SpeechSynthesisUtterance(text);
-                utterance.lang = 'ko-KR';
-                utterance.rate = 1.0;
-                utterance.pitch = 1.0;
-                utterance.volume = Math.max(0, Math.min(1, volume / 100.0));
-
-                const voices = window.speechSynthesis.getVoices();
-                if (voices && voices.length > 0) {
-                    const koVoice = voices.find(v => v.lang && (v.lang.startsWith('ko') || v.lang.includes('KR')));
-                    if (koVoice) {
-                        utterance.voice = koVoice;
-                    }
-                }
-                window.speechSynthesis.speak(utterance);
-                return true;
-            } catch (e) {
-                console.warn('TTS voice playback error:', e);
-                return false;
-            }
-        }
-
-        // # 불량 자세 음성 알림 재생 (sounds/ 폴더 내 파일 우선 -> 없을 시 내장 TTS 및 차임벨 자동 발화)
+        // # 불량 자세 음성 알림 재생 (sounds/ 폴더 내 팀원 제작 음성 파일 자동 탐색 및 재생)
         async function playPostureVoiceAlert(postureType = 'TURTLE_NECK', isTest = false) {
             if (!isVoiceAlertEnabled && !isTest) return; // 음성 알림 비활성화 시 차단
             const now = Date.now();
@@ -5607,50 +5543,36 @@
 
             const vol = typeof voiceAlertVolume === 'number' ? voiceAlertVolume : 80;
 
-            // 자세별 한국어 음성 멘트 결정
-            let voiceMessage = '바른 자세를 유지해주세요.';
-            const typeStr = String(postureType || '').toUpperCase();
-            if (isTest) {
-                voiceMessage = '음성 알림 테스트입니다. 바른 자세를 유지해주세요.';
-            } else if (typeStr.includes('TURTLE')) {
-                voiceMessage = '목을 바르게 펴고 턱을 당겨주세요.';
-            } else if (typeStr.includes('BENT') || typeStr.includes('TRUNK') || typeStr.includes('FLEXION')) {
-                voiceMessage = '허리와 등을 곧게 펴주세요.';
-            } else if (typeStr.includes('ROUND')) {
-                voiceMessage = '가슴을 펴고 어깨를 뒤로 당겨주세요.';
-            } else if (typeStr.includes('SHOULDER') || typeStr.includes('TILT')) {
-                voiceMessage = '어깨의 좌우 균형을 맞춰주세요.';
-            }
-
-            // 1. 서버에 등록된 커스텀 음성 파일(sounds/*.mp3 등) 탐색
-            let customSoundPlayed = false;
             try {
                 const res = await fetch(`/api/sounds/resolve?type=${encodeURIComponent(postureType || 'TURTLE_NECK')}`, { cache: 'no-store' });
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data && data.available && data.url) {
-                        if (currentVoiceAudio) {
-                            try {
-                                currentVoiceAudio.pause();
-                                currentVoiceAudio.currentTime = 0;
-                            } catch (e) {}
-                        }
-                        currentVoiceAudio = new Audio(data.url);
-                        currentVoiceAudio.volume = Math.max(0, Math.min(1, vol / 100.0));
-                        await currentVoiceAudio.play();
-                        customSoundPlayed = true;
+                if (!res.ok) {
+                    if (isTest) showToast('음성 파일을 불러올 수 없습니다. sounds 폴더를 확인해주세요.', 'warning');
+                    return;
+                }
+                const data = await res.json();
+                if (!data || !data.available || !data.url) {
+                    if (isTest) {
+                        showToast('sounds 폴더에 음성 파일(.mp3, .m4a 등)이 없습니다.', 'warning');
                     }
+                    return;
+                }
+
+                if (currentVoiceAudio) {
+                    try {
+                        currentVoiceAudio.pause();
+                        currentVoiceAudio.currentTime = 0;
+                    } catch (e) {}
+                }
+                currentVoiceAudio = new Audio(data.url);
+                currentVoiceAudio.volume = Math.max(0, Math.min(1, vol / 100.0));
+                await currentVoiceAudio.play();
+                if (isTest) {
+                    showToast(`음성 파일 재생: ${data.filename || 'alert'} (볼륨 ${vol}%)`);
                 }
             } catch (e) {
-                customSoundPlayed = false;
-            }
-
-            // 2. 커스텀 파일이 없거나 재생 실패 시 내장 차임벨 + TTS 한국어 보이스 재생
-            if (!customSoundPlayed) {
-                playChimeBeep(vol);
-                setTimeout(() => {
-                    speakVoiceText(voiceMessage, vol);
-                }, 120);
+                if (isTest) {
+                    showToast('음성 파일 재생에 실패했습니다.', 'error');
+                }
             }
         }
 
