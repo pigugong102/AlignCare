@@ -12,9 +12,9 @@ import lombok.NoArgsConstructor;
 @Builder
 public class LoginRequestDto {
 
-    @NotBlank(message = "이메일 또는 아이디는 필수입니다.")
+    @NotBlank(message = "아이디 또는 이메일을 입력해주세요.")
     private String email;
 
-    @NotBlank(message = "비밀번호는 필수입니다.")
+    @NotBlank(message = "비밀번호를 입력해주세요.")
     private String password;
 }

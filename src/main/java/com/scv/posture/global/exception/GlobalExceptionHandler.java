@@ -28,13 +28,20 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Map<String, String>>> handleValidationException(MethodArgumentNotValidException ex) {
         Map<String, String> errors = new HashMap<>();
+        String firstErrorMessage = null;
         for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
             errors.put(fieldError.getField(), fieldError.getDefaultMessage());
+            if (firstErrorMessage == null && fieldError.getDefaultMessage() != null && !fieldError.getDefaultMessage().isBlank()) {
+                firstErrorMessage = fieldError.getDefaultMessage();
+            }
         }
         log.warn("Validation error: {}", errors);
+        String message = (firstErrorMessage != null && !firstErrorMessage.isBlank())
+                ? firstErrorMessage
+                : "입력 정보를 다시 확인해주세요.";
         return ResponseEntity
                 .badRequest()
-                .body(ApiResponse.error("입력값 검증에 실패했습니다.", errors));
+                .body(ApiResponse.error(message, errors));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
