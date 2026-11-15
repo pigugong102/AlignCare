@@ -34,8 +34,10 @@ public class AppSystemTray {
     // # 불량 자세 백그라운드 윈도우 우하단 알림 및 음성 알림 상태 관리
     private static volatile boolean clientWindowHiddenOrUnfocused = false;
     private static volatile boolean wasBadPostureActive = false;
+    private static volatile long undetectedSinceMs = 0L;
     private static volatile long lastPostureAlertTime = 0L;
     private static final long POSTURE_ALERT_COOLDOWN_MS = 20_000L; // 불량 지속 시 20초 주기 재알림
+    private static final long UNDETECTED_BAD_RESET_MS = 5_000L; // 파이썬 5초 자리비움 타임아웃과 동기화
     private static volatile boolean trayNotificationEnabled = true;
 
     public static void setTrayNotificationEnabled(boolean enabled) {
@@ -102,12 +104,27 @@ public class AppSystemTray {
     }
 
     public static void onPostureEvaluated(String postureStatus, String postureTypes, boolean isConfirmedBad) {
-        if (!"BAD".equalsIgnoreCase(postureStatus) || !isConfirmedBad) {
-            wasBadPostureActive = false;
+        long now = System.currentTimeMillis();
+
+        if ("UNDETECTED".equalsIgnoreCase(postureStatus)) {
+            if (wasBadPostureActive) {
+                if (undetectedSinceMs == 0L) {
+                    undetectedSinceMs = now;
+                } else if ((now - undetectedSinceMs) >= UNDETECTED_BAD_RESET_MS) {
+                    wasBadPostureActive = false;
+                    undetectedSinceMs = 0L;
+                }
+            }
             return;
         }
 
-        long now = System.currentTimeMillis();
+        if (!"BAD".equalsIgnoreCase(postureStatus) || !isConfirmedBad) {
+            wasBadPostureActive = false;
+            undetectedSinceMs = 0L;
+            return;
+        }
+
+        undetectedSinceMs = 0L;
         boolean isFirstBadTransition = !wasBadPostureActive;
         boolean isCooldownElapsed = (now - lastPostureAlertTime) >= POSTURE_ALERT_COOLDOWN_MS;
 
