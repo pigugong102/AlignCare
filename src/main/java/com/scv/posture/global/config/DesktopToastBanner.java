@@ -11,8 +11,8 @@ import java.awt.geom.RoundRectangle2D;
 @Slf4j
 public final class DesktopToastBanner {
 
-    private static final int BANNER_WIDTH = 372;
-    private static final int BANNER_HEIGHT = 98;
+    private static final int BANNER_WIDTH = 460;
+    private static final int BANNER_HEIGHT = 126;
     private static final int DEFAULT_DURATION_MS = 4500;
     private static final int TICK_MS = 40;
 
@@ -75,8 +75,8 @@ public final class DesktopToastBanner {
         Rectangle bounds = gc.getBounds();
         Insets insets = Toolkit.getDefaultToolkit().getScreenInsets(gc);
 
-        int x = bounds.x + bounds.width - insets.right - BANNER_WIDTH - 16;
-        int y = bounds.y + bounds.height - insets.bottom - BANNER_HEIGHT - 16;
+        int x = bounds.x + bounds.width - insets.right - BANNER_WIDTH - 20;
+        int y = bounds.y + bounds.height - insets.bottom - BANNER_HEIGHT - 20;
 
         JWindow window = new JWindow(gc);
         window.setFocusableWindowState(false);
@@ -101,10 +101,11 @@ public final class DesktopToastBanner {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
 
                 int w = getWidth();
                 int h = getHeight();
-                Shape cardShape = new RoundRectangle2D.Float(0, 0, w - 1, h - 1, 14, 14);
+                Shape cardShape = new RoundRectangle2D.Float(0, 0, w - 1, h - 1, 16, 16);
                 g2.setColor(bgColor);
                 g2.fill(cardShape);
 
@@ -112,46 +113,46 @@ public final class DesktopToastBanner {
                 Shape prevClip = g2.getClip();
                 g2.setClip(cardShape);
                 g2.setColor(accentColor);
-                g2.fillRect(0, 0, 4, h);
+                g2.fillRect(0, 0, 5, h);
                 g2.setClip(prevClip);
 
                 // Outer 1px border
                 g2.setColor(borderColor);
                 g2.draw(cardShape);
 
-                // Circular 32x32 icon badge
-                int badgeX = 18;
-                int badgeY = 20;
-                int badgeSize = 32;
+                // Circular 42x42 icon badge
+                int badgeX = 22;
+                int badgeY = 28;
+                int badgeSize = 42;
                 g2.setColor(accentColor);
                 g2.fillOval(badgeX, badgeY, badgeSize, badgeSize);
 
                 String iconText = isWarning ? "!" : "A";
                 g2.setColor(Color.WHITE);
-                g2.setFont(new Font("Segoe UI", Font.BOLD, 17));
+                g2.setFont(new Font("Segoe UI", Font.BOLD, 22));
                 FontMetrics iconFm = g2.getFontMetrics();
                 int iconTx = badgeX + (badgeSize - iconFm.stringWidth(iconText)) / 2;
                 int iconTy = badgeY + ((badgeSize - iconFm.getHeight()) / 2) + iconFm.getAscent() - 1;
                 g2.drawString(iconText, iconTx, iconTy);
 
                 // Title
-                int textX = 62;
-                int maxTextWidth = w - textX - 36;
+                int textX = 80;
+                int maxTextWidth = w - textX - 44;
                 g2.setColor(titleColor);
-                g2.setFont(new Font("Malgun Gothic", Font.BOLD, 13));
+                g2.setFont(new Font("Malgun Gothic", Font.BOLD, 16));
                 FontMetrics titleFm = g2.getFontMetrics();
-                g2.drawString(clipText(title, titleFm, maxTextWidth), textX, 29);
+                g2.drawString(clipText(title, titleFm, maxTextWidth), textX, 39);
 
                 // Message (auto-wrapped up to 2 lines)
                 g2.setColor(bodyColor);
-                g2.setFont(new Font("Malgun Gothic", Font.PLAIN, 12));
+                g2.setFont(new Font("Malgun Gothic", Font.PLAIN, 14));
                 FontMetrics bodyFm = g2.getFontMetrics();
                 java.util.List<String> wrappedLines = wrapLines(message, bodyFm, maxTextWidth, 2);
                 if (!wrappedLines.isEmpty() && !wrappedLines.get(0).isEmpty()) {
-                    g2.drawString(wrappedLines.get(0), textX, 51);
+                    g2.drawString(wrappedLines.get(0), textX, 68);
                 }
                 if (wrappedLines.size() > 1 && !wrappedLines.get(1).isEmpty()) {
-                    g2.drawString(wrappedLines.get(1), textX, 70);
+                    g2.drawString(wrappedLines.get(1), textX, 92);
                 }
 
                 g2.dispose();
@@ -168,13 +169,13 @@ public final class DesktopToastBanner {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g2.setColor(closeHovered[0] ? titleColor : new Color(148, 163, 184));
-                g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g2.drawLine(6, 6, 15, 15);
-                g2.drawLine(15, 6, 6, 15);
+                g2.setStroke(new BasicStroke(2.0f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.drawLine(8, 8, 19, 19);
+                g2.drawLine(19, 8, 8, 19);
                 g2.dispose();
             }
         };
-        closeBtn.setBounds(BANNER_WIDTH - 30, 8, 22, 22);
+        closeBtn.setBounds(BANNER_WIDTH - 38, 12, 28, 28);
         closeBtn.setOpaque(false);
         closeBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         closeBtn.addMouseListener(new MouseAdapter() {
@@ -213,7 +214,7 @@ public final class DesktopToastBanner {
                 g2.dispose();
             }
         };
-        barPanel.setBounds(10, BANNER_HEIGHT - 5, BANNER_WIDTH - 20, 3);
+        barPanel.setBounds(12, BANNER_HEIGHT - 6, BANNER_WIDTH - 24, 4);
         barPanel.setOpaque(false);
         root.add(barPanel);
 
