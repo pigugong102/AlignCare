@@ -159,7 +159,9 @@ public class RootController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> getTrayNotificationConfig() {
         return ResponseEntity.ok(Map.of(
-                "enabled", com.scv.posture.global.config.AppSystemTray.isTrayNotificationEnabled()
+                "enabled", com.scv.posture.global.config.AppSystemTray.isTrayNotificationEnabled(),
+                "reAlertEnabled", com.scv.posture.global.config.AppSystemTray.isReAlertEnabled(),
+                "reAlertIntervalSec", com.scv.posture.global.config.AppSystemTray.getReAlertIntervalSec()
         ));
     }
 
@@ -168,20 +170,75 @@ public class RootController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> setTrayNotificationConfig(
             @org.springframework.web.bind.annotation.RequestBody(required = false) Map<String, Object> body) {
-        boolean enabled = true;
+        boolean enabled = com.scv.posture.global.config.AppSystemTray.isTrayNotificationEnabled();
         if (body != null && body.containsKey("enabled")) {
             enabled = Boolean.parseBoolean(String.valueOf(body.get("enabled")));
+            com.scv.posture.global.config.AppSystemTray.setTrayNotificationEnabled(enabled);
         }
-        com.scv.posture.global.config.AppSystemTray.setTrayNotificationEnabled(enabled);
-        return ResponseEntity.ok(Map.of("status", "OK", "enabled", enabled));
+        if (body != null && (body.containsKey("reAlertEnabled") || body.containsKey("reAlertIntervalSec"))) {
+            boolean reEnabled = body.containsKey("reAlertEnabled")
+                    ? Boolean.parseBoolean(String.valueOf(body.get("reAlertEnabled")))
+                    : com.scv.posture.global.config.AppSystemTray.isReAlertEnabled();
+            int reInterval = com.scv.posture.global.config.AppSystemTray.getReAlertIntervalSec();
+            if (body.containsKey("reAlertIntervalSec")) {
+                try {
+                    reInterval = Integer.parseInt(String.valueOf(body.get("reAlertIntervalSec")));
+                } catch (NumberFormatException ignored) {}
+            }
+            com.scv.posture.global.config.AppSystemTray.setReAlertConfig(reEnabled, reInterval);
+        }
+        return ResponseEntity.ok(Map.of(
+                "status", "OK",
+                "enabled", com.scv.posture.global.config.AppSystemTray.isTrayNotificationEnabled(),
+                "reAlertEnabled", com.scv.posture.global.config.AppSystemTray.isReAlertEnabled(),
+                "reAlertIntervalSec", com.scv.posture.global.config.AppSystemTray.getReAlertIntervalSec()
+        ));
+    }
+
+    // # 불량 자세 유지 시 알림 재전송 설정 조회
+    @org.springframework.web.bind.annotation.GetMapping("/api/app/config/realert")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> getReAlertConfig() {
+        return ResponseEntity.ok(Map.of(
+                "enabled", com.scv.posture.global.config.AppSystemTray.isReAlertEnabled(),
+                "intervalSec", com.scv.posture.global.config.AppSystemTray.getReAlertIntervalSec()
+        ));
+    }
+
+    // # 불량 자세 유지 시 알림 재전송 On/Off 및 주기 설정
+    @org.springframework.web.bind.annotation.PostMapping("/api/app/config/realert")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> setReAlertConfig(
+            @org.springframework.web.bind.annotation.RequestBody(required = false) Map<String, Object> body) {
+        boolean enabled = com.scv.posture.global.config.AppSystemTray.isReAlertEnabled();
+        int intervalSec = com.scv.posture.global.config.AppSystemTray.getReAlertIntervalSec();
+        if (body != null) {
+            if (body.containsKey("enabled")) {
+                enabled = Boolean.parseBoolean(String.valueOf(body.get("enabled")));
+            }
+            if (body.containsKey("intervalSec")) {
+                try {
+                    intervalSec = Integer.parseInt(String.valueOf(body.get("intervalSec")));
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        com.scv.posture.global.config.AppSystemTray.setReAlertConfig(enabled, intervalSec);
+        return ResponseEntity.ok(Map.of(
+                "status", "OK",
+                "enabled", com.scv.posture.global.config.AppSystemTray.isReAlertEnabled(),
+                "intervalSec", com.scv.posture.global.config.AppSystemTray.getReAlertIntervalSec()
+        ));
     }
 
     // # 팝업 알림 (트레이 배너) 즉시 테스트 발송
     @org.springframework.web.bind.annotation.PostMapping("/api/app/notify/test")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> testTrayNotification() {
-        com.scv.posture.global.config.AppSystemTray.showTestNotification();
-        return ResponseEntity.ok(Map.of("status", "OK"));
+        boolean shownDesktop = com.scv.posture.global.config.AppSystemTray.showTestNotification();
+        return ResponseEntity.ok(Map.of(
+                "status", "OK",
+                "mode", shownDesktop ? "desktop-banner" : "browser-fallback"
+        ));
     }
 
     // # 음성 알림 파일 탐색 API (외부 sounds/ 폴더 및 static/sounds/ 폴더 자동 탐색)

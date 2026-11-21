@@ -35,9 +35,11 @@ public class AppSystemTray {
     private static volatile boolean clientWindowHiddenOrUnfocused = false;
     private static volatile boolean wasBadPostureActive = false;
     private static volatile long undetectedSinceMs = 0L;
+    private static volatile long badPostureStartedMs = 0L;
     private static volatile long lastPostureAlertTime = 0L;
-    private static final long POSTURE_ALERT_COOLDOWN_MS = 20_000L; // 불량 지속 시 20초 주기 재알림
     private static final long UNDETECTED_BAD_RESET_MS = 5_000L; // 파이썬 5초 자리비움 타임아웃과 동기화
+    private static volatile boolean reAlertEnabled = true;
+    private static volatile int reAlertIntervalSec = 20; // 불량 자세 유지 시 재알림 주기 (5~300초)
     private static volatile boolean trayNotificationEnabled = true;
 
     public static void setTrayNotificationEnabled(boolean enabled) {
@@ -49,21 +51,49 @@ public class AppSystemTray {
         return trayNotificationEnabled;
     }
 
-    public static void showTestNotification() {
-        try {
-            if (!isInitialized) {
-                init();
-            }
-            if (trayIcon != null) {
-                trayIcon.displayMessage(
-                        "AlignCare 알림 테스트",
-                        "우측 하단 팝업 알림(트레이 배너)이 정상적으로 작동하고 있습니다.",
-                        TrayIcon.MessageType.INFO
-                );
-            }
-        } catch (Exception e) {
-            log.warn("[AppSystemTray] Failed to display test notification: {}", e.getMessage());
+    public static void setReAlertConfig(boolean enabled, int intervalSec) {
+        reAlertEnabled = enabled;
+        reAlertIntervalSec = Math.max(5, Math.min(300, intervalSec));
+        log.info("[AppSystemTray] Re-alert config updated: enabled={}, intervalSec={}", reAlertEnabled, reAlertIntervalSec);
+    }
+
+    public static boolean isReAlertEnabled() {
+        return reAlertEnabled;
+    }
+
+    public static int getReAlertIntervalSec() {
+        return reAlertIntervalSec;
+    }
+
+    public static boolean showTestNotification() {
+        boolean shown = DesktopToastBanner.show(
+                "AlignCare 알림 테스트",
+                "우측 하단 팝업 알림(트레이 배너)이 정상적으로 작동하고 있습니다.",
+                false,
+                4500
+        );
+        if (shown) {
+            return true;
         }
+        Thread fallbackThread = new Thread(() -> {
+            try {
+                if (!isInitialized) {
+                    init();
+                }
+                if (trayIcon != null) {
+                    trayIcon.displayMessage(
+                            "AlignCare 알림 테스트",
+                            "우측 하단 팝업 알림(트레이 배너)이 정상적으로 작동하고 있습니다.",
+                            TrayIcon.MessageType.INFO
+                    );
+                }
+            } catch (Exception e) {
+                log.warn("[AppSystemTray] Failed to display test notification: {}", e.getMessage());
+            }
+        }, "tray-test-fallback");
+        fallbackThread.setDaemon(true);
+        fallbackThread.start();
+        return false;
     }
 
     @jakarta.annotation.PostConstruct
@@ -113,6 +143,7 @@ public class AppSystemTray {
                 } else if ((now - undetectedSinceMs) >= UNDETECTED_BAD_RESET_MS) {
                     wasBadPostureActive = false;
                     undetectedSinceMs = 0L;
+                    badPostureStartedMs = 0L;
                 }
             }
             return;
@@ -121,45 +152,73 @@ public class AppSystemTray {
         if (!"BAD".equalsIgnoreCase(postureStatus) || !isConfirmedBad) {
             wasBadPostureActive = false;
             undetectedSinceMs = 0L;
+            badPostureStartedMs = 0L;
             return;
         }
 
         undetectedSinceMs = 0L;
         boolean isFirstBadTransition = !wasBadPostureActive;
-        boolean isCooldownElapsed = (now - lastPostureAlertTime) >= POSTURE_ALERT_COOLDOWN_MS;
+        long intervalMs = Math.max(5, reAlertIntervalSec) * 1000L;
+        boolean isReAlertDue = !isFirstBadTransition && reAlertEnabled && (now - lastPostureAlertTime) >= intervalMs;
 
-        if (!isFirstBadTransition && !isCooldownElapsed) {
+        if (!isFirstBadTransition && !isReAlertDue) {
             return;
         }
 
+        if (isFirstBadTransition) {
+            badPostureStartedMs = now;
+        }
         wasBadPostureActive = true;
         lastPostureAlertTime = now;
 
         String primaryType = extractPrimaryPostureType(postureTypes);
         String korLabel = formatKoreanPostureLabel(postureTypes);
+        long sustainedSec = isFirstBadTransition ? 0L : Math.max(reAlertIntervalSec, (now - badPostureStartedMs) / 1000L);
 
         // 1. 음성 알림 이벤트 브로드캐스트 (프론트엔드 오디오 플레이어 연동)
         try {
             com.scv.posture.global.common.RootController.broadcastEvent("posture-voice-alert", primaryType);
         } catch (Exception ignored) {}
 
+        // 1-2. 불량 자세 유지 주기 재알림 시 웹 UI 인앱 토스트 리마인더 브로드캐스트
+        if (!isFirstBadTransition) {
+            try {
+                com.scv.posture.global.common.RootController.broadcastEvent("posture-realert", korLabel + "|" + sustainedSec);
+            } catch (Exception ignored) {}
+        }
+
         // 2. 창이 최소화되어 있거나 다른 창에 가려진(백그라운드/비활성) 상태일 때만 윈도우 우측 하단 시스템 알림 표출
         if (trayNotificationEnabled && isWindowMinimizedOrCovered()) {
-            try {
-                if (!isInitialized) {
-                    init();
+            String title = isFirstBadTransition ? "AlignCare 자세 교정 알림" : "AlignCare 자세 교정 재알림";
+            String body = isFirstBadTransition
+                    ? "[" + korLabel + "] 불량 자세가 감지되었습니다.\n바른 자세로 교정해주세요!"
+                    : "[" + korLabel + "] 불량 자세가 " + formatKoreanDuration(sustainedSec) + "째 유지 중입니다.\n바른 자세로 교정해주세요!";
+            boolean shown = DesktopToastBanner.show(title, body, true, 4500);
+            if (!shown) {
+                try {
+                    if (!isInitialized) {
+                        init();
+                    }
+                    if (trayIcon != null) {
+                        trayIcon.displayMessage(title, body, TrayIcon.MessageType.WARNING);
+                    }
+                } catch (Exception e) {
+                    log.debug("[AppSystemTray] Failed to display posture tray notification: {}", e.getMessage());
                 }
-                if (trayIcon != null) {
-                    trayIcon.displayMessage(
-                            "AlignCare 자세 교정 알림",
-                            "[" + korLabel + "] 불량 자세가 감지되었습니다.\n바른 자세로 교정해주세요!",
-                            TrayIcon.MessageType.WARNING
-                    );
-                }
-            } catch (Exception e) {
-                log.debug("[AppSystemTray] Failed to display posture tray notification: {}", e.getMessage());
             }
         }
+    }
+
+    private static String formatKoreanDuration(long totalSec) {
+        if (totalSec < 60) {
+            return totalSec + "초";
+        }
+        long mins = totalSec / 60;
+        long secs = totalSec % 60;
+        if (secs == 0) {
+            return mins + "분";
+        }
+        return mins + "분 " + secs + "초";
     }
 
     private static String extractPrimaryPostureType(String postureTypes) {
@@ -393,13 +452,21 @@ public class AppSystemTray {
                 saveCurrentWindowState(hwnd);
                 User32.INSTANCE.ShowWindow(hwnd, WinUser.SW_HIDE);
                 log.info("[AppSystemTray] App window hidden to system tray.");
-                if (trayIcon != null && !trayNotificationShown) {
+                if (!trayNotificationShown) {
                     trayNotificationShown = true;
-                    trayIcon.displayMessage(
+                    boolean shown = DesktopToastBanner.show(
                             "AlignCare",
                             "시스템 트레이로 최소화되었습니다.\n작업표시줄 우측 트레이 아이콘을 클릭하면 다시 열립니다.",
-                            TrayIcon.MessageType.INFO
+                            false,
+                            4000
                     );
+                    if (!shown && trayIcon != null) {
+                        trayIcon.displayMessage(
+                                "AlignCare",
+                                "시스템 트레이로 최소화되었습니다.\n작업표시줄 우측 트레이 아이콘을 클릭하면 다시 열립니다.",
+                                TrayIcon.MessageType.INFO
+                        );
+                    }
                 }
                 return true;
             } else {
@@ -478,6 +545,7 @@ public class AppSystemTray {
         if (cachedAppHwnd != null && User32.INSTANCE.IsWindow(cachedAppHwnd)) {
             saveCurrentWindowState(cachedAppHwnd);
         }
+        DesktopToastBanner.dismiss();
         if (trayIcon != null && systemTray != null) {
             try {
                 systemTray.remove(trayIcon);
