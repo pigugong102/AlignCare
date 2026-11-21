@@ -5765,7 +5765,15 @@
                     showToast(`${currentUser.name}님 환영합니다!`);
                     return;
                 } catch (fbErr) {
-                    showToast(`Firebase 로그인 실패: ${fbErr.message}`, 'error');
+                    let msg = '아이디 또는 비밀번호가 올바르지 않습니다.';
+                    if (fbErr && (fbErr.code === 'auth/wrong-password' || fbErr.code === 'auth/invalid-credential')) {
+                        msg = '비밀번호가 올바르지 않습니다.';
+                    } else if (fbErr && fbErr.code === 'auth/user-not-found') {
+                        msg = '등록되지 않은 아이디 또는 이메일입니다.';
+                    } else if (fbErr && fbErr.message) {
+                        msg = fbErr.message;
+                    }
+                    showToast(msg, 'error');
                     return;
                 }
             }
@@ -5781,10 +5789,10 @@
                 const data = await res.json();
                 if (!res.ok) {
                     let errMsg = data.message || '아이디 또는 비밀번호가 올바르지 않습니다.';
-                    if (data.data && typeof data.data === 'object') {
-                        const firstKey = Object.keys(data.data)[0];
-                        if (firstKey && data.data[firstKey]) {
-                            errMsg = data.data[firstKey];
+                    if (data.data && typeof data.data === 'object' && !data.data.code) {
+                        const fieldKeys = Object.keys(data.data);
+                        if (fieldKeys.length > 0 && data.data[fieldKeys[0]]) {
+                            errMsg = data.data[fieldKeys[0]];
                         }
                     }
                     throw new Error(errMsg);
@@ -5881,10 +5889,10 @@
                 const data = await res.json();
                 if (!res.ok) {
                     let errMsg = data.message || '회원가입에 실패했습니다.';
-                    if (data.data && typeof data.data === 'object') {
-                        const firstKey = Object.keys(data.data)[0];
-                        if (firstKey && data.data[firstKey]) {
-                            errMsg = data.data[firstKey];
+                    if (data.data && typeof data.data === 'object' && !data.data.code) {
+                        const fieldKeys = Object.keys(data.data);
+                        if (fieldKeys.length > 0 && data.data[fieldKeys[0]]) {
+                            errMsg = data.data[fieldKeys[0]];
                         }
                     }
                     throw new Error(errMsg);
