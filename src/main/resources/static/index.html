@@ -1222,6 +1222,47 @@
                             </div>
                         </div>
 
+                        <!-- 4-2. 불량 자세 유지 시 알림 재전송 설정 -->
+                        <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <div>
+                                    <label class="text-xs font-semibold text-zinc-200 block">불량 자세 유지 시 알림 재전송</label>
+                                    <p class="text-[11px] text-zinc-400 mt-0.5">불량 자세가 계속 유지되면 설정한 주기마다 음성·팝업 알림을 다시 전송합니다.</p>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <span id="badgeReAlertVal" class="text-xs font-bold text-amber-400 font-mono">20초마다</span>
+                                    <label class="relative inline-flex items-center cursor-pointer select-none">
+                                        <input type="checkbox" id="cfgReAlertToggle" checked onchange="toggleReAlertEnable(this.checked)" class="sr-only peer">
+                                        <div class="w-9 h-5 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-600"></div>
+                                        <span id="labelReAlertToggle" class="ml-1.5 text-xs font-semibold text-amber-400 min-w-[32px]">켜짐</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div id="reAlertIntervalControls" class="space-y-2.5 transition-opacity">
+                                <div class="flex items-center gap-2">
+                                    <button type="button" onclick="adjustReAlertInterval(-5)" class="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold border border-zinc-700 flex items-center justify-center text-sm active:scale-95 transition-all">
+                                        <i class="fa-solid fa-minus text-xs"></i>
+                                    </button>
+                                    <div class="flex-1 bg-[#161a24] border border-zinc-700/80 rounded-lg py-1 px-3 flex items-center justify-center gap-1">
+                                        <input type="number" id="cfgReAlertIntervalSec" min="5" max="300" step="1" class="bg-transparent text-base font-bold text-amber-400 text-center w-20 outline-none" value="20" oninput="onReAlertIntervalInput(this.value)">
+                                        <span class="text-xs font-bold text-zinc-400">초</span>
+                                    </div>
+                                    <button type="button" onclick="adjustReAlertInterval(5)" class="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold border border-zinc-700 flex items-center justify-center text-sm active:scale-95 transition-all">
+                                        <i class="fa-solid fa-plus text-xs"></i>
+                                    </button>
+                                </div>
+
+                                <div class="grid grid-cols-5 gap-1.5">
+                                    <button type="button" onclick="setReAlertInterval(10)" class="preset-realert py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="10">10초</button>
+                                    <button type="button" onclick="setReAlertInterval(20)" class="preset-realert py-1 text-[11px] rounded-lg border border-amber-500/40 bg-amber-950/20 text-amber-300 transition-all font-semibold" data-val="20">20초</button>
+                                    <button type="button" onclick="setReAlertInterval(30)" class="preset-realert py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="30">30초</button>
+                                    <button type="button" onclick="setReAlertInterval(60)" class="preset-realert py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="60">60초</button>
+                                    <button type="button" onclick="setReAlertInterval(120)" class="preset-realert py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all" data-val="120">120초</button>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- 5. 비전 자세 교정 판정 강도 (Sensitivity: 강 / 중 / 약) -->
                         <div class="bg-[#0f1117] p-3.5 rounded-xl border border-zinc-800/80 space-y-2.5">
                             <div class="flex items-center justify-between">
@@ -4669,6 +4710,8 @@
         let isVoiceAlertEnabled = true;         // 음성 알림 On/Off
         let voiceAlertVolume = 80;              // 음성 알림 볼륨 (0~100)
         let isTrayNotificationEnabled = true;   // 우하단 팝업(트레이 배너) On/Off
+        let isReAlertEnabled = true;            // 불량 자세 유지 시 재알림 On/Off
+        let reAlertIntervalSec = 20;            // 불량 자세 유지 시 재알림 주기 (5~300초)
 
         function toggleVibrationEnable(checked) {
             isVibrationEnabled = Boolean(checked);
@@ -4736,7 +4779,7 @@
                 const toggle = document.getElementById('cfgVoiceToggle');
                 if (toggle) toggle.checked = true;
             }
-            showToast(`음성 안내 테스트 재생 중 (볼륨 ${voiceAlertVolume}%)...`);
+            showToast(`음성 안내 테스트를 재생합니다. (볼륨 ${voiceAlertVolume}%)`);
             playPostureVoiceAlert('TURTLE_NECK', true);
         }
 
@@ -4768,12 +4811,18 @@
                 showToast('우측 하단 팝업 알림이 꺼져 있습니다. 알림 스위치를 켠 후 테스트해주세요.', 'warning');
                 return;
             }
-            showToast('우측 하단 팝업 알림(트레이 배너) 테스트를 전송했습니다.');
+            let shownDesktopBanner = false;
             try {
-                await fetch('/api/app/notify/test', { method: 'POST' });
+                const res = await fetch('/api/app/notify/test', { method: 'POST' });
+                if (res.ok) {
+                    const data = await res.json().catch(() => null);
+                    shownDesktopBanner = Boolean(data && data.mode === 'desktop-banner');
+                }
             } catch (e) {}
 
-            if ('Notification' in window) {
+            showToast('우측 하단 팝업 알림(트레이 배너) 테스트를 표시했습니다.');
+
+            if (!shownDesktopBanner && 'Notification' in window) {
                 if (Notification.permission === 'granted') {
                     try {
                         new Notification('AlignCare 알림 테스트', {
@@ -4796,13 +4845,97 @@
             }
         }
 
+        function syncReAlertConfigToBackend() {
+            fetch('/api/app/config/realert', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    enabled: isReAlertEnabled,
+                    intervalSec: reAlertIntervalSec
+                })
+            }).catch(() => {});
+        }
+
+        function updateReAlertUI() {
+            const toggle = document.getElementById('cfgReAlertToggle');
+            if (toggle) toggle.checked = isReAlertEnabled;
+            const label = document.getElementById('labelReAlertToggle');
+            if (label) {
+                label.innerText = isReAlertEnabled ? '켜짐' : '꺼짐';
+                label.className = isReAlertEnabled
+                    ? 'ml-1.5 text-xs font-semibold text-amber-400 min-w-[32px]'
+                    : 'ml-1.5 text-xs font-semibold text-zinc-400 min-w-[32px]';
+            }
+            const badge = document.getElementById('badgeReAlertVal');
+            if (badge) {
+                badge.innerText = isReAlertEnabled ? `${reAlertIntervalSec}초마다` : '꺼짐 (1회만)';
+                badge.className = isReAlertEnabled
+                    ? 'text-xs font-bold text-amber-400 font-mono'
+                    : 'text-xs font-bold text-zinc-400 font-mono';
+            }
+            const controls = document.getElementById('reAlertIntervalControls');
+            if (controls) {
+                controls.classList.toggle('opacity-50', !isReAlertEnabled);
+                controls.classList.toggle('pointer-events-none', !isReAlertEnabled);
+            }
+            const input = document.getElementById('cfgReAlertIntervalSec');
+            if (input && parseInt(input.value, 10) !== reAlertIntervalSec) {
+                input.value = reAlertIntervalSec;
+            }
+            document.querySelectorAll('.preset-realert').forEach(btn => {
+                const bVal = parseInt(btn.getAttribute('data-val'), 10);
+                if (bVal === reAlertIntervalSec) {
+                    btn.className = 'preset-realert py-1 text-[11px] rounded-lg border border-amber-500/40 bg-amber-950/20 text-amber-300 transition-all font-semibold';
+                } else {
+                    btn.className = 'preset-realert py-1 text-[11px] rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all';
+                }
+            });
+        }
+
+        function toggleReAlertEnable(checked) {
+            isReAlertEnabled = Boolean(checked);
+            updateReAlertUI();
+            saveAlertPreferences();
+            syncReAlertConfigToBackend();
+            showToast(
+                isReAlertEnabled
+                    ? `불량 자세 유지 시 ${reAlertIntervalSec}초마다 알림을 재전송합니다.`
+                    : '불량 자세 유지 시 재알림이 꺼졌습니다. (최초 1회만 알림)'
+            );
+        }
+
+        function setReAlertInterval(val) {
+            const parsed = parseInt(val, 10);
+            reAlertIntervalSec = Math.max(5, Math.min(300, isNaN(parsed) ? 20 : parsed));
+            const input = document.getElementById('cfgReAlertIntervalSec');
+            if (input) input.value = reAlertIntervalSec;
+            updateReAlertUI();
+            saveAlertPreferences();
+            syncReAlertConfigToBackend();
+        }
+
+        function adjustReAlertInterval(delta) {
+            setReAlertInterval(reAlertIntervalSec + delta);
+        }
+
+        function onReAlertIntervalInput(val) {
+            const parsed = parseInt(val, 10);
+            if (isNaN(parsed)) return;
+            reAlertIntervalSec = Math.max(5, Math.min(300, parsed));
+            updateReAlertUI();
+            saveAlertPreferences();
+            syncReAlertConfigToBackend();
+        }
+
         function saveAlertPreferences() {
             const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
             const prefs = {
                 isVibrationEnabled,
                 isVoiceAlertEnabled,
                 voiceAlertVolume,
-                isTrayNotificationEnabled
+                isTrayNotificationEnabled,
+                isReAlertEnabled,
+                reAlertIntervalSec
             };
             localStorage.setItem(`aligncare_alert_prefs_${uid}`, JSON.stringify(prefs));
             localStorage.setItem('aligncare_alert_prefs', JSON.stringify(prefs));
@@ -4820,6 +4953,8 @@
                 if (typeof prefs.isVoiceAlertEnabled === 'boolean') isVoiceAlertEnabled = prefs.isVoiceAlertEnabled;
                 if (typeof prefs.voiceAlertVolume === 'number') voiceAlertVolume = Math.max(0, Math.min(100, prefs.voiceAlertVolume));
                 if (typeof prefs.isTrayNotificationEnabled === 'boolean') isTrayNotificationEnabled = prefs.isTrayNotificationEnabled;
+                if (typeof prefs.isReAlertEnabled === 'boolean') isReAlertEnabled = prefs.isReAlertEnabled;
+                if (typeof prefs.reAlertIntervalSec === 'number') reAlertIntervalSec = Math.max(5, Math.min(300, Math.round(prefs.reAlertIntervalSec)));
             }
 
             // UI 엘리먼트 상태 동기화
@@ -4852,11 +4987,17 @@
                 trayLabel.className = isTrayNotificationEnabled ? 'ml-1.5 text-xs font-semibold text-purple-400 min-w-[32px]' : 'ml-1.5 text-xs font-semibold text-zinc-400 min-w-[32px]';
             }
 
+            updateReAlertUI();
+
             // 백엔드 SystemTray에 설정 동기화
             fetch('/api/app/config/tray-notification', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ enabled: isTrayNotificationEnabled })
+                body: JSON.stringify({
+                    enabled: isTrayNotificationEnabled,
+                    reAlertEnabled: isReAlertEnabled,
+                    reAlertIntervalSec: reAlertIntervalSec
+                })
             }).catch(() => {});
         }
 
@@ -4923,12 +5064,17 @@
             const durVal = Math.max(1, Math.min(60, isNaN(rawDur) ? 3 : rawDur));
             const rawVib = parseInt(document.getElementById('cfgVibrationLevel')?.value || appliedUserConfig.defaultVibrationLevel || 3, 10);
             const vibLv = Math.max(1, Math.min(5, isNaN(rawVib) ? 3 : rawVib));
+            const rawReAlert = parseInt(document.getElementById('cfgReAlertIntervalSec')?.value || reAlertIntervalSec || 20, 10);
+            reAlertIntervalSec = Math.max(5, Math.min(300, isNaN(rawReAlert) ? 20 : rawReAlert));
 
             if (document.getElementById('cfgDurationSec')) document.getElementById('cfgDurationSec').value = durVal;
             if (document.getElementById('cfgVibrationLevel')) document.getElementById('cfgVibrationLevel').value = vibLv;
             if (document.getElementById('cfgSensitivity')) document.getElementById('cfgSensitivity').value = sens;
+            if (document.getElementById('cfgReAlertIntervalSec')) document.getElementById('cfgReAlertIntervalSec').value = reAlertIntervalSec;
             updateAllConfigHighlights();
+            updateReAlertUI();
             saveAlertPreferences();
+            syncReAlertConfigToBackend();
 
             appliedUserConfig = {
                 pitchThreshold: pitchVal,
@@ -4983,6 +5129,8 @@
             isVoiceAlertEnabled = true;
             voiceAlertVolume = 80;
             isTrayNotificationEnabled = true;
+            isReAlertEnabled = true;
+            reAlertIntervalSec = 20;
             saveAlertPreferences();
             loadAlertPreferences();
 
@@ -5579,9 +5727,6 @@
                 currentVoiceAudio = new Audio(data.url);
                 currentVoiceAudio.volume = Math.max(0, Math.min(1, vol / 100.0));
                 await currentVoiceAudio.play();
-                if (isTest) {
-                    showToast(`음성 파일 재생: ${data.filename || 'alert'} (볼륨 ${vol}%)`);
-                }
             } catch (e) {
                 if (isTest) {
                     showToast('음성 파일 재생에 실패했습니다.', 'error');
@@ -5629,6 +5774,17 @@
                 appEventsSource = sse;
                 sse.addEventListener('posture-voice-alert', (ev) => {
                     playPostureVoiceAlert(ev.data || 'TURTLE_NECK');
+                });
+                sse.addEventListener('posture-realert', (ev) => {
+                    const parts = String(ev.data || '자세 불량|20').split('|');
+                    const korLabel = parts[0] || '자세 불량';
+                    const sec = Math.max(5, parseInt(parts[1] || String(reAlertIntervalSec), 10) || reAlertIntervalSec);
+                    const durLabel = sec < 60
+                        ? `${sec}초`
+                        : (sec % 60 === 0 ? `${Math.floor(sec / 60)}분` : `${Math.floor(sec / 60)}분 ${sec % 60}초`);
+                    if (!document.hidden) {
+                        showToast(`[${korLabel}] 불량 자세가 ${durLabel}째 유지 중입니다. 자세를 교정해주세요!`, 'warning');
+                    }
                 });
                 sse.addEventListener('show-close-modal', () => {
                     isDesktopAppMode = true;
