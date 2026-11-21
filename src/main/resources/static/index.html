@@ -86,15 +86,6 @@
         .mirror-video {
             transform: scaleX(-1);
         }
-        /* # 상태별 영상 테두리 (기본 초록 테두리 제거) */
-        .warning-border {
-            box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.85);
-            border-color: rgba(249, 115, 22, 0.9) !important;
-        }
-        .alert-border {
-            box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.9);
-            border-color: rgba(239, 68, 68, 0.95) !important;
-        }
         input[type="range"] {
             accent-color: #3b82f6;
         }
@@ -3294,8 +3285,8 @@
                 isBackBent ? (latestVisionRawIssues.length > 0 || latestVisionProtruded) : (nonPitchRawIssues.length > 0)
             );
 
-            // 센서 자체 굽힘 지속 시간 측정 (카메라 이슈는 파이썬 PostureStateBuffer에서 이미 durationSec 버퍼링 완료)
-            if (isBackBent) {
+            // 센서 단독 모드일 때만 센서 자체 굽힘 지속 시간 측정 (카메라 활성 시에는 파이썬 교차검증 결과만 사용)
+            if (!visionActive && isBackBent) {
                 goodPostureStreakCount = 0;
                 badPostureDurationCount++;
                 if (badPostureStartTime === 0) {
@@ -3306,9 +3297,10 @@
                 badPostureStartTime = 0;
             }
 
-            if (isBackBent || hasVisionRaw || hasVisionConfirmed) {
-                if (isBackBent) {
-                    currentPostureType = (visionActive && latestCrossVerifiedPosture === 'BENT_BACK') ? 'BENT_BACK' : 'TURTLE_NECK';
+            const isBadPostureNow = visionActive ? (hasVisionRaw || hasVisionConfirmed) : isBackBent;
+            if (isBadPostureNow) {
+                if (visionActive) {
+                    currentPostureType = (latestCrossVerifiedPosture === 'BENT_BACK') ? 'BENT_BACK' : 'TURTLE_NECK';
                 } else {
                     currentPostureType = 'TURTLE_NECK';
                 }
@@ -3324,9 +3316,9 @@
 
             const prevVibration = currentVibration;
             const elapsedSensorBadMs = (badPostureStartTime > 0) ? (nowEvalMs - badPostureStartTime) : 0;
-            const isSensorVibrationReady = isBackBent && (badPostureStartTime > 0) && (elapsedSensorBadMs >= (durationSec * 1000));
+            const isSensorVibrationReady = !visionActive && isBackBent && (badPostureStartTime > 0) && (elapsedSensorBadMs >= (durationSec * 1000));
             const isVisionVibrationReady = hasVisionConfirmed;
-            currentVibration = isSensorVibrationReady || isVisionVibrationReady;
+            currentVibration = visionActive ? isVisionVibrationReady : isSensorVibrationReady;
             if (currentStatus === 'GOOD' && !currentVibration) {
                 hasVoiceAlertedInCurrentBadEpisode = false;
             }
@@ -3695,13 +3687,6 @@
 
             if (container) {
                 container.classList.remove('good-border', 'warning-border', 'alert-border');
-                if (currentStatus === 'BAD') {
-                    if (currentVibration) {
-                        container.classList.add('alert-border');
-                    } else {
-                        container.classList.add('warning-border');
-                    }
-                }
             }
         }
 

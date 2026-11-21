@@ -531,16 +531,19 @@ class PostureAnalyzer:
                         self.latest_vision_protruded = False
                         self.latest_cross_verified_posture = 'NORMAL'
                     else:
-                        # 센서에서 전방 굴곡(임계치 이상)이 감지된 경우, 카메라 지표와 교차검증하여 거북목과 상체(허리) 굽힘을 독립/동시 판정
+                        # 센서에서 전방 굴곡(임계치 이상)이 감지되었더라도, 카메라(비전)에서도 실제로
+                        # 허리 굽힘 또는 거북목이 감지된 경우에만 불량으로 판정 (센서 단독 변화 오판 방지)
                         self.latest_vision_protruded = bool(is_vision_protruded)
                         if is_vision_trunk:
                             raw_detected.append('trunk_flexion')
-                        if is_vision_neck or not is_vision_trunk:
+                        if is_vision_neck:
                             raw_detected.append('turtle_neck')
                         if 'turtle_neck' in raw_detected:
                             self.latest_cross_verified_posture = 'TURTLE_NECK'
-                        else:
+                        elif 'trunk_flexion' in raw_detected:
                             self.latest_cross_verified_posture = 'BENT_BACK'
+                        else:
+                            self.latest_cross_verified_posture = 'NORMAL'
                 else:
                     # 센서 미연결 시 비전 단독 4대 지표 판정 수행 (미세 노이즈 오판 방지를 위해 거북목 단독 임계치 마진 보강)
                     self.latest_vision_protruded = bool(is_vision_protruded)
