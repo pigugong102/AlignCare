@@ -68,7 +68,7 @@ public class AppSystemTray {
     public static boolean showTestNotification() {
         boolean shown = DesktopToastBanner.show(
                 "AlignCare 알림 테스트",
-                "우측 하단 팝업 알림(트레이 배너)이 정상적으로 작동하고 있습니다.",
+                "우측 하단 팝업 알림(트레이 배너)이\n정상적으로 작동하고 있습니다.",
                 false,
                 4500
         );
@@ -83,7 +83,7 @@ public class AppSystemTray {
                 if (trayIcon != null) {
                     trayIcon.displayMessage(
                             "AlignCare 알림 테스트",
-                            "우측 하단 팝업 알림(트레이 배너)이 정상적으로 작동하고 있습니다.",
+                            "우측 하단 팝업 알림(트레이 배너)이\n정상적으로 작동하고 있습니다.",
                             TrayIcon.MessageType.INFO
                     );
                 }

@@ -5727,9 +5727,6 @@
                 currentVoiceAudio = new Audio(data.url);
                 currentVoiceAudio.volume = Math.max(0, Math.min(1, vol / 100.0));
                 await currentVoiceAudio.play();
-                if (isTest) {
-                    showToast(`음성 파일 재생: ${data.filename || 'alert'} (볼륨 ${vol}%)`);
-                }
             } catch (e) {
                 if (isTest) {
                     showToast('음성 파일 재생에 실패했습니다.', 'error');

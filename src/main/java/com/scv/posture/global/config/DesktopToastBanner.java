@@ -95,8 +95,6 @@ public final class DesktopToastBanner {
         Color titleColor = new Color(248, 250, 252);
         Color bodyColor = new Color(203, 213, 225);
 
-        String[] lines = safeSplitLines(message);
-
         JPanel root = new JPanel() {
             @Override
             protected void paintComponent(Graphics g) {
@@ -144,15 +142,16 @@ public final class DesktopToastBanner {
                 FontMetrics titleFm = g2.getFontMetrics();
                 g2.drawString(clipText(title, titleFm, maxTextWidth), textX, 29);
 
-                // Message (up to 2 lines)
+                // Message (auto-wrapped up to 2 lines)
                 g2.setColor(bodyColor);
                 g2.setFont(new Font("Malgun Gothic", Font.PLAIN, 12));
                 FontMetrics bodyFm = g2.getFontMetrics();
-                if (lines.length > 0 && !lines[0].isEmpty()) {
-                    g2.drawString(clipText(lines[0], bodyFm, maxTextWidth), textX, 51);
+                java.util.List<String> wrappedLines = wrapLines(message, bodyFm, maxTextWidth, 2);
+                if (!wrappedLines.isEmpty() && !wrappedLines.get(0).isEmpty()) {
+                    g2.drawString(wrappedLines.get(0), textX, 51);
                 }
-                if (lines.length > 1 && !lines[1].isEmpty()) {
-                    g2.drawString(clipText(lines[1], bodyFm, maxTextWidth), textX, 70);
+                if (wrappedLines.size() > 1 && !wrappedLines.get(1).isEmpty()) {
+                    g2.drawString(wrappedLines.get(1), textX, 70);
                 }
 
                 g2.dispose();
@@ -162,20 +161,33 @@ public final class DesktopToastBanner {
         root.setOpaque(false);
         root.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
-        JLabel closeBtn = new JLabel("\u2715", SwingConstants.CENTER);
+        final boolean[] closeHovered = {false};
+        JPanel closeBtn = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(closeHovered[0] ? titleColor : new Color(148, 163, 184));
+                g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.drawLine(6, 6, 15, 15);
+                g2.drawLine(15, 6, 6, 15);
+                g2.dispose();
+            }
+        };
         closeBtn.setBounds(BANNER_WIDTH - 30, 8, 22, 22);
-        closeBtn.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        closeBtn.setForeground(new Color(148, 163, 184));
+        closeBtn.setOpaque(false);
         closeBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         closeBtn.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseEntered(MouseEvent e) {
-                closeBtn.setForeground(titleColor);
+                closeHovered[0] = true;
+                closeBtn.repaint();
             }
 
             @Override
             public void mouseExited(MouseEvent e) {
-                closeBtn.setForeground(new Color(148, 163, 184));
+                closeHovered[0] = false;
+                closeBtn.repaint();
             }
 
             @Override
@@ -235,16 +247,50 @@ public final class DesktopToastBanner {
         progressTimer.start();
     }
 
-    private static String[] safeSplitLines(String message) {
-        String[] raw = message.replace("\r\n", "\n").replace('\r', '\n').split("\n");
-        if (raw.length <= 2) {
-            return raw;
+    private static java.util.List<String> wrapLines(String message, FontMetrics fm, int maxWidth, int maxLines) {
+        java.util.List<String> result = new java.util.ArrayList<>();
+        if (message == null || message.isEmpty() || maxLines <= 0) {
+            return result;
         }
-        StringBuilder second = new StringBuilder(raw[1]);
-        for (int i = 2; i < raw.length; i++) {
-            second.append(' ').append(raw[i]);
+        String[] paragraphs = message.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+        for (int pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+            String remaining = paragraphs[pIdx].trim();
+            if (remaining.isEmpty()) {
+                continue;
+            }
+            while (!remaining.isEmpty()) {
+                if (result.size() == maxLines - 1) {
+                    StringBuilder finalLine = new StringBuilder(remaining);
+                    for (int k = pIdx + 1; k < paragraphs.length; k++) {
+                        String nextPara = paragraphs[k].trim();
+                        if (!nextPara.isEmpty()) {
+                            finalLine.append(' ').append(nextPara);
+                        }
+                    }
+                    result.add(clipText(finalLine.toString(), fm, maxWidth));
+                    return result;
+                }
+                if (fm.stringWidth(remaining) <= maxWidth) {
+                    result.add(remaining);
+                    break;
+                }
+                int fitIdx = 0;
+                int lastSpaceIdx = -1;
+                for (int i = 1; i <= remaining.length(); i++) {
+                    if (fm.stringWidth(remaining.substring(0, i)) > maxWidth) {
+                        break;
+                    }
+                    fitIdx = i;
+                    if (remaining.charAt(i - 1) == ' ') {
+                        lastSpaceIdx = i - 1;
+                    }
+                }
+                int breakIdx = (lastSpaceIdx > 0) ? lastSpaceIdx : Math.max(1, fitIdx);
+                result.add(remaining.substring(0, breakIdx).trim());
+                remaining = remaining.substring(breakIdx).trim();
+            }
         }
-        return new String[]{raw[0], second.toString()};
+        return result;
     }
 
     private static String clipText(String text, FontMetrics fm, int maxWidth) {
