@@ -48,7 +48,7 @@
 // ===================================================================================
 // 1. 하드웨어 핀 및 상수 정의
 // ===================================================================================
-#define SEND_INTERVAL_MS        200   // 평상시 데이터 송신 주기: 200ms (5Hz, 저전력 고효율 전송)
+#define SEND_INTERVAL_MS        100   // 평상시 데이터 송신 주기: 100ms (10Hz, 실시간 고반응 각도 전송)
 #define VIB_ON_DURATION_MS      700   // 1구간: 진동 출력 구간 (0.7초 "징—", 모터 ON / 센서 Hold)
 #define VIB_STABILIZE_MS        350   // 2구간: 안정화 휴지 구간 (0.35초 "쉬고", 모터 OFF / 잔진동 완전 감쇄)
 #define VIB_KICKSTART_MS        60    // 초기 기동 부스트 (첫 60ms 동안 최대 출력 255로 모터 정지 마찰력 극복)
@@ -242,9 +242,34 @@ void recoverBno055IfFrozen() {
 }
 
 bool readValidPitchFromBno(float &outPitch) {
+    // [1순위] BNO055 9축 센서 퓨전 중력 가속도 벡터 (Bosch 온보드 DSP 실시간 퓨전)
+    // - 오일러 각의 30도 고착 버그 및 짐벌락/축 간섭을 완벽히 배제
+    // - 센서를 90도 꺾으면 중력 벡터의 전후 변화가 선형 삼각함수로 정확하게 90.0도까지 도출됨
+    imu::Vector<3> grav = bno.getVector(Adafruit_BNO055::VECTOR_GRAVITY);
+    float gx = grav.x();
+    float gy = grav.y();
+    float gz = grav.z();
+
+    if (!isnan(gx) && !isnan(gy) && !isnan(gz) &&
+        (abs(gx) > 0.1f || abs(gy) > 0.1f || abs(gz) > 0.1f)) {
+
+        // 목 뒤 세로 착용(C7) 및 책상 수평 테스트 상태 모두에서 실시간 3D 전후 경사각 계산:
+        float pitchZ = atan2(gz, sqrt(gx * gx + gy * gy)) * (180.0f / M_PI);
+        float pitchY = atan2(gy, sqrt(gx * gx + gz * gz)) * (180.0f / M_PI);
+        float pitchX = atan2(gx, sqrt(gy * gy + gz * gz)) * (180.0f / M_PI);
+
+        // 사용자가 센서를 손으로 꺾을 때 가장 크게 꺾이는 주 축을 선택하여 90도까지 정밀 추종
+        float mainPitch = pitchZ;
+        if (abs(pitchY) > abs(mainPitch)) mainPitch = pitchY;
+        if (abs(pitchX) > abs(mainPitch)) mainPitch = pitchX;
+
+        outPitch = mainPitch;
+        return true;
+    }
+
+    // [2순위 폴백] 중력 벡터 이상 시 오일러 각 판독
     sensors_event_t event;
     bno.getEvent(&event, Adafruit_BNO055::VECTOR_EULER);
-    // BNO055 오일러 각: x=Heading, y=Roll, z=Pitch
     float rawX = event.orientation.x;
     float rawY = event.orientation.y;
     float rawZ = event.orientation.z;
@@ -254,7 +279,9 @@ bool readValidPitchFromBno(float &outPitch) {
         return false;
     }
 
-    outPitch = (abs(rawZ) > abs(rawY)) ? rawZ : rawY;
+    float eulerPitch = rawZ;
+    if (abs(rawY) > abs(eulerPitch)) eulerPitch = rawY;
+    outPitch = eulerPitch;
     return true;
 }
 
@@ -452,17 +479,33 @@ int readBatteryPercentage() {
 #endif
 }
 
-float applyMovingAverageFilter(float newPitch) {
-    pitchBuffer[filterIndex] = newPitch;
+float emaFilteredPitch = 0.0f;
+bool emaFilterInitialized = false;
+
+float applyAdaptivePitchFilter(float newPitch) {
+    if (!emaFilterInitialized) {
+        emaFilteredPitch = newPitch;
+        emaFilterInitialized = true;
+        for (int i = 0; i < FILTER_WINDOW_SIZE; i++) pitchBuffer[i] = newPitch;
+        return emaFilteredPitch;
+    }
+
+    float diff = abs(newPitch - emaFilteredPitch);
+    // [적응형 동적 가중치 - 지연 없는 즉각 반응]
+    // - 빠르게 센서를 꺾을 때 (diff >= 3.0°): alpha = 0.85로 0.1초 만에 즉각 90도까지 추종
+    // - 정지 상태/미세 움직임 (diff < 1.5°): alpha = 0.30으로 잔류 진동/I2C 노이즈 매끄럽게 흡수
+    float alpha = (diff >= 3.5f) ? 0.85f : ((diff >= 1.5f) ? 0.55f : 0.30f);
+    emaFilteredPitch = (alpha * newPitch) + ((1.0f - alpha) * emaFilteredPitch);
+
+    pitchBuffer[filterIndex] = emaFilteredPitch;
     filterIndex = (filterIndex + 1) % FILTER_WINDOW_SIZE;
     if (filterIndex == 0) bufferFilled = true;
 
-    int count = bufferFilled ? FILTER_WINDOW_SIZE : filterIndex;
-    float sum = 0.0f;
-    for (int i = 0; i < count; i++) {
-        sum += pitchBuffer[i];
-    }
-    return (sum / count);
+    return emaFilteredPitch;
+}
+
+float applyMovingAverageFilter(float newPitch) {
+    return applyAdaptivePitchFilter(newPitch);
 }
 
 // 1.5초 대기 후 5초간 영점 보정 시작 트리거
@@ -575,6 +618,7 @@ void sampleAndSendCleanPosture(unsigned long currentMillis) {
         if (validCount > 0) {
             bnoZeroFreezeCount = 0;
             float avgCleanPitch = validSum / validCount;
+            emaFilteredPitch = avgCleanPitch;
             for (int i = 0; i < FILTER_WINDOW_SIZE; i++) {
                 pitchBuffer[i] = avgCleanPitch;
             }

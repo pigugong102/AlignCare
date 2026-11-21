@@ -2888,20 +2888,9 @@
                 return;
             }
 
-            let isBleAvailable = true;
-            if (typeof navigator.bluetooth.getAvailability === 'function') {
-                try {
-                    isBleAvailable = await navigator.bluetooth.getAvailability();
-                } catch (availErr) {
-                    console.warn('블루투스 가용성 확인 실패:', availErr);
-                }
-            }
-
-            if (!isBleAvailable) {
-                showToast('이 컴퓨터에서 블루투스가 꺼져 있거나 어댑터를 찾을 수 없습니다. 윈도우 블루투스를 켜주세요.', 'error');
-                return;
-            }
-
+            // [블루투스 상태 감지 개선]
+            // 앱 실행 이후 윈도우 블루투스를 켰을 때 getAvailability() 캐시 버그로 인해 사전 차단되던 문제 해결:
+            // requestDevice()를 직접 호출하여 윈도우 블루투스 스택을 활성화합니다.
             isBleConnecting = true;
             const btBtnText = document.getElementById('btBtnText');
 
@@ -3016,9 +3005,16 @@
                 setTimeout(() => sendSerialCommand(`SET:LVL:${initVibLevel}`), 300);
             } catch (bleErr) {
                 setBluetoothConnectedUI(false);
-                if (bleErr && bleErr.name !== 'NotFoundError' && bleErr.name !== 'SecurityError') {
+                const errMsg = String(bleErr?.message || '');
+                const errName = bleErr?.name || '';
+
+                if (errName === 'NotFoundError' && (errMsg.includes('adapter') || errMsg.includes('not available') || errMsg.includes('disabled') || errMsg.includes('turned off') || errMsg.includes('not supported'))) {
+                    showToast('이 컴퓨터의 블루투스가 꺼져 있습니다. 윈도우 설정에서 블루투스를 켠 뒤 다시 시도해주세요.', 'error');
+                } else if (errName === 'NotFoundError') {
+                    console.log('블루투스 기기 선택이 취소되었습니다.');
+                } else if (errName !== 'SecurityError') {
                     console.error('BLE 연결 오류:', bleErr);
-                    showToast('블루투스 연결 실패: ' + bleErr.message, 'error');
+                    showToast('블루투스 연결 실패: ' + errMsg, 'error');
                 }
             } finally {
                 isBleConnecting = false;
@@ -6495,6 +6491,13 @@
         }
 
         window.addEventListener('DOMContentLoaded', async () => {
+            if ('bluetooth' in navigator && typeof navigator.bluetooth.addEventListener === 'function') {
+                try {
+                    navigator.bluetooth.addEventListener('availabilitychanged', (e) => {
+                        console.log('[WebBluetooth] 어댑터 가용 상태 실시간 변경:', e.value);
+                    });
+                } catch (e) {}
+            }
             initTheme();
             initCloseActionPref();
             detectEnvironment();
