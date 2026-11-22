@@ -101,6 +101,15 @@ bool hasValidCleanSample = false;
 float zeroOffsetAngle = 0.0f;        // 확정된 영점 오프셋 각도
 float lastCleanFilteredPitch = 0.0f; // 진동 중 Hold 및 글리치 방어에 사용할 마지막 클린 필터 각도
 
+// 3차원 기준 중력 벡터 (초기 자세 및 TARE 시 자동 영점 캡처)
+float refGravityX = 0.0f;
+float refGravityY = 0.0f;
+float refGravityZ = 0.0f;
+bool hasRefGravity = false;
+float calibAccumGravX = 0.0f;
+float calibAccumGravY = 0.0f;
+float calibAccumGravZ = 0.0f;
+
 // 2단계 영점 보정 상태 머신 (1.5초 대기 -> 5초간 평균 측정)
 enum CalibPhase {
     CALIB_IDLE,       // 대기 상태 (일반 모니터링)
@@ -242,47 +251,65 @@ void recoverBno055IfFrozen() {
 }
 
 bool readValidPitchFromBno(float &outPitch) {
-    // [1순위] BNO055 9축 센서 퓨전 중력 가속도 벡터 (Bosch 온보드 DSP 실시간 퓨전)
-    // - 오일러 각의 30도 고착 버그 및 짐벌락/축 간섭을 완벽히 배제
-    // - 센서를 90도 꺾으면 중력 벡터의 전후 변화가 선형 삼각함수로 정확하게 90.0도까지 도출됨
+    // [1순위] BNO055 9축 센서 퓨전 중력 가속도 벡터 (Bosch 온보드 DSP 퓨전)
+    // 3차원 공간 벡터 내적(Dot Product)을 통해 30도에서 100도로 튀는 축 스위칭 버그를 원천 차단
     imu::Vector<3> grav = bno.getVector(Adafruit_BNO055::VECTOR_GRAVITY);
     float gx = grav.x();
     float gy = grav.y();
     float gz = grav.z();
 
     if (!isnan(gx) && !isnan(gy) && !isnan(gz) &&
-        (abs(gx) > 0.1f || abs(gy) > 0.1f || abs(gz) > 0.1f)) {
+        (abs(gx) > 0.05f || abs(gy) > 0.05f || abs(gz) > 0.05f)) {
 
-        // 목 뒤 세로 착용(C7) 및 책상 수평 테스트 상태 모두에서 실시간 3D 전후 경사각 계산:
-        float pitchZ = atan2(gz, sqrt(gx * gx + gy * gy)) * (180.0f / M_PI);
-        float pitchY = atan2(gy, sqrt(gx * gx + gz * gz)) * (180.0f / M_PI);
-        float pitchX = atan2(gx, sqrt(gy * gy + gz * gz)) * (180.0f / M_PI);
+        float currentLen = sqrt(gx * gx + gy * gy + gz * gz);
+        if (currentLen > 0.1f) {
+            float ux = gx / currentLen;
+            float uy = gy / currentLen;
+            float uz = gz / currentLen;
 
-        // 사용자가 센서를 손으로 꺾을 때 가장 크게 꺾이는 주 축을 선택하여 90도까지 정밀 추종
-        float mainPitch = pitchZ;
-        if (abs(pitchY) > abs(mainPitch)) mainPitch = pitchY;
-        if (abs(pitchX) > abs(mainPitch)) mainPitch = pitchX;
+            // 부팅 시 첫 유효 벡터를 기준 자세 벡터(0.0도 기준점)로 자동 저장
+            if (!hasRefGravity) {
+                refGravityX = ux;
+                refGravityY = uy;
+                refGravityZ = uz;
+                hasRefGravity = true;
+            }
 
-        outPitch = mainPitch;
+            // [핵심] 3차원 기준 벡터 대비 꺾인 각도 (Space Tilt Angle)
+            // - 두 3차원 벡터 사이의 내적을 취하므로, 어느 방향으로 센서를 꺾든
+            //   0° -> 10° -> 20° -> 30° -> 45° -> 60° -> 90°까지 절대 튀지 않고 매끄럽게 단조 증가
+            float dot = (refGravityX * ux) + (refGravityY * uy) + (refGravityZ * uz);
+            dot = constrain(dot, -1.0f, 1.0f);
+            float tiltDeg = acos(dot) * (180.0f / M_PI);
+
+            // 전후 방향 판별 부호 (앞으로 숙임: +, 뒤로 젖힘: -)
+            float diffZ = uz - refGravityZ;
+            float diffY = uy - refGravityY;
+            float sign = 1.0f;
+            if (tiltDeg >= 1.5f) {
+                if (abs(diffZ) > abs(diffY)) {
+                    sign = (diffZ >= 0.0f) ? 1.0f : -1.0f;
+                } else {
+                    sign = (diffY >= 0.0f) ? 1.0f : -1.0f;
+                }
+            }
+
+            outPitch = tiltDeg * sign;
+            return true;
+        }
+    }
+
+    // [2순위 폴백] 쿼터니언 기반 표준 피치
+    imu::Quaternion q = bno.getQuat();
+    if (!isnan(q.w()) && !isnan(q.x()) && !isnan(q.y()) && !isnan(q.z()) &&
+        (q.w() != 0.0f || q.x() != 0.0f || q.y() != 0.0f || q.z() != 0.0f)) {
+        double sinp = 2.0 * (q.w() * q.y() - q.z() * q.x());
+        double pitch = (abs(sinp) >= 1.0) ? copysign(90.0, sinp) : asin(sinp) * (180.0 / M_PI);
+        outPitch = (float)pitch;
         return true;
     }
 
-    // [2순위 폴백] 중력 벡터 이상 시 오일러 각 판독
-    sensors_event_t event;
-    bno.getEvent(&event, Adafruit_BNO055::VECTOR_EULER);
-    float rawX = event.orientation.x;
-    float rawY = event.orientation.y;
-    float rawZ = event.orientation.z;
-
-    if (isnan(rawX) || isnan(rawY) || isnan(rawZ) ||
-        (rawX == 0.0f && rawY == 0.0f && rawZ == 0.0f)) {
-        return false;
-    }
-
-    float eulerPitch = rawZ;
-    if (abs(rawY) > abs(eulerPitch)) eulerPitch = rawY;
-    outPitch = eulerPitch;
-    return true;
+    return false;
 }
 
 float smoothedBatteryVoltage = 0.0f;
@@ -517,6 +544,9 @@ void triggerZeroCalibration() {
     calibPhaseStartTime = millis();
     calibAccumulatedAngle = 0.0f;
     calibSampleCount = 0;
+    calibAccumGravX = 0.0f;
+    calibAccumGravY = 0.0f;
+    calibAccumGravZ = 0.0f;
     Serial.println("\n[영점보정] 요청 수신: 1.5초간 바른 자세를 준비하세요...");
 }
 
@@ -583,6 +613,10 @@ void parseCommand(String cmd) {
         calibPhase = CALIB_IDLE;
         calibAccumulatedAngle = 0.0f;
         calibSampleCount = 0;
+        calibAccumGravX = 0.0f;
+        calibAccumGravY = 0.0f;
+        calibAccumGravZ = 0.0f;
+        hasRefGravity = false; // 새로운 자세 기준 벡터 자동 재캡처
         zeroOffsetAngle = 0.0f;
         restartBleAdvertisingSafely();
         Serial.println("[영점초기화] 측정 중지 및 영점 초기화 완료 (진동 즉시 정지 및 BLE 광고 갱신)");
@@ -679,10 +713,25 @@ void sampleAndSendCleanPosture(unsigned long currentMillis) {
         calibAccumulatedAngle += filteredPitch;
         calibSampleCount++;
 
+        // 5초 영점 측정 구간 중력 벡터 누적 (정밀 3D 기준 영점 산출)
+        imu::Vector<3> grav = bno.getVector(Adafruit_BNO055::VECTOR_GRAVITY);
+        if (!isnan(grav.x()) && !isnan(grav.y()) && !isnan(grav.z())) {
+            calibAccumGravX += grav.x();
+            calibAccumGravY += grav.y();
+            calibAccumGravZ += grav.z();
+        }
+
         unsigned long elapsed = currentMillis - calibPhaseStartTime;
         if (elapsed >= CALIB_DURATION_MS) {
             if (calibSampleCount > 0) {
                 zeroOffsetAngle = calibAccumulatedAngle / calibSampleCount;
+                float gLen = sqrt(calibAccumGravX * calibAccumGravX + calibAccumGravY * calibAccumGravY + calibAccumGravZ * calibAccumGravZ);
+                if (gLen > 0.1f) {
+                    refGravityX = calibAccumGravX / gLen;
+                    refGravityY = calibAccumGravY / gLen;
+                    refGravityZ = calibAccumGravZ / gLen;
+                    hasRefGravity = true;
+                }
             } else {
                 zeroOffsetAngle = filteredPitch;
             }
