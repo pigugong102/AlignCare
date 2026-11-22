@@ -2129,7 +2129,7 @@
         }
 
         let appliedUserConfig = {
-            pitchThreshold: 12.0,
+            pitchThreshold: 9.0,
             badPostureDurationSec: 3,
             defaultVibrationLevel: 3,
             sensitivity: 'medium'
@@ -4643,9 +4643,9 @@
         // ==========================================
         function getPitchThresholdForSensitivity(sens) {
             const norm = String(sens || 'medium').toLowerCase();
-            if (norm === 'high') return 9.0;
-            if (norm === 'low') return 15.0;
-            return 12.0;
+            if (norm === 'high') return 6.0;
+            if (norm === 'low') return 12.0;
+            return 9.0;
         }
 
         function setDuration(val) {
@@ -5132,7 +5132,7 @@
                 const resolvedSens = String(
                     data.sensitivity
                     || local.sensitivity
-                    || (data.pitchThreshold <= 10.5 ? 'high' : (data.pitchThreshold >= 13.5 ? 'low' : 'medium'))
+                    || (data.pitchThreshold <= 7.5 ? 'high' : (data.pitchThreshold >= 10.5 ? 'low' : 'medium'))
                 ).toLowerCase();
                 const resolvedDur = Math.max(1, Math.min(60, parseInt(data.badPostureDurationSec || 3, 10)));
                 const resolvedVib = Math.max(1, Math.min(5, parseInt(data.defaultVibrationLevel || 3, 10)));

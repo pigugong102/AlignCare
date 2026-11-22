@@ -26,7 +26,7 @@ public class UserConfig {
 
     @Column(name = "pitch_threshold", nullable = false)
     @Builder.Default
-    private Double pitchThreshold = 12.0;
+    private Double pitchThreshold = 9.0;
 
     @Column(name = "bad_posture_duration_sec", nullable = false)
     @Builder.Default
@@ -77,7 +77,7 @@ public class UserConfig {
     public static UserConfig createDefault(String userId) {
         return UserConfig.builder()
                 .userId(userId != null ? userId : "user1")
-                .pitchThreshold(12.0)
+                .pitchThreshold(9.0)
                 .badPostureDurationSec(3)
                 .defaultVibrationLevel(3)
                 .visionConfidenceThreshold(0.6)
