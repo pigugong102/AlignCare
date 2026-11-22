@@ -67,7 +67,7 @@ class PostureCrossVerifier:
         self,
         sensor_interface: SensorInterface,
         vision_threshold: float = 1.2,
-        back_pitch_threshold: float = 15.0,
+        back_pitch_threshold: float = 12.0,
         buffer_limit_sec: float = 3.0,
     ):
         self.sensor = sensor_interface

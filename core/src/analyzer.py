@@ -41,7 +41,7 @@ class PostureAnalyzer:
         # 4. 외부 블루투스 센서(등 Pitch 각도) 연동 및 비전-센서 교차검증 상태
         self.external_sensor_pitch = None
         self.external_sensor_updated_at = 0.0
-        self.back_pitch_threshold = 15.0
+        self.back_pitch_threshold = 12.0
         self.latest_vision_protruded = False
         self.latest_vision_angle = 0.0
         self.latest_cross_verified_posture = 'NORMAL'
@@ -142,7 +142,7 @@ class PostureAnalyzer:
             self.scorer.reset()
             print(f"[캘리브레이션] 영점 설정 시작: {READY_DURATION}초 준비 후 {CALIB_DURATION}초간 안정성 검증 데이터를 수집합니다.")
 
-    def update_external_sensor(self, sensor_pitch, pitch_threshold=15.0):
+    def update_external_sensor(self, sensor_pitch, pitch_threshold=12.0):
         """웹 UI(블루투스 BLE)에서 수신된 실시간 등 센서 Pitch 각도 주입"""
         with self._lock:
             if sensor_pitch is not None:
