@@ -735,10 +735,19 @@ void sampleAndSendCleanPosture(unsigned long currentMillis) {
             } else {
                 zeroOffsetAngle = filteredPitch;
             }
+            // 필터 버퍼 및 현재 각도 즉시 0.0도로 재설정 (직전 측정 각도 잔류 및 웹 타이밍 지연 방어)
+            filteredPitch = 0.0f;
+            lastCleanFilteredPitch = 0.0f;
+            emaFilteredPitch = 0.0f;
+            for (int i = 0; i < FILTER_WINDOW_SIZE; i++) {
+                pitchBuffer[i] = 0.0f;
+            }
+            filterIndex = 0;
+            bufferFilled = true;
             calibPhase = CALIB_IDLE;
             calibStatusStr = "DONE";
-            Serial.printf("[영점보정] ★ 영점 보정 완료! 기준 각도: %.1f도 (총 %d회 측정 평균)\n",
-                          zeroOffsetAngle, calibSampleCount);
+            Serial.printf("[영점보정] ★ 영점 보정 완료! 3D 기준 자세 0.0° 확정 (총 %d회 측정 평균)\n",
+                          calibSampleCount);
 
             // 보정 완료 햅틱 피드백: 기동 부스트 포함 짧은 진동 알림
             applyMotorPwm(255);
