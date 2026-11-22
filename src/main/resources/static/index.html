@@ -8,6 +8,11 @@
                 document.documentElement.classList.remove('dark');
                 document.documentElement.classList.add('light');
             }
+            const fontScaleMap = { small: 0.92, normal: 1.0, large: 1.12, xlarge: 1.25 };
+            const savedFontSize = localStorage.getItem('aligncare-font-size') || 'normal';
+            const fontKey = fontScaleMap[savedFontSize] ? savedFontSize : 'normal';
+            document.documentElement.setAttribute('data-font-size', fontKey);
+            document.documentElement.style.setProperty('--font-scale', String(fontScaleMap[fontKey]));
         } catch (e) {}
     </script>
     <meta charset="UTF-8">
@@ -33,7 +38,7 @@
             theme: {
                 extend: {
                     fontFamily: {
-                        sans: ['Pretendard', '-apple-system', 'BlinkMacSystemFont', 'Malgun Gothic', 'system-ui', 'Roboto', 'sans-serif'],
+                        sans: ['-apple-system', 'BlinkMacSystemFont', 'system-ui', 'Roboto', 'sans-serif'],
                     },
                     colors: {
                         brand: {
@@ -49,8 +54,6 @@
         }
     </script>
     <style>
-        @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css');
-        
         /* # 스크롤바 유무에 따른 UI 밀림 방지 */
         html {
             scrollbar-gutter: stable;
@@ -74,9 +77,67 @@
         }
 
         body {
-            font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', system-ui, Roboto, sans-serif;
+            font-family: -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
             background-color: #0f1117;
             color: #f1f5f9;
+        }
+
+        :root {
+            --font-scale: 1;
+        }
+
+        html[data-font-size]:not([data-font-size="normal"]) body {
+            font-size: calc(16px * var(--font-scale, 1));
+        }
+        html[data-font-size]:not([data-font-size="normal"]) .text-\[9px\] {
+            font-size: calc(9px * var(--font-scale, 1)) !important;
+        }
+        html[data-font-size]:not([data-font-size="normal"]) .text-\[10px\] {
+            font-size: calc(10px * var(--font-scale, 1)) !important;
+        }
+        html[data-font-size]:not([data-font-size="normal"]) .text-\[11px\] {
+            font-size: calc(11px * var(--font-scale, 1)) !important;
+        }
+        html[data-font-size]:not([data-font-size="normal"]) .text-xs {
+            font-size: calc(0.75rem * var(--font-scale, 1)) !important;
+            line-height: calc(1rem * var(--font-scale, 1)) !important;
+        }
+        html[data-font-size]:not([data-font-size="normal"]) .text-sm {
+            font-size: calc(0.875rem * var(--font-scale, 1)) !important;
+            line-height: calc(1.25rem * var(--font-scale, 1)) !important;
+        }
+        html[data-font-size]:not([data-font-size="normal"]) .text-base {
+            font-size: calc(1rem * var(--font-scale, 1)) !important;
+            line-height: calc(1.5rem * var(--font-scale, 1)) !important;
+        }
+        html[data-font-size]:not([data-font-size="normal"]) .text-lg {
+            font-size: calc(1.125rem * var(--font-scale, 1)) !important;
+            line-height: calc(1.75rem * var(--font-scale, 1)) !important;
+        }
+        html[data-font-size]:not([data-font-size="normal"]) .text-xl {
+            font-size: calc(1.25rem * var(--font-scale, 1)) !important;
+            line-height: calc(1.75rem * var(--font-scale, 1)) !important;
+        }
+        html[data-font-size]:not([data-font-size="normal"]) .text-2xl {
+            font-size: calc(1.5rem * var(--font-scale, 1)) !important;
+            line-height: calc(2rem * var(--font-scale, 1)) !important;
+        }
+        html[data-font-size]:not([data-font-size="normal"]) .text-3xl {
+            font-size: calc(1.875rem * var(--font-scale, 1)) !important;
+            line-height: calc(2.25rem * var(--font-scale, 1)) !important;
+        }
+        @media (min-width: 640px) {
+            html[data-font-size]:not([data-font-size="normal"]) .sm\:text-\[11px\] {
+                font-size: calc(11px * var(--font-scale, 1)) !important;
+            }
+            html[data-font-size]:not([data-font-size="normal"]) .sm\:text-base {
+                font-size: calc(1rem * var(--font-scale, 1)) !important;
+                line-height: calc(1.5rem * var(--font-scale, 1)) !important;
+            }
+            html[data-font-size]:not([data-font-size="normal"]) .sm\:text-lg {
+                font-size: calc(1.125rem * var(--font-scale, 1)) !important;
+                line-height: calc(1.75rem * var(--font-scale, 1)) !important;
+            }
         }
         .pulse-dot {
             animation: pulse 2.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
@@ -298,7 +359,8 @@
         html:not(.dark) .preset-vib,
         html:not(.dark) .preset-sens,
         html:not(.dark) .preset-conf,
-        html:not(.dark) .preset-realert {
+        html:not(.dark) .preset-realert,
+        html:not(.dark) .preset-fontsize {
             background-color: #e6eaf2;
             border-color: #cfd6e2;
             color: #334155;
@@ -308,7 +370,8 @@
         html:not(.dark) .preset-vib:hover,
         html:not(.dark) .preset-sens:hover,
         html:not(.dark) .preset-conf:hover,
-        html:not(.dark) .preset-realert:hover {
+        html:not(.dark) .preset-realert:hover,
+        html:not(.dark) .preset-fontsize:hover {
             background-color: #d5dce8;
             color: #0f172a;
         }
@@ -1845,14 +1908,14 @@
                         </form>
                     </div>
 
-                    <!-- [서브패널 3] 앱 설정 (화면 테마, 창 닫기 동작, 시스템 정보) -->
+                    <!-- [서브패널 3] 앱 설정 (화면 테마, 글씨 크기, 창 닫기 동작, 시스템 정보) -->
                     <div id="mypagePanelSettings" class="hidden space-y-6">
                         <div class="border-b border-zinc-800/80 pb-3 mb-5">
                             <h3 class="text-sm font-bold text-zinc-100 flex items-center gap-2">
                                 <i class="fa-solid fa-gear text-purple-400 text-xs"></i>
                                 <span>앱 설정</span>
                             </h3>
-                            <p class="text-xs text-zinc-400 mt-0.5">앱 화면 테마 및 시스템 동작 설정을 관리합니다.</p>
+                            <p class="text-xs text-zinc-400 mt-0.5">앱 화면 테마, 글씨 크기 및 시스템 동작 설정을 관리합니다.</p>
                         </div>
 
                         <!-- 테마 선택 -->
@@ -1888,6 +1951,41 @@
                                         <i class="fa-solid fa-check"></i>
                                     </span>
                                 </button>
+                            </div>
+                        </div>
+
+                        <!-- 글씨 크기 설정 -->
+                        <div class="bg-[#0f1117] p-5 rounded-2xl border border-zinc-800/80 space-y-3">
+                            <div class="flex items-center justify-between max-w-lg">
+                                <label class="text-xs font-semibold text-zinc-200 block">글씨 크기 설정</label>
+                                <span id="mypageFontSizeBadge" class="text-xs font-bold text-blue-400">보통 (100%)</span>
+                            </div>
+                            <p class="text-[11px] text-zinc-400">화면 전체의 글씨 크기를 보기 편한 크기로 조절하세요.</p>
+                            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-lg pt-1">
+                                <button type="button" onclick="setAppFontSize('small')" class="preset-fontsize py-2 px-2 rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all text-center active:scale-95" data-size="small">
+                                    <span class="block font-bold" style="font-size: 11px; line-height: 1.2;">가</span>
+                                    <span class="block text-xs font-semibold mt-0.5">작게</span>
+                                    <span class="block text-[10px] text-zinc-500">92%</span>
+                                </button>
+                                <button type="button" onclick="setAppFontSize('normal')" class="preset-fontsize py-2 px-2 rounded-xl border border-blue-500/40 bg-blue-950/20 text-blue-300 font-semibold transition-all text-center active:scale-95" data-size="normal">
+                                    <span class="block font-bold" style="font-size: 13px; line-height: 1.2;">가</span>
+                                    <span class="block text-xs font-semibold mt-0.5">보통</span>
+                                    <span class="block text-[10px] text-zinc-500">100%</span>
+                                </button>
+                                <button type="button" onclick="setAppFontSize('large')" class="preset-fontsize py-2 px-2 rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all text-center active:scale-95" data-size="large">
+                                    <span class="block font-bold" style="font-size: 15px; line-height: 1.2;">가</span>
+                                    <span class="block text-xs font-semibold mt-0.5">크게</span>
+                                    <span class="block text-[10px] text-zinc-500">112%</span>
+                                </button>
+                                <button type="button" onclick="setAppFontSize('xlarge')" class="preset-fontsize py-2 px-2 rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all text-center active:scale-95" data-size="xlarge">
+                                    <span class="block font-bold" style="font-size: 17px; line-height: 1.2;">가</span>
+                                    <span class="block text-xs font-semibold mt-0.5">아주 크게</span>
+                                    <span class="block text-[10px] text-zinc-500">125%</span>
+                                </button>
+                            </div>
+                            <div class="p-3 rounded-xl bg-[#0a0c12] border border-zinc-800 space-y-0.5 max-w-lg">
+                                <div class="text-[10px] text-zinc-500">미리보기</div>
+                                <div class="text-xs text-zinc-200 font-medium">바른 자세를 유지하고 있습니다 · 오늘 바른 자세율 88.5%</div>
                             </div>
                         </div>
 
@@ -2096,6 +2194,32 @@
                                 <span class="font-bold text-xs text-zinc-100 block">라이트 모드</span>
                                 <span class="text-[10px] text-zinc-400 block mt-0.5">깔끔하고 선명한 화이트 배경</span>
                             </div>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 글씨 크기 설정 -->
+                <div class="pt-4 border-t border-zinc-800/80 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <label class="text-xs font-semibold text-zinc-200 block">글씨 크기 설정</label>
+                        <span id="modalFontSizeBadge" class="text-xs font-bold text-blue-400">보통 (100%)</span>
+                    </div>
+                    <div class="grid grid-cols-4 gap-1.5">
+                        <button type="button" onclick="setAppFontSize('small')" class="preset-fontsize py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all active:scale-95" data-size="small">
+                            <span class="block font-bold" style="font-size: 11px; line-height: 1.2;">가</span>
+                            <span class="block text-[10px] mt-0.5">작게</span>
+                        </button>
+                        <button type="button" onclick="setAppFontSize('normal')" class="preset-fontsize py-1.5 px-1 text-center rounded-lg border border-blue-500/40 bg-blue-950/20 text-blue-300 font-semibold transition-all active:scale-95" data-size="normal">
+                            <span class="block font-bold" style="font-size: 13px; line-height: 1.2;">가</span>
+                            <span class="block text-[10px] mt-0.5">보통</span>
+                        </button>
+                        <button type="button" onclick="setAppFontSize('large')" class="preset-fontsize py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all active:scale-95" data-size="large">
+                            <span class="block font-bold" style="font-size: 15px; line-height: 1.2;">가</span>
+                            <span class="block text-[10px] mt-0.5">크게</span>
+                        </button>
+                        <button type="button" onclick="setAppFontSize('xlarge')" class="preset-fontsize py-1.5 px-1 text-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all active:scale-95" data-size="xlarge">
+                            <span class="block font-bold" style="font-size: 17px; line-height: 1.2;">가</span>
+                            <span class="block text-[10px] mt-0.5">아주 크게</span>
                         </button>
                     </div>
                 </div>
@@ -5230,7 +5354,8 @@
                 const isLight = document.documentElement.classList.contains('light');
                 const gridColor = isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.08)';
                 const textColor = isLight ? '#1e293b' : '#a1a1aa';
-                const chartFontFamily = "'Pretendard', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', system-ui, sans-serif";
+                const chartFontFamily = "-apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif";
+                const fontScale = typeof getAppFontScale === 'function' ? getAppFontScale() : 1;
 
                 const myData = [
                     Math.round(myRadar?.goodRate ?? myRadar?.goodPostureRate ?? 0),
@@ -5286,9 +5411,9 @@
                             tooltip: {
                                 backgroundColor: isLight ? '#eef1f6' : '#18181b',
                                 titleColor: isLight ? '#0f172a' : '#f4f4f5',
-                                titleFont: { family: chartFontFamily },
+                                titleFont: { family: chartFontFamily, size: Math.round(12 * fontScale) },
                                 bodyColor: isLight ? '#334155' : '#a1a1aa',
-                                bodyFont: { family: chartFontFamily },
+                                bodyFont: { family: chartFontFamily, size: Math.round(12 * fontScale) },
                                 borderColor: isLight ? '#b8c2d1' : '#27272a',
                                 borderWidth: 1,
                                 callbacks: {
@@ -5314,7 +5439,7 @@
                                 pointLabels: {
                                     font: {
                                         family: chartFontFamily,
-                                        size: 11,
+                                        size: Math.round(11 * fontScale),
                                         weight: '600'
                                     },
                                     color: textColor
@@ -6318,14 +6443,93 @@
             setAppTheme(next);
         }
 
+        const FONT_SIZE_PRESETS = {
+            small: { scale: 0.92, label: '작게 (92%)', shortLabel: '작게' },
+            normal: { scale: 1.0, label: '보통 (100%)', shortLabel: '보통' },
+            large: { scale: 1.12, label: '크게 (112%)', shortLabel: '크게' },
+            xlarge: { scale: 1.25, label: '아주 크게 (125%)', shortLabel: '아주 크게' }
+        };
+
+        function getSavedFontSize() {
+            try {
+                const raw = localStorage.getItem('aligncare-font-size') || 'normal';
+                return FONT_SIZE_PRESETS[raw] ? raw : 'normal';
+            } catch (e) {
+                return 'normal';
+            }
+        }
+
+        function getAppFontScale() {
+            const key = getSavedFontSize();
+            return (FONT_SIZE_PRESETS[key] || FONT_SIZE_PRESETS.normal).scale;
+        }
+
+        function applyFontSize(sizeKey) {
+            const key = FONT_SIZE_PRESETS[sizeKey] ? sizeKey : 'normal';
+            const preset = FONT_SIZE_PRESETS[key];
+            const html = document.documentElement;
+            html.setAttribute('data-font-size', key);
+            html.style.setProperty('--font-scale', String(preset.scale));
+
+            ['mypageFontSizeBadge', 'modalFontSizeBadge'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.innerText = preset.label;
+            });
+
+            const activeClasses = ['border-blue-500/40', 'bg-blue-950/20', 'text-blue-300', 'font-semibold'];
+            const inactiveClasses = ['border-zinc-800', 'bg-zinc-900', 'text-zinc-400', 'hover:text-zinc-200'];
+            document.querySelectorAll('.preset-fontsize').forEach(btn => {
+                const isActive = (btn.getAttribute('data-size') || 'normal') === key;
+                activeClasses.forEach(cls => btn.classList.toggle(cls, isActive));
+                inactiveClasses.forEach(cls => btn.classList.toggle(cls, !isActive));
+            });
+
+            const scale = preset.scale;
+            if (typeof trendLineChartInstance !== 'undefined' && trendLineChartInstance && trendLineChartInstance.options && trendLineChartInstance.options.scales) {
+                if (trendLineChartInstance.options.scales.x && trendLineChartInstance.options.scales.x.ticks) {
+                    trendLineChartInstance.options.scales.x.ticks.font = Object.assign({}, trendLineChartInstance.options.scales.x.ticks.font, { size: Math.round(11 * scale) });
+                }
+                if (trendLineChartInstance.options.scales.y && trendLineChartInstance.options.scales.y.ticks) {
+                    trendLineChartInstance.options.scales.y.ticks.font = Object.assign({}, trendLineChartInstance.options.scales.y.ticks.font, { size: Math.round(11 * scale) });
+                }
+                trendLineChartInstance.update('none');
+            }
+
+            if (typeof benchmarkRadarChartInstance !== 'undefined' && benchmarkRadarChartInstance && benchmarkRadarChartInstance.options) {
+                if (benchmarkRadarChartInstance.options.scales && benchmarkRadarChartInstance.options.scales.r && benchmarkRadarChartInstance.options.scales.r.pointLabels) {
+                    benchmarkRadarChartInstance.options.scales.r.pointLabels.font = Object.assign({}, benchmarkRadarChartInstance.options.scales.r.pointLabels.font, { size: Math.round(11 * scale) });
+                }
+                if (benchmarkRadarChartInstance.options.plugins && benchmarkRadarChartInstance.options.plugins.tooltip) {
+                    benchmarkRadarChartInstance.options.plugins.tooltip.titleFont = Object.assign({}, benchmarkRadarChartInstance.options.plugins.tooltip.titleFont, { size: Math.round(12 * scale) });
+                    benchmarkRadarChartInstance.options.plugins.tooltip.bodyFont = Object.assign({}, benchmarkRadarChartInstance.options.plugins.tooltip.bodyFont, { size: Math.round(12 * scale) });
+                }
+                benchmarkRadarChartInstance.update('none');
+            }
+        }
+
+        function setAppFontSize(sizeKey) {
+            const key = FONT_SIZE_PRESETS[sizeKey] ? sizeKey : 'normal';
+            try {
+                localStorage.setItem('aligncare-font-size', key);
+            } catch (e) {}
+            applyFontSize(key);
+            showToast(`글씨 크기가 '${FONT_SIZE_PRESETS[key].label}'(으)로 변경되었습니다.`);
+        }
+
+        function initFontSize() {
+            applyFontSize(getSavedFontSize());
+        }
+
         function initTheme() {
             const saved = getSavedTheme();
             applyTheme(saved);
+            initFontSize();
             updatePortDisplay();
         }
 
         function openSettingsModal() {
             applyTheme(getSavedTheme());
+            applyFontSize(getSavedFontSize());
             updatePortDisplay();
             const modal = document.getElementById('settingsModalOverlay');
             if (modal) {
