@@ -41,6 +41,19 @@ public class AppSystemTray {
     private static volatile boolean reAlertEnabled = true;
     private static volatile int reAlertIntervalSec = 20; // 불량 자세 유지 시 재알림 주기 (5~300초)
     private static volatile boolean trayNotificationEnabled = true;
+    private static volatile String appTheme = "dark";
+
+    public static void setAppTheme(String theme) {
+        String normalized = "light".equalsIgnoreCase(theme) ? "light" : "dark";
+        appTheme = normalized;
+        DesktopToastBanner.setLightTheme("light".equals(normalized));
+        persistWindowStateToFile(savedWasMaximized, savedX, savedY, savedWidth, savedHeight);
+        log.debug("[AppSystemTray] App theme updated to: {}", appTheme);
+    }
+
+    public static String getAppTheme() {
+        return appTheme;
+    }
 
     public static void setTrayNotificationEnabled(boolean enabled) {
         trayNotificationEnabled = enabled;
@@ -414,6 +427,7 @@ public class AppSystemTray {
             props.setProperty("y", String.valueOf(y));
             props.setProperty("width", String.valueOf(w));
             props.setProperty("height", String.valueOf(h));
+            props.setProperty("theme", appTheme);
             try (java.io.FileOutputStream fos = new java.io.FileOutputStream(file)) {
                 props.store(fos, "AlignCare Window State");
             }
@@ -433,8 +447,10 @@ public class AppSystemTray {
                 savedY = Integer.parseInt(props.getProperty("y", "-1"));
                 savedWidth = Integer.parseInt(props.getProperty("width", "1280"));
                 savedHeight = Integer.parseInt(props.getProperty("height", "840"));
-                log.info("[AppSystemTray] Loaded window state from file: maximized={}, x={}, y={}, size={}x{}",
-                        savedWasMaximized, savedX, savedY, savedWidth, savedHeight);
+                appTheme = "light".equalsIgnoreCase(props.getProperty("theme", "dark")) ? "light" : "dark";
+                DesktopToastBanner.setLightTheme("light".equals(appTheme));
+                log.info("[AppSystemTray] Loaded window state from file: maximized={}, x={}, y={}, size={}x{}, theme={}",
+                        savedWasMaximized, savedX, savedY, savedWidth, savedHeight, appTheme);
             }
         } catch (Exception ignored) {}
     }

@@ -230,10 +230,37 @@ public class RootController {
         ));
     }
 
+    // # 팝업 알림 테마(dark/light) 조회
+    @org.springframework.web.bind.annotation.GetMapping("/api/app/config/theme")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> getThemeConfig() {
+        return ResponseEntity.ok(Map.of(
+                "theme", com.scv.posture.global.config.AppSystemTray.getAppTheme()
+        ));
+    }
+
+    // # 팝업 알림 테마(dark/light) 실시간 동기화
+    @org.springframework.web.bind.annotation.PostMapping("/api/app/config/theme")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> setThemeConfig(
+            @org.springframework.web.bind.annotation.RequestBody(required = false) Map<String, Object> body) {
+        if (body != null && body.get("theme") != null) {
+            com.scv.posture.global.config.AppSystemTray.setAppTheme(String.valueOf(body.get("theme")));
+        }
+        return ResponseEntity.ok(Map.of(
+                "status", "OK",
+                "theme", com.scv.posture.global.config.AppSystemTray.getAppTheme()
+        ));
+    }
+
     // # 팝업 알림 (트레이 배너) 즉시 테스트 발송
     @org.springframework.web.bind.annotation.PostMapping("/api/app/notify/test")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> testTrayNotification() {
+    public ResponseEntity<Map<String, Object>> testTrayNotification(
+            @org.springframework.web.bind.annotation.RequestBody(required = false) Map<String, Object> body) {
+        if (body != null && body.get("theme") != null) {
+            com.scv.posture.global.config.AppSystemTray.setAppTheme(String.valueOf(body.get("theme")));
+        }
         boolean shownDesktop = com.scv.posture.global.config.AppSystemTray.showTestNotification();
         return ResponseEntity.ok(Map.of(
                 "status", "OK",

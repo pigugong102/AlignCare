@@ -5415,7 +5415,11 @@
             }
             let shownDesktopBanner = false;
             try {
-                const res = await fetch('/api/app/notify/test', { method: 'POST' });
+                const res = await fetch('/api/app/notify/test', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ theme: getSavedTheme() })
+                });
                 if (res.ok) {
                     const data = await res.json().catch(() => null);
                     shownDesktopBanner = Boolean(data && data.mode === 'desktop-banner');
@@ -5940,11 +5944,24 @@
         // ==========================================
         // # 화면 테마 (다크 모드 / 라이트 모드) 및 환경 설정 모달
         // ==========================================
+        let lastSyncedBackendTheme = null;
+        function syncThemeToBackend(theme) {
+            const normalized = theme === 'light' ? 'light' : 'dark';
+            if (normalized === lastSyncedBackendTheme) return;
+            lastSyncedBackendTheme = normalized;
+            fetch('/api/app/config/theme', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ theme: normalized })
+            }).catch(() => {});
+        }
+
         function getSavedTheme() {
             return localStorage.getItem('aligncare-theme') || 'dark';
         }
 
         function applyTheme(theme) {
+            syncThemeToBackend(theme);
             const html = document.documentElement;
             const quickIcon = document.getElementById('quickThemeIcon');
             const cardDark = document.getElementById('themeCardDark');
@@ -6374,25 +6391,54 @@
                 document.body.appendChild(container);
             }
 
+            const isLight = getSavedTheme() === 'light';
+            const cardThemeClasses = isLight
+                ? (isWarning
+                    ? 'bg-[#fef4f5]/95 border-[#f4b6c1]'
+                    : 'bg-[#f5f7fb]/95 border-[#cbd5e1]')
+                : (isWarning
+                    ? 'bg-[#0f1117]/95 border-rose-500/50'
+                    : 'bg-[#0f1117]/95 border-purple-500/50');
+            const badgeThemeClasses = isLight
+                ? (isWarning
+                    ? 'bg-rose-100 text-rose-600 border border-rose-300'
+                    : 'bg-purple-100 text-purple-600 border border-purple-300')
+                : (isWarning
+                    ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                    : 'bg-purple-600/20 text-purple-400 border border-purple-500/30');
+            const titleThemeClasses = isLight
+                ? (isWarning ? 'text-rose-950' : 'text-slate-900')
+                : 'text-zinc-100';
+            const bodyThemeClasses = isLight ? 'text-slate-600' : 'text-zinc-300';
+            const closeThemeClasses = isLight
+                ? 'text-slate-400 hover:text-slate-700'
+                : 'text-zinc-500 hover:text-zinc-300';
+            const trackThemeClasses = isLight
+                ? (isWarning ? 'bg-rose-200/80' : 'bg-slate-200')
+                : 'bg-zinc-800';
+            const barThemeClasses = isLight
+                ? (isWarning ? 'bg-rose-600' : 'bg-purple-600')
+                : (isWarning ? 'bg-rose-500' : 'bg-purple-500');
+
             const banner = document.createElement('div');
-            banner.className = 'pointer-events-auto bg-[#0f1117]/95 border border-purple-500/50 rounded-2xl p-4 shadow-2xl backdrop-blur-md max-w-sm flex flex-col gap-2 transition-all duration-300 transform translate-y-4 opacity-0';
+            banner.className = `pointer-events-auto ${cardThemeClasses} border rounded-2xl p-4 shadow-2xl backdrop-blur-md max-w-sm flex flex-col gap-2 transition-all duration-300 transform translate-y-4 opacity-0`;
             banner.innerHTML = `
                 <div class="flex items-start justify-between gap-3">
                     <div class="flex items-center gap-2.5">
-                        <div class="w-8 h-8 rounded-full ${isWarning ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : 'bg-purple-600/20 text-purple-400 border border-purple-500/30'} flex items-center justify-center text-xs shrink-0 font-bold">
+                        <div class="w-8 h-8 rounded-full ${badgeThemeClasses} flex items-center justify-center text-xs shrink-0 font-bold">
                             <i class="fa-solid fa-bell"></i>
                         </div>
                         <div>
-                            <h4 class="text-xs font-bold text-zinc-100">${escapeHtml(title)}</h4>
-                            <p class="text-[11px] text-zinc-300 mt-0.5 leading-relaxed">${escapeHtml(message).replace(/\\n/g, '<br>')}</p>
+                            <h4 class="text-xs font-bold ${titleThemeClasses}">${escapeHtml(title)}</h4>
+                            <p class="text-[11px] ${bodyThemeClasses} mt-0.5 leading-relaxed">${escapeHtml(message).replace(/\\n|\n/g, '<br>')}</p>
                         </div>
                     </div>
-                    <button type="button" class="text-zinc-500 hover:text-zinc-300 text-xs p-1" onclick="this.closest('.pointer-events-auto').remove()">
+                    <button type="button" class="${closeThemeClasses} text-xs p-1" onclick="this.closest('.pointer-events-auto').remove()">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </div>
-                <div class="w-full h-1 bg-zinc-800 rounded-full overflow-hidden mt-1">
-                    <div class="h-full bg-purple-500 transition-all duration-300" style="width: 100%"></div>
+                <div class="w-full h-1 ${trackThemeClasses} rounded-full overflow-hidden mt-1">
+                    <div class="h-full ${barThemeClasses} transition-all duration-300" style="width: 100%"></div>
                 </div>
             `;
             container.appendChild(banner);

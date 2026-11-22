@@ -21,11 +21,24 @@ public final class DesktopToastBanner {
     private static long shownAtMs;
     private static int activeDurationMs = DEFAULT_DURATION_MS;
     private static JPanel progressPanel;
+    private static volatile boolean lightTheme = false;
 
     private DesktopToastBanner() {
     }
 
+    public static void setLightTheme(boolean isLight) {
+        lightTheme = isLight;
+    }
+
+    public static boolean isLightTheme() {
+        return lightTheme;
+    }
+
     public static boolean show(String title, String message, boolean isWarning, int durationMs) {
+        return show(title, message, isWarning, durationMs, lightTheme);
+    }
+
+    public static boolean show(String title, String message, boolean isWarning, int durationMs, boolean isLight) {
         if (GraphicsEnvironment.isHeadless()) {
             return false;
         }
@@ -34,7 +47,7 @@ public final class DesktopToastBanner {
         final String safeMessage = message == null ? "" : message;
 
         try {
-            SwingUtilities.invokeLater(() -> showOnEdt(safeTitle, safeMessage, isWarning, effectiveDuration));
+            SwingUtilities.invokeLater(() -> showOnEdt(safeTitle, safeMessage, isWarning, effectiveDuration, isLight));
             return true;
         } catch (Exception e) {
             log.debug("[DesktopToastBanner] Failed to schedule toast banner: {}", e.getMessage());
@@ -65,7 +78,7 @@ public final class DesktopToastBanner {
         }
     }
 
-    private static void showOnEdt(String title, String message, boolean isWarning, int durationMs) {
+    private static void showOnEdt(String title, String message, boolean isWarning, int durationMs, boolean isLight) {
         dismissOnEdt();
 
         GraphicsConfiguration gc = GraphicsEnvironment
@@ -78,6 +91,44 @@ public final class DesktopToastBanner {
         int x = bounds.x + bounds.width - insets.right - BANNER_WIDTH - 20;
         int y = bounds.y + bounds.height - insets.bottom - BANNER_HEIGHT - 20;
 
+        final Color accentColor;
+        final Color bgColor;
+        final Color borderColor;
+        final Color titleColor;
+        final Color bodyColor;
+        final Color closeNormalColor;
+        final Color closeHoverColor;
+        final Color progressTrackColor;
+
+        if (!isLight) {
+            accentColor = isWarning ? new Color(244, 63, 94) : new Color(139, 92, 246);
+            bgColor = new Color(15, 17, 23);
+            borderColor = new Color(39, 45, 59);
+            titleColor = new Color(248, 250, 252);
+            bodyColor = new Color(203, 213, 225);
+            closeNormalColor = new Color(148, 163, 184);
+            closeHoverColor = titleColor;
+            progressTrackColor = new Color(30, 41, 59);
+        } else if (isWarning) {
+            accentColor = new Color(225, 29, 72);
+            bgColor = new Color(254, 244, 245);
+            borderColor = new Color(244, 182, 193);
+            titleColor = new Color(136, 19, 55);
+            bodyColor = new Color(71, 85, 105);
+            closeNormalColor = new Color(148, 112, 122);
+            closeHoverColor = titleColor;
+            progressTrackColor = new Color(248, 215, 221);
+        } else {
+            accentColor = new Color(124, 58, 237);
+            bgColor = new Color(245, 247, 251);
+            borderColor = new Color(203, 213, 225);
+            titleColor = new Color(15, 23, 42);
+            bodyColor = new Color(51, 65, 85);
+            closeNormalColor = new Color(100, 116, 139);
+            closeHoverColor = titleColor;
+            progressTrackColor = new Color(226, 232, 240);
+        }
+
         JWindow window = new JWindow(gc);
         window.setFocusableWindowState(false);
         window.setAutoRequestFocus(false);
@@ -86,14 +137,8 @@ public final class DesktopToastBanner {
         try {
             window.setBackground(new Color(0, 0, 0, 0));
         } catch (Exception ignored) {
-            window.setBackground(new Color(15, 17, 23));
+            window.setBackground(bgColor);
         }
-
-        Color accentColor = isWarning ? new Color(244, 63, 94) : new Color(139, 92, 246);
-        Color bgColor = new Color(15, 17, 23);
-        Color borderColor = new Color(39, 45, 59);
-        Color titleColor = new Color(248, 250, 252);
-        Color bodyColor = new Color(203, 213, 225);
 
         JPanel root = new JPanel() {
             @Override
@@ -168,7 +213,7 @@ public final class DesktopToastBanner {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(closeHovered[0] ? titleColor : new Color(148, 163, 184));
+                g2.setColor(closeHovered[0] ? closeHoverColor : closeNormalColor);
                 g2.setStroke(new BasicStroke(2.0f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
                 g2.drawLine(8, 8, 19, 19);
                 g2.drawLine(19, 8, 8, 19);
@@ -207,7 +252,7 @@ public final class DesktopToastBanner {
                 int w = getWidth();
                 int h = getHeight();
                 Graphics2D g2 = (Graphics2D) g.create();
-                g2.setColor(new Color(30, 41, 59));
+                g2.setColor(progressTrackColor);
                 g2.fillRect(0, 0, w, h);
                 g2.setColor(accentColor);
                 g2.fillRect(0, 0, (int) Math.round(w * remaining), h);
