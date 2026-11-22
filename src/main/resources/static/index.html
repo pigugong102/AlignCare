@@ -32,6 +32,9 @@
             darkMode: 'class',
             theme: {
                 extend: {
+                    fontFamily: {
+                        sans: ['Pretendard', '-apple-system', 'BlinkMacSystemFont', 'Malgun Gothic', 'system-ui', 'Roboto', 'sans-serif'],
+                    },
                     colors: {
                         brand: {
                             50: '#1e293b',
@@ -46,7 +49,7 @@
         }
     </script>
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@300;400;500;600;700;800&display=swap');
+        @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css');
         
         /* # 스크롤바 유무에 따른 UI 밀림 방지 */
         html {
@@ -71,7 +74,7 @@
         }
 
         body {
-            font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
+            font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', system-ui, Roboto, sans-serif;
             background-color: #0f1117;
             color: #f1f5f9;
         }
@@ -177,7 +180,7 @@
             color: #0f172a !important;
         }
 
-        /* 테두리 오버라이드 */
+        /* 테두리 & 구분선 오버라이드 */
         html:not(.dark) .border-zinc-800,
         html:not(.dark) .border-zinc-800\/80,
         html:not(.dark) .border-zinc-800\/60,
@@ -186,25 +189,35 @@
         html:not(.dark) .border-zinc-700\/60 {
             border-color: #cfd6e2 !important;
         }
-
-        /* 텍스트 색상 계조 */
-        html:not(.dark) .text-zinc-100 {
-            color: #0f172a !important;
+        html:not(.dark) .divide-zinc-800\/60 > :not([hidden]) ~ :not([hidden]) {
+            border-color: #cfd6e2 !important;
         }
-        html:not(.dark) .text-zinc-200 {
-            color: #1e293b !important;
-        }
-        html:not(.dark) .text-zinc-300 {
-            color: #334155 !important;
-        }
-        html:not(.dark) .text-zinc-400 {
-            color: #475569 !important;
-        }
-        html:not(.dark) .text-zinc-500 {
-            color: #64748b !important;
+        html:not(.dark) .rounded-full.bg-zinc-800,
+        html:not(.dark) input[type="range"].bg-zinc-800 {
+            background-color: #cbd5e1 !important;
         }
 
-        /* 통계 상태 카드 (채도/명도를 낮춰 눈부심 방지) */
+        /* 반투명 어두운 배경 및 뱃지 배경 오버라이드 */
+        html:not(.dark) .bg-\[\#0f1117\]\/50,
+        html:not(.dark) .bg-\[\#0f1117\]\/60,
+        html:not(.dark) .bg-\[\#0f1117\]\/70 {
+            background-color: #e6ebf3 !important;
+            border-color: #cfd6e2 !important;
+        }
+        html:not(.dark) .bg-\[\#0f1117\]\/95 {
+            background-color: rgba(238, 241, 246, 0.96) !important;
+        }
+        html:not(.dark) .bg-zinc-700\/60 {
+            background-color: #e2e8f0 !important;
+            border-color: #94a3b8 !important;
+        }
+        html:not(.dark) .bg-zinc-500\/10,
+        html:not(.dark) .bg-zinc-500\/15 {
+            background-color: #e2e8f0 !important;
+            border-color: #cbd5e1 !important;
+        }
+
+        /* 통계 상태 카드 & 반투명 컬러 뱃지/배경 (라이트 모드 고대비 틴트) */
         html:not(.dark) .bg-emerald-950\/20 {
             background-color: #dcefe6 !important;
             border-color: #9bd6ba !important;
@@ -216,6 +229,55 @@
         html:not(.dark) .bg-blue-950\/20 {
             background-color: #dfe9f7 !important;
             border-color: #adc8f0 !important;
+        }
+        html:not(.dark) .bg-blue-950\/30 {
+            background-color: #dbeafe !important;
+            border-color: #3b82f6 !important;
+        }
+        html:not(.dark) .bg-amber-950\/20 {
+            background-color: #fef3c7 !important;
+            border-color: #f59e0b !important;
+        }
+        html:not(.dark) .bg-emerald-500\/10,
+        html:not(.dark) .bg-emerald-500\/15,
+        html:not(.dark) .bg-emerald-600\/20 {
+            background-color: #dcfce7 !important;
+            border-color: #34d399 !important;
+        }
+        html:not(.dark) .bg-blue-500\/10,
+        html:not(.dark) .bg-blue-500\/15,
+        html:not(.dark) .bg-blue-500\/20,
+        html:not(.dark) .bg-blue-600\/10,
+        html:not(.dark) .bg-blue-600\/15,
+        html:not(.dark) .bg-blue-600\/20 {
+            background-color: #dbeafe !important;
+            border-color: #93c5fd !important;
+        }
+        html:not(.dark) #bmLeaderboardBody tr.bg-blue-600\/10 {
+            background-color: #dbeafe !important;
+            border-color: #cfd6e2 !important;
+            border-left-color: #2563eb !important;
+        }
+        html:not(.dark) #bmLeaderboardBody tr.bg-blue-600\/10:hover {
+            background-color: #cce0fe !important;
+        }
+        html:not(.dark) .bg-amber-400\/20,
+        html:not(.dark) .bg-amber-500\/10,
+        html:not(.dark) .bg-amber-500\/15 {
+            background-color: #fef3c7 !important;
+            border-color: #f59e0b !important;
+        }
+        html:not(.dark) .bg-purple-500\/15,
+        html:not(.dark) .bg-purple-600\/20 {
+            background-color: #f3e8ff !important;
+            border-color: #c084fc !important;
+        }
+        html:not(.dark) .bg-rose-500\/10,
+        html:not(.dark) .bg-rose-500\/15,
+        html:not(.dark) .bg-rose-500\/20,
+        html:not(.dark) .bg-red-600\/20 {
+            background-color: #ffe4e6 !important;
+            border-color: #fda4af !important;
         }
 
         /* 입력 인풋 & 셀렉트 */
@@ -235,7 +297,8 @@
         html:not(.dark) .preset-duration,
         html:not(.dark) .preset-vib,
         html:not(.dark) .preset-sens,
-        html:not(.dark) .preset-conf {
+        html:not(.dark) .preset-conf,
+        html:not(.dark) .preset-realert {
             background-color: #e6eaf2;
             border-color: #cfd6e2;
             color: #334155;
@@ -244,7 +307,8 @@
         html:not(.dark) .preset-duration:hover,
         html:not(.dark) .preset-vib:hover,
         html:not(.dark) .preset-sens:hover,
-        html:not(.dark) .preset-conf:hover {
+        html:not(.dark) .preset-conf:hover,
+        html:not(.dark) .preset-realert:hover {
             background-color: #d5dce8;
             color: #0f172a;
         }
@@ -265,49 +329,98 @@
             border-color: #b8c2d1 !important;
             color: #475569 !important;
         }
+
+        /* 모니터링 상단 카메라 / 블루투스 버튼 라이트 스타일 */
+        html:not(.dark) #webcamToggleBtn,
+        html:not(.dark) #cameraChangeBtn,
+        html:not(.dark) #btToggleBtn:not(.bg-blue-600\/30) {
+            background-color: #ffffff !important;
+            border-color: #cbd5e1 !important;
+            color: #0f172a !important;
+        }
+        html:not(.dark) #webcamToggleBtn:hover,
+        html:not(.dark) #cameraChangeBtn:hover,
+        html:not(.dark) #btToggleBtn:not(.bg-blue-600\/30):hover {
+            background-color: #e8eef7 !important;
+            border-color: #94a3b8 !important;
+            color: #0f172a !important;
+        }
+        html:not(.dark) #btToggleBtn.bg-blue-600\/30 {
+            background-color: #dbeafe !important;
+            border-color: #3b82f6 !important;
+            color: #1d4ed8 !important;
+        }
+        html:not(.dark) #btToggleBtn.bg-blue-600\/30:hover {
+            background-color: #bfdbfe !important;
+        }
+
         /* 모달 창 라이트 스타일 */
         html:not(.dark) #settingsModalOverlay .bg-\[\#13161f\],
         html:not(.dark) #confirmModalOverlay .bg-\[\#13161f\],
         html:not(.dark) #appCloseModalOverlay .bg-\[\#13161f\],
-        html:not(.dark) #cameraSelectModalOverlay .bg-\[\#13161f\],
-        html:not(.dark) #logoutConfirmModal .bg-\[\#13161f\] {
+        html:not(.dark) #logoutConfirmModal .bg-\[\#13161f\],
+        html:not(.dark) #authModalOverlay .bg-\[\#13161f\] {
             background-color: #eef1f6 !important;
             border-color: #cfd6e2 !important;
+        }
+        html:not(.dark) #cameraSelectModalOverlay .bg-\[\#13161f\] {
+            background-color: #f6f8fc !important;
+            border-color: #cbd5e1 !important;
         }
         html:not(.dark) #settingsModalOverlay .border-zinc-800,
         html:not(.dark) #confirmModalOverlay .border-zinc-800,
         html:not(.dark) #appCloseModalOverlay .border-zinc-800,
-        html:not(.dark) #cameraSelectModalOverlay .border-zinc-800 {
+        html:not(.dark) #authModalOverlay .border-zinc-800 {
             border-color: #cfd6e2 !important;
         }
         html:not(.dark) #settingsModalOverlay .bg-\[\#0f1117\]\/50,
         html:not(.dark) #confirmModalOverlay .bg-\[\#0f1117\]\/50,
-        html:not(.dark) #appCloseModalOverlay .bg-\[\#0f1117\]\/50,
-        html:not(.dark) #cameraSelectModalOverlay .bg-\[\#0f1117\]\/50 {
+        html:not(.dark) #appCloseModalOverlay .bg-\[\#0f1117\]\/50 {
             background-color: #e3e7ef !important;
         }
-        html:not(.dark) #cameraSelectModalOverlay .camera-option-card:not(.camera-option-selected) {
-            background-color: #e3e7ef !important;
+        html:not(.dark) #cameraSelectModalOverlay .bg-\[\#0f1117\]\/60,
+        html:not(.dark) #cameraSelectModalOverlay .bg-\[\#0f1117\]\/50 {
+            background-color: #e8edf5 !important;
             border-color: #cfd6e2 !important;
         }
+        html:not(.dark) #cameraSelectModalOverlay .bg-zinc-800 {
+            background-color: #ffffff !important;
+            border-color: #cbd5e1 !important;
+            color: #0f172a !important;
+        }
+        html:not(.dark) #cameraSelectModalOverlay .bg-zinc-800:hover {
+            background-color: #e2e8f0 !important;
+            border-color: #94a3b8 !important;
+        }
+        html:not(.dark) #cameraSelectModalOverlay button[aria-label="닫기"] {
+            color: #475569 !important;
+        }
+        html:not(.dark) #cameraSelectModalOverlay button[aria-label="닫기"]:hover {
+            background-color: #d5dde8 !important;
+            color: #0f172a !important;
+        }
+        html:not(.dark) #cameraSelectModalOverlay .camera-option-card:not(.camera-option-selected) {
+            background-color: #ffffff !important;
+            border-color: #cbd5e1 !important;
+        }
         html:not(.dark) #cameraSelectModalOverlay .camera-option-card:not(.camera-option-selected):hover {
-            background-color: #d8dee9 !important;
-            border-color: #b8c2d1 !important;
+            background-color: #eef2f8 !important;
+            border-color: #94a3b8 !important;
         }
         html:not(.dark) #cameraSelectModalOverlay .camera-option-selected {
-            background-color: #dfe9f7 !important;
-            border-color: #3b82f6 !important;
+            background-color: #e6f0fe !important;
+            border-color: #2563eb !important;
         }
         html:not(.dark) #cameraSelectModalOverlay .camera-option-name {
             color: #0f172a !important;
         }
         html:not(.dark) #cameraSelectModalOverlay .bg-zinc-800\/80 {
-            background-color: #dde3ec !important;
-            border-color: #c2cbd8 !important;
-            color: #334155 !important;
+            background-color: #ffffff !important;
+            border-color: #cbd5e1 !important;
+            color: #1e293b !important;
         }
         html:not(.dark) #cameraSelectModalOverlay .bg-zinc-800\/80:hover {
-            background-color: #d0d8e4 !important;
+            background-color: #e2e8f0 !important;
         }
         html:not(.dark) #appCloseModalOverlay .bg-\[\#0f1117\] {
             background-color: #e3e7ef !important;
@@ -387,7 +500,6 @@
 
         html:not(.dark) input.bg-transparent {
             background-color: transparent !important;
-            color: #2563eb !important;
         }
 
         html:not(.dark) input::placeholder,
@@ -421,13 +533,25 @@
             border-color: #e2e8f0 !important;
         }
 
-        /* 마이페이지 서브탭 비활성 버튼 */
-        html:not(.dark) #tabContentMypage button:not(.bg-blue-600):not(.bg-emerald-600):not(.bg-amber-600):not(.text-rose-400):not(.bg-rose-600) {
+        /* 마이페이지 서브탭 비활성 버튼 (사이드바 네비게이션에만 적용하여 테스트/프리셋 버튼 색상 보존) */
+        html:not(.dark) #tabContentMypage #mypageNavBtnProfile:not(.bg-blue-600),
+        html:not(.dark) #tabContentMypage #mypageNavBtnDevice:not(.bg-blue-600),
+        html:not(.dark) #tabContentMypage #mypageNavBtnSettings:not(.bg-blue-600),
+        html:not(.dark) #tabContentMypage #mypageNavBtnPassword:not(.bg-blue-600) {
             color: #475569 !important;
         }
-        html:not(.dark) #tabContentMypage button:not(.bg-blue-600):not(.bg-emerald-600):not(.bg-amber-600):not(.text-rose-400):not(.bg-rose-600):hover {
+        html:not(.dark) #tabContentMypage #mypageNavBtnProfile:not(.bg-blue-600):hover,
+        html:not(.dark) #tabContentMypage #mypageNavBtnDevice:not(.bg-blue-600):hover,
+        html:not(.dark) #tabContentMypage #mypageNavBtnSettings:not(.bg-blue-600):hover,
+        html:not(.dark) #tabContentMypage #mypageNavBtnPassword:not(.bg-blue-600):hover {
             color: #0f172a !important;
-            background-color: #f1f5f9 !important;
+            background-color: #e2e8f0 !important;
+        }
+
+        /* 대시보드 기간 탭 비활성 버튼 호버 가독성 보장 */
+        html:not(.dark) #tabContentDashboard button:not(.bg-blue-600):not(.bg-rose-600):hover {
+            color: #0f172a !important;
+            background-color: #d5dde8 !important;
         }
 
         /* 로그아웃 확인 모달 라이트 테마 */
@@ -458,9 +582,117 @@
             border-color: #fecdd3 !important;
         }
 
-        /* 컬러 버튼 텍스트 흰색 보장 */
+        /* 글로벌 라이트 모드 텍스트 색상 계조 & 포인트 컬러 고대비 오버라이드 */
+        html:not(.dark) .text-zinc-100 {
+            color: #0f172a !important;
+        }
+        html:not(.dark) .text-zinc-200 {
+            color: #1e293b !important;
+        }
+        html:not(.dark) .text-zinc-300 {
+            color: #334155 !important;
+        }
+        html:not(.dark) .text-zinc-400,
+        html:not(.dark) .text-slate-400 {
+            color: #475569 !important;
+        }
+        html:not(.dark) .text-zinc-500 {
+            color: #526075 !important;
+        }
+        html:not(.dark) .text-zinc-600 {
+            color: #64748b !important;
+        }
+        html:not(.dark) .text-blue-200 {
+            color: #1e3a8a !important;
+        }
+        html:not(.dark) .text-blue-300,
+        html:not(.dark) .text-blue-400 {
+            color: #1d4ed8 !important;
+        }
+        html:not(.dark) .text-sky-300,
+        html:not(.dark) .text-sky-400 {
+            color: #0369a1 !important;
+        }
+        html:not(.dark) .text-cyan-300,
+        html:not(.dark) .text-cyan-400 {
+            color: #0e7490 !important;
+        }
+        html:not(.dark) .text-indigo-300,
+        html:not(.dark) .text-indigo-400 {
+            color: #4338ca !important;
+        }
+        html:not(.dark) .text-emerald-300,
+        html:not(.dark) .text-emerald-400 {
+            color: #047857 !important;
+        }
+        html:not(.dark) .text-teal-300,
+        html:not(.dark) .text-teal-400 {
+            color: #0f766e !important;
+        }
+        html:not(.dark) .text-amber-300,
+        html:not(.dark) .text-amber-400 {
+            color: #b45309 !important;
+        }
+        html:not(.dark) .text-amber-500 {
+            color: #d97706 !important;
+        }
+        html:not(.dark) .text-orange-300,
+        html:not(.dark) .text-orange-400 {
+            color: #c2410c !important;
+        }
+        html:not(.dark) .text-rose-300,
+        html:not(.dark) .text-rose-400 {
+            color: #be123c !important;
+        }
+        html:not(.dark) .text-red-300,
+        html:not(.dark) .text-red-400 {
+            color: #b91c1c !important;
+        }
+        html:not(.dark) .text-purple-300,
+        html:not(.dark) .text-purple-400 {
+            color: #6d28d9 !important;
+        }
+
+        /* 호버 상태 라이트 모드 보정 */
+        html:not(.dark) .hover\:bg-zinc-800:hover,
+        html:not(.dark) .hover\:bg-zinc-800\/40:hover,
+        html:not(.dark) .hover\:bg-zinc-800\/60:hover,
+        html:not(.dark) .hover\:bg-zinc-700:hover {
+            background-color: #d5dde8 !important;
+        }
+        html:not(.dark) .hover\:bg-emerald-900\/30:hover,
+        html:not(.dark) .hover\:bg-emerald-600\/30:hover {
+            background-color: #bbf7d0 !important;
+        }
+        html:not(.dark) .hover\:bg-blue-600\/30:hover,
+        html:not(.dark) .hover\:bg-blue-500\/20:hover {
+            background-color: #bfdbfe !important;
+        }
+        html:not(.dark) .hover\:bg-purple-600\/30:hover {
+            background-color: #e9d5ff !important;
+        }
+        html:not(.dark) .hover\:bg-red-600\/30:hover,
+        html:not(.dark) .hover\:bg-rose-500\/20:hover {
+            background-color: #fecdd3 !important;
+        }
+        html:not(.dark) .hover\:text-zinc-200:hover {
+            color: #0f172a !important;
+        }
+        html:not(.dark) .hover\:text-blue-400:hover {
+            color: #1d4ed8 !important;
+        }
+
+        /* 컬러 버튼 텍스트 흰색 보장 (최후순위) */
         html:not(.dark) .bg-blue-600,
         html:not(.dark) .bg-blue-600 *,
+        html:not(.dark) .bg-blue-500,
+        html:not(.dark) .bg-blue-500 *,
+        html:not(.dark) .bg-emerald-600,
+        html:not(.dark) .bg-emerald-600 *,
+        html:not(.dark) .bg-amber-600,
+        html:not(.dark) .bg-amber-600 *,
+        html:not(.dark) .bg-purple-600,
+        html:not(.dark) .bg-purple-600 *,
         html:not(.dark) .bg-rose-600,
         html:not(.dark) .bg-rose-600 * {
             color: #ffffff !important;
@@ -1096,7 +1328,7 @@
                             <span id="bmGradeBadge" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/30">S등급</span>
                         </div>
                         <div class="mt-2.5 flex items-baseline gap-2">
-                            <span id="bmMyRankText" class="text-2xl font-extrabold text-blue-400 font-mono">상위 25.0%</span>
+                            <span id="bmMyRankText" class="text-2xl font-extrabold text-blue-400 tabular-nums">상위 25.0%</span>
                         </div>
                         <div class="mt-2 flex items-center gap-1.5 text-[11px] text-emerald-400">
                             <i class="fa-solid fa-medal text-amber-400 text-xs"></i>
@@ -1110,12 +1342,12 @@
                             <span class="text-xs text-zinc-400 font-medium">바른 자세율 비교</span>
                         </div>
                         <div class="mt-2.5 flex items-baseline gap-2">
-                            <span id="bmMyRateText" class="text-2xl font-extrabold text-blue-400 font-mono">88.5%</span>
+                            <span id="bmMyRateText" class="text-2xl font-extrabold text-blue-400 tabular-nums">88.5%</span>
                             <span class="text-xs text-zinc-400">내 유지율</span>
                         </div>
                         <div class="mt-2 text-[11px] text-zinc-400 flex items-center justify-between">
                             <span>전체 평균:</span>
-                            <span id="bmAvgRateText" class="font-semibold text-zinc-300">74.3%</span>
+                            <span id="bmAvgRateText" class="font-semibold text-zinc-300 tabular-nums">74.3%</span>
                         </div>
                     </div>
 
@@ -1123,14 +1355,14 @@
                     <div class="bg-[#0f1117] p-4 rounded-xl border border-zinc-800/80 flex flex-col justify-between">
                         <div class="flex items-center justify-between">
                             <span class="text-xs text-zinc-400 font-medium">총 측정 시간</span>
-                            <span class="text-[10px] text-zinc-500 font-mono">관리 지속력</span>
+                            <span class="text-[10px] text-zinc-500">관리 지속력</span>
                         </div>
                         <div class="mt-2.5 flex items-baseline gap-2">
-                            <span id="bmMyTimeText" class="text-2xl font-extrabold text-zinc-100 font-mono">2시간 15분</span>
+                            <span id="bmMyTimeText" class="text-2xl font-extrabold text-zinc-100 tabular-nums">2시간 15분</span>
                         </div>
                         <div class="mt-2 text-[11px] text-zinc-400 flex items-center justify-between">
                             <span>전체 평균:</span>
-                            <span id="bmAvgTimeText" class="font-semibold text-zinc-300">1시간 10분</span>
+                            <span id="bmAvgTimeText" class="font-semibold text-zinc-300 tabular-nums">1시간 10분</span>
                         </div>
                     </div>
 
@@ -1262,9 +1494,9 @@
                                     <th class="py-3 px-4 text-center">최근 활동</th>
                                 </tr>
                             </thead>
-                            <tbody id="bmLeaderboardBody" class="divide-y divide-zinc-800/60 font-mono text-xs">
+                            <tbody id="bmLeaderboardBody" class="divide-y divide-zinc-800/60 tabular-nums text-xs">
                                 <tr>
-                                    <td colspan="7" class="py-8 text-center text-zinc-500 font-sans">
+                                    <td colspan="7" class="py-8 text-center text-zinc-500">
                                         <i class="fa-solid fa-spinner fa-spin text-base text-blue-400 mb-2 block"></i>
                                         랭킹 데이터를 집계하고 있습니다...
                                     </td>
@@ -4996,8 +5228,9 @@
                 }
 
                 const isLight = document.documentElement.classList.contains('light');
-                const gridColor = isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.08)';
-                const textColor = isLight ? '#475569' : '#a1a1aa';
+                const gridColor = isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.08)';
+                const textColor = isLight ? '#1e293b' : '#a1a1aa';
+                const chartFontFamily = "'Pretendard', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', system-ui, sans-serif";
 
                 const myData = [
                     Math.round(myRadar?.goodRate ?? myRadar?.goodPostureRate ?? 0),
@@ -5024,21 +5257,21 @@
                             {
                                 label: '나 (My Score)',
                                 data: myData,
-                                borderColor: '#3b82f6',
+                                borderColor: isLight ? '#1d4ed8' : '#3b82f6',
                                 backgroundColor: 'rgba(59, 130, 246, 0.25)',
                                 borderWidth: 2,
-                                pointBackgroundColor: '#3b82f6',
+                                pointBackgroundColor: isLight ? '#1d4ed8' : '#3b82f6',
                                 pointBorderColor: '#fff',
                                 pointHoverRadius: 6
                             },
                             {
                                 label: '전체 평균 (Average)',
                                 data: avgData,
-                                borderColor: '#a855f7',
+                                borderColor: isLight ? '#7c3aed' : '#a855f7',
                                 backgroundColor: 'rgba(168, 85, 247, 0.15)',
                                 borderWidth: 2,
                                 borderDash: [4, 4],
-                                pointBackgroundColor: '#a855f7',
+                                pointBackgroundColor: isLight ? '#7c3aed' : '#a855f7',
                                 pointBorderColor: '#fff',
                                 pointHoverRadius: 5
                             }
@@ -5053,7 +5286,9 @@
                             tooltip: {
                                 backgroundColor: isLight ? '#eef1f6' : '#18181b',
                                 titleColor: isLight ? '#0f172a' : '#f4f4f5',
+                                titleFont: { family: chartFontFamily },
                                 bodyColor: isLight ? '#334155' : '#a1a1aa',
+                                bodyFont: { family: chartFontFamily },
                                 borderColor: isLight ? '#b8c2d1' : '#27272a',
                                 borderWidth: 1,
                                 callbacks: {
@@ -5078,6 +5313,7 @@
                                 },
                                 pointLabels: {
                                     font: {
+                                        family: chartFontFamily,
                                         size: 11,
                                         weight: '600'
                                     },
@@ -5197,7 +5433,7 @@
                 if (ranking.length === 0) {
                     tbody.innerHTML = `
                         <tr>
-                            <td colspan="7" class="py-8 text-center text-zinc-500 font-sans">
+                            <td colspan="7" class="py-8 text-center text-zinc-500">
                                 등록된 사용자 비교 데이터가 없습니다.
                             </td>
                         </tr>
@@ -5213,13 +5449,13 @@
                         const pct = item.percentile != null ? Number(item.percentile) : (Number(item.rank || 1) * 100 / Math.max(1, ranking.length));
                         let rankBadge = '';
                         if (pct <= 25) {
-                            rankBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-300 text-xs font-bold border border-amber-400/40 font-mono">🏆 상위 ${pct.toFixed(1)}%</span>`;
+                            rankBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-300 text-xs font-bold border border-amber-400/40 tabular-nums">🏆 상위 ${pct.toFixed(1)}%</span>`;
                         } else if (pct <= 50) {
-                            rankBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 text-xs font-semibold border border-blue-500/40 font-mono">상위 ${pct.toFixed(1)}%</span>`;
+                            rankBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 text-xs font-semibold border border-blue-500/40 tabular-nums">상위 ${pct.toFixed(1)}%</span>`;
                         } else if (pct <= 75) {
-                            rankBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-xs font-medium border border-emerald-500/30 font-mono">상위 ${pct.toFixed(1)}%</span>`;
+                            rankBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-xs font-medium border border-emerald-500/30 tabular-nums">상위 ${pct.toFixed(1)}%</span>`;
                         } else {
-                            rankBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-800 text-zinc-400 text-xs border border-zinc-700/60 font-mono">상위 ${pct.toFixed(1)}%</span>`;
+                            rankBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-800 text-zinc-400 text-xs border border-zinc-700/60 tabular-nums">상위 ${pct.toFixed(1)}%</span>`;
                         }
 
                         let gradeColor = 'bg-zinc-500/10 text-zinc-400 border-zinc-500/20';
@@ -5227,7 +5463,7 @@
                         else if (item.grade === 'A') gradeColor = 'bg-blue-500/10 text-blue-400 border-blue-500/30 font-semibold';
                         else if (item.grade === 'B') gradeColor = 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30';
 
-                        const meTag = isMe ? '<span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-blue-600 text-white font-sans">나</span>' : '';
+                        const meTag = isMe ? '<span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-blue-600 text-white">나</span>' : '';
                         const timeDisplay = item.formattedMeasurementTime || formatBenchmarkTime(item.measurementSeconds);
                         const weaknessDisplay = item.primaryWeakness || '양호';
                         const rawName = item.userName || item.userId || '';
@@ -5236,20 +5472,20 @@
                         return `
                             <tr class="${rowBg} ${borderStyle} transition-colors">
                                 <td class="py-3 px-4 text-center">${rankBadge}</td>
-                                <td class="py-3 px-4 font-sans font-medium flex items-center gap-1.5">
+                                <td class="py-3 px-4 font-medium flex items-center gap-1.5">
                                     <div class="w-6 h-6 rounded-full ${isMe ? 'bg-blue-600/30 text-blue-400 border border-blue-500/40' : 'bg-zinc-800 text-zinc-400'} flex items-center justify-center text-[10px]">
                                         <i class="fa-solid fa-user"></i>
                                     </div>
                                     <span>${escapeHtml(displayName)}</span>
                                     ${meTag}
                                 </td>
-                                <td class="py-3 px-4 text-center font-bold text-zinc-100">${Number(item.goodPostureRate || 0).toFixed(1)}%</td>
+                                <td class="py-3 px-4 text-center font-bold text-zinc-100 tabular-nums">${Number(item.goodPostureRate || 0).toFixed(1)}%</td>
                                 <td class="py-3 px-4 text-center">
                                     <span class="px-2 py-0.5 rounded text-[10px] border ${gradeColor}">${item.grade || 'B'}</span>
                                 </td>
-                                <td class="py-3 px-4 text-center font-sans text-zinc-400">${timeDisplay}</td>
-                                <td class="py-3 px-4 text-center font-sans text-xs ${weaknessDisplay === '양호' || weaknessDisplay === '전체 양호' ? 'text-emerald-400' : 'text-amber-300'}">${escapeHtml(weaknessDisplay)}</td>
-                                <td class="py-3 px-4 text-center font-sans text-zinc-500 text-[11px]">${escapeHtml(item.lastActive || '-')}</td>
+                                <td class="py-3 px-4 text-center tabular-nums text-zinc-400">${timeDisplay}</td>
+                                <td class="py-3 px-4 text-center text-xs ${weaknessDisplay === '양호' || weaknessDisplay === '전체 양호' ? 'text-emerald-400' : 'text-amber-300'}">${escapeHtml(weaknessDisplay)}</td>
+                                <td class="py-3 px-4 text-center text-zinc-500 text-[11px]">${escapeHtml(item.lastActive || '-')}</td>
                             </tr>
                         `;
                     }).join('');
@@ -6022,7 +6258,7 @@
             if (trendLineChartInstance && trendLineChartInstance.options) {
                 const isLight = theme === 'light';
                 const gridColor = isLight ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.05)';
-                const textColor = isLight ? '#64748b' : '#a1a1aa';
+                const textColor = isLight ? '#334155' : '#a1a1aa';
 
                 if (trendLineChartInstance.options.scales) {
                     if (trendLineChartInstance.options.scales.x) {
@@ -6042,8 +6278,18 @@
             // 사용자 비교 레이더 차트 테마 동기화
             if (benchmarkRadarChartInstance && benchmarkRadarChartInstance.options) {
                 const isLight = theme === 'light';
-                const gridColor = isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.08)';
-                const textColor = isLight ? '#475569' : '#a1a1aa';
+                const gridColor = isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.08)';
+                const textColor = isLight ? '#1e293b' : '#a1a1aa';
+                if (benchmarkRadarChartInstance.data && Array.isArray(benchmarkRadarChartInstance.data.datasets)) {
+                    if (benchmarkRadarChartInstance.data.datasets[0]) {
+                        benchmarkRadarChartInstance.data.datasets[0].borderColor = isLight ? '#1d4ed8' : '#3b82f6';
+                        benchmarkRadarChartInstance.data.datasets[0].pointBackgroundColor = isLight ? '#1d4ed8' : '#3b82f6';
+                    }
+                    if (benchmarkRadarChartInstance.data.datasets[1]) {
+                        benchmarkRadarChartInstance.data.datasets[1].borderColor = isLight ? '#7c3aed' : '#a855f7';
+                        benchmarkRadarChartInstance.data.datasets[1].pointBackgroundColor = isLight ? '#7c3aed' : '#a855f7';
+                    }
+                }
                 if (benchmarkRadarChartInstance.options.scales && benchmarkRadarChartInstance.options.scales.r) {
                     benchmarkRadarChartInstance.options.scales.r.grid.color = gridColor;
                     benchmarkRadarChartInstance.options.scales.r.angleLines.color = gridColor;
