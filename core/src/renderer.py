@@ -19,7 +19,7 @@ class DualViewRenderer:
         status_texts=None,
         status_color=(0, 255, 0),
         show_landmarks=True,
-        pitch_threshold=15.0
+        pitch_threshold=9.0
     ):
         h, w, c = frame.shape
         
@@ -78,7 +78,7 @@ class DualViewRenderer:
         for pt in (pt1, pt234, pt454, pt11, pt12):
             cv2.circle(canvas, pt, 4, (0, 0, 255), -1)
 
-    def _draw_hud(self, canvas, status_texts, status_color, show_landmarks, pitch_threshold=15.0):
+    def _draw_hud(self, canvas, status_texts, status_color, show_landmarks, pitch_threshold=9.0):
         """HUD 정보창 렌더링 (수치 전용)"""
         text_list = [status_texts] if isinstance(status_texts, str) else (status_texts or ())
         
@@ -99,7 +99,7 @@ class DualViewRenderer:
                     try:
                         num_str = text.replace("Sensor Angle:", "").replace("deg", "").strip()
                         angle_val = float(num_str)
-                        th = float(pitch_threshold) if pitch_threshold else 15.0
+                        th = float(pitch_threshold) if pitch_threshold else 9.0
                         angle_color = (90, 90, 255) if abs(angle_val) >= th else (110, 240, 130)
                     except (ValueError, TypeError):
                         angle_color = (220, 220, 220)

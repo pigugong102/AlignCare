@@ -326,7 +326,7 @@ def main():
             else:
                 analyzer.update_external_sensor(
                     data.get("sensorPitch"),
-                    data.get("pitchThreshold", 15.0)
+                    data.get("pitchThreshold", 9.0)
                 )
         elif action == "sensor_clear":
             analyzer.clear_external_sensor()
