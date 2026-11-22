@@ -3192,9 +3192,15 @@
                 ? data.sensorAngle
                 : ((data.p !== undefined && data.p !== null) ? data.p : ((data.pitch !== undefined && data.pitch !== null) ? data.pitch : data.angle));
             if (rawSensorVal !== undefined && rawSensorVal !== null) {
-                currentSensorAngle = parseFloat(rawSensorVal);
-                if (isCalibMeasuringSensor && !isNaN(currentSensorAngle)) {
-                    calibSensorAngleSum += currentSensorAngle;
+                const parsedVal = parseFloat(rawSensorVal);
+                // 영점 완료 직후 큐에 남아있던 이전 측정(MEASURING/WAITING) 단계의 잔여 각도 패킷 폐기 (영점 복귀 튐 차단)
+                if (isSensorCalibrated && (data.calib === 'MEASURING' || data.calib === 'WAITING')) {
+                    // 과거 패킷 무시
+                } else {
+                    currentSensorAngle = parsedVal;
+                }
+                if (isCalibMeasuringSensor && !isNaN(parsedVal)) {
+                    calibSensorAngleSum += parsedVal;
                     calibSensorAngleCount++;
                 }
             }
@@ -3576,21 +3582,18 @@
                         if (countdownNum) countdownNum.innerText = 'OK';
                         if (btnText) btnText.innerText = '영점 보정 완료';
 
-                        // # 기준 자세 0도 보정 (5초 측정 구간 평균 각도를 기준 0.0도로 설정)
-                        if (calibSensorAngleCount > 0) {
-                            zeroOffsetAngle = calibSensorAngleSum / calibSensorAngleCount;
-                        } else {
-                            zeroOffsetAngle = (currentSensorAngle !== null && currentSensorAngle !== undefined) ? currentSensorAngle : 0.0;
-                        }
+                        // # 기준 자세 0도 보정 (하드웨어 BNO055 3D 공간 벡터가 현재 바른 자세를 0.0° 기준으로 자동 동기화)
+                        zeroOffsetAngle = 0.0;
                         isSensorCalibrated = true;
                         isVisionCalibrated = true;
                         badPostureDurationCount = 0;
                         badPostureStartTime = 0;
                         goodPostureStreakCount = 0;
                         const valZeroElem = document.getElementById('valZeroAngle');
-                        if (valZeroElem) valZeroElem.innerText = `${zeroOffsetAngle.toFixed(1)}°`;
-                        if (isBleConnected() && currentSensorAngle !== null && !isNaN(currentSensorAngle)) {
-                            pushSensorAngleToVision(currentSensorAngle - zeroOffsetAngle);
+                        if (valZeroElem) valZeroElem.innerText = `0.0°`;
+                        currentSensorAngle = 0.0;
+                        if (isBleConnected()) {
+                            pushSensorAngleToVision(0.0);
                         }
 
                         calibFinishTimerId = setTimeout(() => {
@@ -3602,7 +3605,7 @@
                             }
                             if (btnText) btnText.innerText = '자세 영점 맞추기 (5초)';
                             isCalibrating = false;
-                            showToast(`영점 보정이 완료되었습니다. (기준 자세: ${zeroOffsetAngle.toFixed(1)}° 등록)`);
+                            showToast('영점 보정이 완료되었습니다. (기준 자세: 0.0° 등록)');
                         }, 500);
                     }
                 }, 1000);
@@ -3628,6 +3631,7 @@
             if (btnText) btnText.innerText = '자세 영점 맞추기 (5초)';
 
             zeroOffsetAngle = 0.0;
+            currentSensorAngle = 0.0;
             isSensorCalibrated = false;
             isVisionCalibrated = false;
             latestCrossVerifiedPosture = 'NORMAL';
