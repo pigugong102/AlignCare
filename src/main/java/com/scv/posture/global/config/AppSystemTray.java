@@ -72,9 +72,6 @@ public class AppSystemTray {
                 false,
                 4500
         );
-        if (shown) {
-            return true;
-        }
         Thread fallbackThread = new Thread(() -> {
             try {
                 if (!isInitialized) {
@@ -83,7 +80,7 @@ public class AppSystemTray {
                 if (trayIcon != null) {
                     trayIcon.displayMessage(
                             "AlignCare 알림 테스트",
-                            "우측 하단 팝업 알림(트레이 배너)이\n정상적으로 작동하고 있습니다.",
+                            "우측 하단 팝업 알림(트레이 배너)이 정상적으로 작동하고 있습니다.",
                             TrayIcon.MessageType.INFO
                     );
                 }
@@ -93,7 +90,7 @@ public class AppSystemTray {
         }, "tray-test-fallback");
         fallbackThread.setDaemon(true);
         fallbackThread.start();
-        return false;
+        return shown;
     }
 
     @jakarta.annotation.PostConstruct

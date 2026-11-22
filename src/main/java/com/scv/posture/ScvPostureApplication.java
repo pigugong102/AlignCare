@@ -52,7 +52,9 @@ public class ScvPostureApplication {
         }
 
         try {
-            SpringApplication.run(ScvPostureApplication.class, args);
+            SpringApplication app = new SpringApplication(ScvPostureApplication.class);
+            app.setHeadless(false);
+            app.run(args);
         } catch (Throwable t) {
             if (isStandaloneApp) {
                 AppSplashWindow.close();

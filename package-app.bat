@@ -68,7 +68,7 @@ if exist "release\AlignCare" (
 )
 
 echo Packaging AlignCare.exe with optimized custom runtime and JVM parameters...
-"%JDK_BIN%\jpackage.exe" --name "AlignCare" --icon "icon.ico" --input "build\libs" --main-jar "scvposture.jar" --type app-image --dest "release" --runtime-image "build\custom-runtime" --java-options "-Dspring.profiles.active=prod -Dapp.launch-window.enabled=true -Xms128m -Xmx384m -XX:+UseParallelGC"
+"%JDK_BIN%\jpackage.exe" --name "AlignCare" --icon "icon.ico" --input "build\libs" --main-jar "scvposture.jar" --type app-image --dest "release" --runtime-image "build\custom-runtime" --java-options "-Dspring.profiles.active=prod -Dapp.launch-window.enabled=true -Djava.awt.headless=false -Xms128m -Xmx384m -XX:+UseParallelGC"
 if errorlevel 1 (
     echo [ERROR] jpackage packaging failed.
     pause

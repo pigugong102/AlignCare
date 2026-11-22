@@ -152,6 +152,30 @@ public class FirebaseFirestoreService {
         return findUser(userIdOrEmail).isPresent();
     }
 
+    // # Firestore 전체 사용자 목록 조회 (사용자별 벤치마크 및 랭킹 산출용)
+    public List<Map<String, Object>> fetchAllUsers() {
+        if (!isFirebaseEnabled()) {
+            return Collections.emptyList();
+        }
+        try {
+            QuerySnapshot snapshot = firestore.collection("users").get().get();
+            if (snapshot.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<Map<String, Object>> list = new ArrayList<>(snapshot.size());
+            for (QueryDocumentSnapshot doc : snapshot.getDocuments()) {
+                Map<String, Object> data = new HashMap<>(doc.getData());
+                data.put("userId", doc.getId());
+                list.add(data);
+            }
+            return list;
+        } catch (Exception e) {
+            checkQuotaException(e);
+            log.warn("[FirebaseFirestoreService] Failed to fetch all users from Firestore: {}", e.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
     // # Firestore 문서 삭제 (계정 ID 변경 시 이전 문서 정리 등)
     public void deleteDocument(String collectionName, String docId) {
         if (!isFirebaseEnabled() || docId == null || docId.isBlank()) return;
@@ -288,6 +312,35 @@ public class FirebaseFirestoreService {
             return Collections.emptyList();
         }
         try {
+            long days = java.time.temporal.ChronoUnit.DAYS.between(startDate, endDate);
+            // 3일 초과인 경우 (최근 7일, 이번달 등) 일자별 수십 회의 개별 HTTP 왕복 대신 단일 whereEqualTo 쿼리로 1번에 초고속 조회
+            if (days > 3) {
+                QuerySnapshot snapshot = firestore.collection("dashboard_stats")
+                        .whereEqualTo("userId", userId.trim())
+                        .get().get();
+                if (snapshot.isEmpty()) {
+                    return Collections.emptyList();
+                }
+                List<Map<String, Object>> result = new ArrayList<>();
+                for (QueryDocumentSnapshot doc : snapshot.getDocuments()) {
+                    Map<String, Object> data = doc.getData();
+                    String dateStr = (String) data.get("date");
+                    if (dateStr != null) {
+                        try {
+                            LocalDate d = LocalDate.parse(dateStr);
+                            if (!d.isBefore(startDate) && !d.isAfter(endDate)) {
+                                result.add(data);
+                            }
+                        } catch (Exception e) {
+                            result.add(data);
+                        }
+                    } else {
+                        result.add(data);
+                    }
+                }
+                return result;
+            }
+
             List<Map<String, Object>> result = new ArrayList<>();
             LocalDate cur = startDate;
             while (!cur.isAfter(endDate)) {
@@ -304,6 +357,39 @@ public class FirebaseFirestoreService {
         } catch (Exception e) {
             checkQuotaException(e);
             log.warn("[FirebaseFirestoreService] Failed to query dashboard_stats range for '{}': {}", userId, e.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    // # Firestore 전체 사용자의 일별 대시보드 통계 목록 조회 (벤치마크 및 통계 비교용)
+    public List<Map<String, Object>> fetchAllDashboardStats(String dateStr) {
+        if (!isFirebaseEnabled()) {
+            return Collections.emptyList();
+        }
+        try {
+            QuerySnapshot snapshot;
+            if (dateStr != null && !dateStr.isBlank()) {
+                snapshot = firestore.collection("dashboard_stats")
+                        .whereEqualTo("date", dateStr.trim())
+                        .get().get();
+            } else {
+                snapshot = firestore.collection("dashboard_stats")
+                        .limit(200)
+                        .get().get();
+            }
+            if (snapshot.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<Map<String, Object>> result = new ArrayList<>(snapshot.size());
+            for (QueryDocumentSnapshot doc : snapshot.getDocuments()) {
+                Map<String, Object> data = new HashMap<>(doc.getData());
+                data.put("docId", doc.getId());
+                result.add(data);
+            }
+            return result;
+        } catch (Exception e) {
+            checkQuotaException(e);
+            log.warn("[FirebaseFirestoreService] Failed to fetch all dashboard_stats from Firestore: {}", e.getMessage());
             return Collections.emptyList();
         }
     }
