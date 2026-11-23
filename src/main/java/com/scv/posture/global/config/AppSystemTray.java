@@ -202,8 +202,8 @@ public class AppSystemTray {
             } catch (Exception ignored) {}
         }
 
-        // 2. 창이 최소화되어 있거나 다른 창에 가려진(백그라운드/비활성) 상태일 때만 윈도우 우측 하단 시스템 알림 표출
-        if (trayNotificationEnabled && isWindowMinimizedOrCovered()) {
+        // 2. 윈도우 창 포커스 여부와 무관하게 설정 활성화 시 우측 하단 시스템 팝업 알림 표출
+        if (trayNotificationEnabled) {
             String title = isFirstBadTransition ? "AlignCare 자세 교정 알림" : "AlignCare 자세 교정 재알림";
             String body = isFirstBadTransition
                     ? "[" + korLabel + "] 불량 자세가 감지되었습니다.\n바른 자세로 교정해주세요!"
