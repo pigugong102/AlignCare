@@ -306,7 +306,11 @@ def main():
                 "detailedIssues": list(analyzer.latest_detailed_confirmed),
                 "confirmedIssues": analyzer.buffer.get_confirmed_bad_issues(),
                 "isUserAway": bool(analyzer.buffer.is_user_away),
-                "isUndetected": bool(getattr(analyzer, "latest_is_undetected", False))
+                "isUndetected": bool(getattr(analyzer, "latest_is_undetected", False)),
+                "isFacingSide": bool(analyzer.is_facing_side),
+                "liveMetrics": dict(analyzer.latest_metrics) if analyzer.latest_metrics else None,
+                "bufferStatus": dict(analyzer.latest_buffer_status) if analyzer.latest_buffer_status else None,
+                "warningIssues": analyzer.buffer.get_warning_issues()
             }
 
     def get_cameras_snapshot():

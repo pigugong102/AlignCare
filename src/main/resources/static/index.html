@@ -1021,26 +1021,100 @@
                         </div>
                     </div>
 
-                    <!-- # 카메라 뷰포트 (웹캠 원본 해상도 640x480 4:3 비율 동기화 및 object-cover 적용으로 레터박스/필러박스 완전 제거) -->
-                    <div id="videoContainer" style="aspect-ratio: 4 / 3;" class="relative w-full max-w-[800px] mx-auto bg-[#0f1117] p-0 rounded-xl overflow-hidden flex items-center justify-center border border-zinc-800 transition-all">
-                        <img id="webcamStreamImg" style="object-fit: cover;" class="block w-full h-full object-cover hidden" alt="실시간 카메라 스트림">
+                    <!-- # 카메라 뷰포트 + 우측 로컬 실시간 자세 상태 패널 -->
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                        <!-- # 카메라 뷰포트 (웹캠 원본 해상도 640x480 4:3 비율 동기화 및 object-cover 적용) -->
+                        <div id="videoContainer" style="aspect-ratio: 4 / 3;" class="lg:col-span-8 relative w-full bg-[#0f1117] p-0 rounded-xl overflow-hidden flex items-center justify-center border border-zinc-800 transition-all">
+                            <img id="webcamStreamImg" style="object-fit: cover;" class="block w-full h-full object-cover hidden" alt="실시간 카메라 스트림">
 
-                        <!-- # 카메라 꺼짐 안내 -->
-                        <div id="cameraPlaceholder" class="flex flex-col items-center justify-center text-center p-8 text-zinc-500">
-                            <div class="w-14 h-14 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 mb-3 text-2xl shadow-inner">
-                                <i id="cameraPlaceholderIcon" class="fa-solid fa-video-slash"></i>
+                            <!-- # 카메라 꺼짐 안내 -->
+                            <div id="cameraPlaceholder" class="flex flex-col items-center justify-center text-center p-8 text-zinc-500">
+                                <div class="w-14 h-14 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 mb-3 text-2xl shadow-inner">
+                                    <i id="cameraPlaceholderIcon" class="fa-solid fa-video-slash"></i>
+                                </div>
+                                <p id="cameraPlaceholderTitle" class="text-sm font-semibold text-zinc-300">카메라가 꺼져 있습니다</p>
+                                <p id="cameraPlaceholderDesc" class="text-xs text-zinc-500 mt-1 max-w-md hidden"></p>
                             </div>
-                            <p id="cameraPlaceholderTitle" class="text-sm font-semibold text-zinc-300">카메라가 꺼져 있습니다</p>
-                            <p id="cameraPlaceholderDesc" class="text-xs text-zinc-500 mt-1 max-w-md hidden"></p>
+
+                            <!-- # 영점 보정 카운트다운 (1.5초 준비 대기 후 5초 측정 표시) -->
+                            <div id="calibrationModalOverlay" class="absolute inset-0 z-20 flex items-center justify-center pointer-events-none hidden">
+                                <div class="px-5 h-14 min-w-[3.5rem] rounded-full bg-black/65 border border-white/20 flex items-center justify-center shadow-lg">
+                                    <span id="calibCountdownNum" class="text-2xl font-extrabold text-white select-none">준비</span>
+                                </div>
+                            </div>
                         </div>
 
-                        <!-- # 영점 보정 카운트다운 (1.5초 준비 대기 후 5초 측정 표시) -->
-                        <div id="calibrationModalOverlay" class="absolute inset-0 z-20 flex items-center justify-center pointer-events-none hidden">
-                            <div class="px-5 h-14 min-w-[3.5rem] rounded-full bg-black/65 border border-white/20 flex items-center justify-center shadow-lg">
-                                <span id="calibCountdownNum" class="text-2xl font-extrabold text-white select-none">준비</span>
+                        <!-- # 우측 로컬 실시간 상태 패널 (로컬 비전 엔진 메모리 직접 조회, DB/Firebase 토큰 소모 0) -->
+                        <aside id="livePostureSidePanel" class="lg:col-span-4 h-full flex flex-col justify-between gap-3 bg-[#0f1117] border border-zinc-800/80 rounded-xl p-4">
+                            <!-- 1. 현재 판정 상태 -->
+                            <div id="livePanelStatusBox" class="p-3.5 rounded-xl bg-[#13161f] border border-zinc-800/80 transition-colors">
+                                <div class="flex items-center justify-between gap-2 mb-1.5">
+                                    <span class="text-[11px] font-semibold text-zinc-400">현재 판정 상태</span>
+                                    <span id="livePanelStatusBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700/80 whitespace-nowrap">대기</span>
+                                </div>
+                                <div class="flex items-center gap-2.5 mt-1">
+                                    <div id="livePanelStatusIcon" class="w-8 h-8 rounded-lg bg-zinc-800/80 border border-zinc-700/70 flex items-center justify-center text-zinc-400 text-sm shrink-0">
+                                        <i class="fa-solid fa-circle-pause"></i>
+                                    </div>
+                                    <div class="min-w-0">
+                                        <p id="livePanelStatusTitle" class="text-sm font-bold text-zinc-100 truncate">측정 대기 중</p>
+                                        <p id="livePanelStatusDesc" class="text-[11px] text-zinc-400 mt-0.5 leading-snug">카메라를 켜면 실시간 자세 분석이 시작됩니다.</p>
+                                    </div>
+                                </div>
                             </div>
-                        </div>
 
+                            <!-- 2. 부위별 실시간 상태 (거북목 · 라운드숄더 · 허리굽힘 · 어깨뒤틀림) -->
+                            <div class="flex-1 flex flex-col justify-between gap-2">
+                                <div class="flex items-center justify-between px-0.5">
+                                    <span class="text-[11px] font-semibold text-zinc-400">부위별 실시간 상태</span>
+                                </div>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 flex-1">
+                                    <div id="liveRowTurtleNeck" class="px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors">
+                                        <div class="flex items-center gap-2 min-w-0">
+                                            <span id="liveDotTurtleNeck" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
+                                            <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">거북목</span>
+                                        </div>
+                                        <div class="flex items-center gap-2 shrink-0">
+                                            <span id="liveValTurtleNeck" class="text-xs font-mono font-semibold text-zinc-400 tabular-nums">--.-%</span>
+                                            <span id="liveStateTurtleNeck" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap">대기</span>
+                                        </div>
+                                    </div>
+
+                                    <div id="liveRowRoundShoulder" class="px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors">
+                                        <div class="flex items-center gap-2 min-w-0">
+                                            <span id="liveDotRoundShoulder" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
+                                            <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">라운드숄더</span>
+                                        </div>
+                                        <div class="flex items-center gap-2 shrink-0">
+                                            <span id="liveValRoundShoulder" class="text-xs font-mono font-semibold text-zinc-400 tabular-nums">--.-%</span>
+                                            <span id="liveStateRoundShoulder" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap">대기</span>
+                                        </div>
+                                    </div>
+
+                                    <div id="liveRowTrunkFlexion" class="px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors">
+                                        <div class="flex items-center gap-2 min-w-0">
+                                            <span id="liveDotTrunkFlexion" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
+                                            <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">허리굽힘</span>
+                                        </div>
+                                        <div class="flex items-center gap-2 shrink-0">
+                                            <span id="liveValTrunkFlexion" class="text-xs font-mono font-semibold text-zinc-400 tabular-nums">--.-%</span>
+                                            <span id="liveStateTrunkFlexion" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap">대기</span>
+                                        </div>
+                                    </div>
+
+                                    <div id="liveRowShoulderTilt" class="px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors">
+                                        <div class="flex items-center gap-2 min-w-0">
+                                            <span id="liveDotShoulderTilt" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
+                                            <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">어깨뒤틀림</span>
+                                        </div>
+                                        <div class="flex items-center gap-2 shrink-0">
+                                            <span id="liveValShoulderTilt" class="text-xs font-mono font-semibold text-zinc-400 tabular-nums">--.-%</span>
+                                            <span id="liveStateShoulderTilt" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap">대기</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </aside>
                     </div>
                 </div>
 
@@ -2960,6 +3034,7 @@
                 placeholder.classList.remove('hidden');
                 updateCameraPlaceholderUI(isVisionEngineRunning);
                 btnText.innerText = '카메라 켜기';
+                syncStatusToOverlay();
                 showToast('카메라 화면을 숨겼습니다. (백그라운드 자세 측정은 계속 동작합니다)');
             } else {
                 // [카메라 켜기]:
@@ -3338,12 +3413,32 @@
         // # 카메라 스트림 HUD 내 'Sensor Angle: ... deg' 실시간 동기화 (최신값 병합 비블로킹 전송)
         let isSensorSyncInFlight = false;
         let pendingSensorSyncPayload = undefined;
+        let latestVisionLiveMetrics = null;
+        let latestVisionBufferStatus = null;
+        let latestVisionCalibState = 'IDLE';
+        let isVisionFacingSide = false;
+        let isVisionStatePollInFlight = false;
 
         function applyVisionStateSnapshot(visionState) {
-            if (!visionState) return;
+            if (!visionState || typeof visionState !== 'object') return;
             if (typeof visionState.isCalibrated === 'boolean') {
                 isVisionCalibrated = visionState.isCalibrated;
             }
+            if (typeof visionState.calibState === 'string') {
+                latestVisionCalibState = visionState.calibState;
+            } else {
+                latestVisionCalibState = isVisionCalibrated ? 'DONE' : 'IDLE';
+            }
+            if (typeof visionState.isFacingSide === 'boolean') {
+                isVisionFacingSide = visionState.isFacingSide;
+            }
+            latestVisionLiveMetrics = (visionState.liveMetrics && typeof visionState.liveMetrics === 'object')
+                ? visionState.liveMetrics
+                : null;
+            latestVisionBufferStatus = (visionState.bufferStatus && typeof visionState.bufferStatus === 'object')
+                ? visionState.bufferStatus
+                : null;
+
             latestVisionRawIssues = Array.isArray(visionState.rawDetectedIssues) ? visionState.rawDetectedIssues : [];
             latestVisionConfirmedIssues = Array.isArray(visionState.detailedIssues) && visionState.detailedIssues.length > 0
                 ? visionState.detailedIssues
@@ -3361,7 +3456,51 @@
             if (typeof visionState.isUndetected === 'boolean') {
                 isVisionUndetected = visionState.isUndetected;
             }
+
+            if (!isBleConnected() && (isWebcamStreaming || isVisionEngineRunning)) {
+                if (!isVisionCalibrated || isCalibrating) {
+                    currentStatus = 'GOOD';
+                    currentPostureType = 'NORMAL';
+                } else if (isVisionUserAway || isVisionUndetected || isVisionFacingSide) {
+                    currentStatus = 'UNDETECTED';
+                    currentPostureType = 'NORMAL';
+                } else if (latestVisionConfirmedIssues.length > 0) {
+                    currentStatus = 'BAD';
+                    const joined = latestVisionConfirmedIssues.map(s => String(s).toUpperCase()).join(',');
+                    if (joined.includes('TURTLE')) currentPostureType = 'TURTLE_NECK';
+                    else if (joined.includes('TRUNK') || joined.includes('BENT')) currentPostureType = 'BENT_BACK';
+                    else if (joined.includes('ROUND')) currentPostureType = 'ROUND_SHOULDER';
+                    else if (joined.includes('SHOULDER') || joined.includes('ASYMMETRY')) currentPostureType = 'SHOULDER_TILT';
+                    else currentPostureType = latestCrossVerifiedPosture || 'TURTLE_NECK';
+                } else {
+                    currentStatus = 'GOOD';
+                    currentPostureType = 'NORMAL';
+                }
+            }
+
+            syncStatusToOverlay();
         }
+
+        // 카메라 탭 활성화 중 로컬 파이썬 비전 엔진 메모리(/api/state)에서 실시간 상태 및 부위별 수치 주기 조회
+        setInterval(async () => {
+            if (document.hidden || currentActiveTab !== 'monitor') return;
+            if (!isWebcamStreaming && !isVisionEngineRunning && !isCalibrating) return;
+            if (isVisionStatePollInFlight) return;
+            isVisionStatePollInFlight = true;
+            try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 700);
+                const res = await fetch(PYTHON_STATE_URL, { cache: 'no-store', signal: ctrl.signal });
+                clearTimeout(timer);
+                if (res.ok) {
+                    const st = await res.json();
+                    applyVisionStateSnapshot(st);
+                }
+            } catch (e) {
+            } finally {
+                isVisionStatePollInFlight = false;
+            }
+        }, 400);
 
         function pushSensorAngleToVision(calibratedAngleOrNull) {
             if (!isBleConnected() || calibratedAngleOrNull === null || calibratedAngleOrNull === undefined || isNaN(calibratedAngleOrNull)) {
@@ -4290,6 +4429,10 @@
             latestVisionProtruded = false;
             latestVisionRawIssues = [];
             latestVisionConfirmedIssues = [];
+            latestVisionLiveMetrics = null;
+            latestVisionBufferStatus = null;
+            latestVisionCalibState = 'IDLE';
+            isVisionFacingSide = false;
             currentPostureType = 'NORMAL';
             currentStatus = 'GOOD';
             badPostureDurationCount = 0;
@@ -4348,6 +4491,163 @@
 
             if (container) {
                 container.classList.remove('good-border', 'warning-border', 'alert-border');
+            }
+            updateLivePostureSidePanel();
+        }
+
+        function updateLivePostureSidePanel() {
+            const box = document.getElementById('livePanelStatusBox');
+            const badge = document.getElementById('livePanelStatusBadge');
+            const icon = document.getElementById('livePanelStatusIcon');
+            const title = document.getElementById('livePanelStatusTitle');
+            const desc = document.getElementById('livePanelStatusDesc');
+            if (!box || !badge || !icon || !title || !desc) return;
+
+            const partMetaList = [
+                { key: 'turtleNeck', label: '거북목', suffix: 'TurtleNeck', signed: true },
+                { key: 'roundShoulder', label: '라운드숄더', suffix: 'RoundShoulder', signed: true },
+                { key: 'trunkFlexion', label: '허리굽힘', suffix: 'TrunkFlexion', signed: true },
+                { key: 'shoulderTilt', label: '어깨뒤틀림', suffix: 'ShoulderTilt', signed: false }
+            ];
+
+            const engineActive = Boolean(isWebcamStreaming || isVisionEngineRunning);
+            const sensorActive = isBleConnected();
+            const isCalibActive = isCalibrating || latestVisionCalibState === 'READY' || latestVisionCalibState === 'CALIBRATING';
+            const canShowMetrics = Boolean(
+                engineActive
+                && isVisionCalibrated
+                && !isCalibActive
+                && !isVisionFacingSide
+                && !isVisionUserAway
+                && !isVisionUndetected
+                && latestVisionLiveMetrics
+            );
+
+            const warnings = [];
+            const bads = [];
+            let maxWarnElapsed = 0;
+
+            partMetaList.forEach(item => {
+                const rowEl = document.getElementById(`liveRow${item.suffix}`);
+                const dotEl = document.getElementById(`liveDot${item.suffix}`);
+                const valEl = document.getElementById(`liveVal${item.suffix}`);
+                const stateEl = document.getElementById(`liveState${item.suffix}`);
+                if (!rowEl || !dotEl || !valEl || !stateEl) return;
+
+                const rawVal = canShowMetrics ? latestVisionLiveMetrics[item.key] : null;
+                if (typeof rawVal === 'number' && !isNaN(rawVal) && isFinite(rawVal)) {
+                    valEl.innerText = item.signed
+                        ? `${rawVal >= 0 ? '+' : ''}${rawVal.toFixed(1)}%`
+                        : `${rawVal.toFixed(1)}%`;
+                } else {
+                    valEl.innerText = '--.-%';
+                }
+
+                const bufInfo = canShowMetrics && latestVisionBufferStatus ? latestVisionBufferStatus[item.key] : null;
+                const pState = bufInfo && typeof bufInfo.state === 'string' ? bufInfo.state : (canShowMetrics ? 'NORMAL' : 'IDLE');
+                const pElapsed = bufInfo && typeof bufInfo.elapsed === 'number' ? bufInfo.elapsed : 0;
+
+                if (pState === 'BAD') {
+                    bads.push(item.label);
+                    rowEl.className = 'px-3 py-2.5 rounded-xl bg-rose-950/20 border border-rose-500/40 flex items-center justify-between gap-2 transition-colors';
+                    dotEl.className = 'w-2 h-2 rounded-full bg-rose-400 shrink-0';
+                    valEl.className = 'text-xs font-mono font-semibold text-rose-300 tabular-nums';
+                    stateEl.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/30 whitespace-nowrap';
+                    stateEl.innerText = '불량';
+                } else if (pState === 'WARNING') {
+                    warnings.push(item.label);
+                    if (pElapsed > maxWarnElapsed) maxWarnElapsed = pElapsed;
+                    rowEl.className = 'px-3 py-2.5 rounded-xl bg-amber-950/20 border border-amber-500/40 flex items-center justify-between gap-2 transition-colors';
+                    dotEl.className = 'w-2 h-2 rounded-full bg-amber-400 shrink-0';
+                    valEl.className = 'text-xs font-mono font-semibold text-amber-300 tabular-nums';
+                    stateEl.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 whitespace-nowrap';
+                    stateEl.innerText = `주의 ${pElapsed.toFixed(1)}s`;
+                } else if (pState === 'NORMAL') {
+                    rowEl.className = 'px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors';
+                    dotEl.className = 'w-2 h-2 rounded-full bg-emerald-400 shrink-0';
+                    valEl.className = 'text-xs font-mono font-semibold text-zinc-200 tabular-nums';
+                    stateEl.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap';
+                    stateEl.innerText = '정상';
+                } else {
+                    rowEl.className = 'px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors';
+                    dotEl.className = 'w-2 h-2 rounded-full bg-zinc-600 shrink-0';
+                    valEl.className = 'text-xs font-mono font-semibold text-zinc-400 tabular-nums';
+                    stateEl.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap';
+                    stateEl.innerText = '대기';
+                }
+            });
+
+            if (!engineActive && !sensorActive) {
+                box.className = 'p-3.5 rounded-xl bg-[#13161f] border border-zinc-800/80 transition-colors';
+                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700/80 whitespace-nowrap';
+                badge.innerText = '대기';
+                icon.className = 'w-8 h-8 rounded-lg bg-zinc-800/80 border border-zinc-700/70 flex items-center justify-center text-zinc-400 text-sm shrink-0';
+                icon.innerHTML = '<i class="fa-solid fa-circle-pause"></i>';
+                title.innerText = '측정 대기 중';
+                desc.innerText = '카메라를 켜면 실시간 자세 분석이 시작됩니다.';
+            } else if (isCalibActive) {
+                box.className = 'p-3.5 rounded-xl bg-blue-950/25 border border-blue-500/40 transition-colors';
+                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 whitespace-nowrap';
+                badge.innerText = '보정 중';
+                icon.className = 'w-8 h-8 rounded-lg bg-blue-500/20 border border-blue-500/30 flex items-center justify-center text-blue-300 text-sm shrink-0';
+                icon.innerHTML = '<i class="fa-solid fa-crosshairs"></i>';
+                title.innerText = '자세 영점 측정 중';
+                desc.innerText = '정면을 보고 바른 자세를 잠시 유지해주세요.';
+            } else if ((engineActive && !isVisionCalibrated) || (!engineActive && sensorActive && !isSensorCalibrated)) {
+                box.className = 'p-3.5 rounded-xl bg-[#13161f] border border-zinc-800/80 transition-colors';
+                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 whitespace-nowrap';
+                badge.innerText = '보정 필요';
+                icon.className = 'w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-300 text-sm shrink-0';
+                icon.innerHTML = '<i class="fa-solid fa-sliders"></i>';
+                title.innerText = '영점 설정 대기';
+                desc.innerText = '[자세 영점 맞추기] 버튼을 눌러 기준 자세를 설정해주세요.';
+            } else if (engineActive && (isVisionFacingSide || isVisionUserAway || isVisionUndetected || currentStatus === 'UNDETECTED')) {
+                box.className = 'p-3.5 rounded-xl bg-[#13161f] border border-zinc-800/80 transition-colors';
+                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700/80 whitespace-nowrap';
+                badge.innerText = isVisionFacingSide ? '측면' : (isVisionUserAway ? '자리 비움' : '미인식');
+                icon.className = 'w-8 h-8 rounded-lg bg-zinc-800/80 border border-zinc-700/70 flex items-center justify-center text-zinc-400 text-sm shrink-0';
+                icon.innerHTML = '<i class="fa-solid fa-user-slash"></i>';
+                if (isVisionFacingSide) {
+                    title.innerText = '측면 바라보기 감지';
+                    desc.innerText = '정면을 바라보면 자세 측정을 자동으로 재개합니다.';
+                } else if (isVisionUserAway) {
+                    title.innerText = '자리 비움';
+                    desc.innerText = '사용자가 화면에 돌아오면 측정을 재개합니다.';
+                } else {
+                    title.innerText = '인식 대기';
+                    desc.innerText = '얼굴과 어깨가 카메라 화면 안에 보이도록 맞춰주세요.';
+                }
+            } else if (currentStatus === 'BAD' || bads.length > 0) {
+                const badFallbackMap = {
+                    'BENT_BACK': '허리굽힘',
+                    'ROUND_SHOULDER': '라운드숄더',
+                    'SHOULDER_TILT': '어깨뒤틀림',
+                    'TURTLE_NECK': '거북목'
+                };
+                const issueText = bads.length > 0 ? bads.slice(0, 2).join(' · ') : (badFallbackMap[currentPostureType] || '거북목');
+                box.className = 'p-3.5 rounded-xl bg-rose-950/25 border border-rose-500/40 transition-colors';
+                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 whitespace-nowrap';
+                badge.innerText = '불량';
+                icon.className = 'w-8 h-8 rounded-lg bg-rose-500/20 border border-rose-500/30 flex items-center justify-center text-rose-300 text-sm shrink-0';
+                icon.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i>';
+                title.innerText = `${issueText} 주의`;
+                desc.innerText = '불량 자세가 지속되고 있습니다. 자세를 바르게 교정해주세요.';
+            } else if (warnings.length > 0) {
+                box.className = 'p-3.5 rounded-xl bg-amber-950/25 border border-amber-500/40 transition-colors';
+                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 whitespace-nowrap';
+                badge.innerText = '주의';
+                icon.className = 'w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-300 text-sm shrink-0';
+                icon.innerHTML = '<i class="fa-solid fa-clock"></i>';
+                title.innerText = `${warnings.slice(0, 2).join(' · ')} 감지 중`;
+                desc.innerText = `기준을 벗어난 자세가 감지되었습니다 (${maxWarnElapsed.toFixed(1)}초 경과).`;
+            } else {
+                box.className = 'p-3.5 rounded-xl bg-emerald-950/25 border border-emerald-500/40 transition-colors';
+                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 whitespace-nowrap';
+                badge.innerText = '정상';
+                icon.className = 'w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-300 text-sm shrink-0';
+                icon.innerHTML = '<i class="fa-solid fa-circle-check"></i>';
+                title.innerText = '바른 자세 유지 중';
+                desc.innerText = engineActive ? '모든 부위가 안정적인 기준 범위 내에 있습니다.' : '웨어러블 센서 기준 바른 자세입니다.';
             }
         }
 
@@ -7754,6 +8054,10 @@
             latestVisionProtruded = false;
             latestVisionRawIssues = [];
             latestVisionConfirmedIssues = [];
+            latestVisionLiveMetrics = null;
+            latestVisionBufferStatus = null;
+            latestVisionCalibState = 'IDLE';
+            isVisionFacingSide = false;
             currentVibration = false;
             isPostureAlertActive = false;
             hasVoiceAlertedInCurrentBadEpisode = false;
