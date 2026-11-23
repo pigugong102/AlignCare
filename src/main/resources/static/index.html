@@ -291,15 +291,18 @@
         }
 
         /* 통계 상태 카드 & 반투명 컬러 뱃지/배경 (라이트 모드 고대비 틴트) */
-        html:not(.dark) .bg-emerald-950\/20 {
+        html:not(.dark) .bg-emerald-950\/20,
+        html:not(.dark) .bg-emerald-950\/25 {
             background-color: #dcefe6 !important;
             border-color: #9bd6ba !important;
         }
-        html:not(.dark) .bg-rose-950\/20 {
+        html:not(.dark) .bg-rose-950\/20,
+        html:not(.dark) .bg-rose-950\/25 {
             background-color: #f5e1e4 !important;
             border-color: #ebb5be !important;
         }
-        html:not(.dark) .bg-blue-950\/20 {
+        html:not(.dark) .bg-blue-950\/20,
+        html:not(.dark) .bg-blue-950\/25 {
             background-color: #dfe9f7 !important;
             border-color: #adc8f0 !important;
         }
@@ -307,12 +310,14 @@
             background-color: #dbeafe !important;
             border-color: #3b82f6 !important;
         }
-        html:not(.dark) .bg-amber-950\/20 {
+        html:not(.dark) .bg-amber-950\/20,
+        html:not(.dark) .bg-amber-950\/25 {
             background-color: #fef3c7 !important;
             border-color: #f59e0b !important;
         }
         html:not(.dark) .bg-emerald-500\/10,
         html:not(.dark) .bg-emerald-500\/15,
+        html:not(.dark) .bg-emerald-500\/20,
         html:not(.dark) .bg-emerald-600\/20 {
             background-color: #dcfce7 !important;
             border-color: #34d399 !important;
@@ -336,7 +341,8 @@
         }
         html:not(.dark) .bg-amber-400\/20,
         html:not(.dark) .bg-amber-500\/10,
-        html:not(.dark) .bg-amber-500\/15 {
+        html:not(.dark) .bg-amber-500\/15,
+        html:not(.dark) .bg-amber-500\/20 {
             background-color: #fef3c7 !important;
             border-color: #f59e0b !important;
         }
@@ -3514,7 +3520,7 @@
         }, 400);
 
         function pushSensorAngleToVision(calibratedAngleOrNull) {
-            if (!isBleConnected() || calibratedAngleOrNull === null || calibratedAngleOrNull === undefined || isNaN(calibratedAngleOrNull)) {
+            if (!isBleConnected() || !isSensorCalibrated || isCalibrating || calibratedAngleOrNull === null || calibratedAngleOrNull === undefined || isNaN(calibratedAngleOrNull)) {
                 pendingSensorSyncPayload = { action: 'sensor_clear' };
             } else {
                 pendingSensorSyncPayload = {
@@ -3530,7 +3536,7 @@
 
         // 카메라를 나중에 켜거나 비전 엔진이 재시작된 경우에도 센서 각도가 HUD에 즉시 표시되도록 1초 주기 동기화
         setInterval(() => {
-            if (isBleConnected() && currentSensorAngle !== null && !isNaN(currentSensorAngle)) {
+            if (isBleConnected() && isSensorCalibrated && !isCalibrating && currentSensorAngle !== null && !isNaN(currentSensorAngle)) {
                 pushSensorAngleToVision(currentSensorAngle - zeroOffsetAngle);
             }
         }, 1000);
@@ -3542,8 +3548,8 @@
                 while (pendingSensorSyncPayload) {
                     let payload = pendingSensorSyncPayload;
                     pendingSensorSyncPayload = undefined;
-                    // 전송 직전 이미 블루투스가 해제된 경우 잔여 각도가 덮어쓰지 않도록 강제 sensor_clear 전환
-                    if (payload.action === 'sensor_update' && !isBleConnected()) {
+                    // 전송 직전 블루투스 해제 또는 보정 미완료 상태면 잔여 각도가 덮어쓰지 않도록 강제 sensor_clear 전환
+                    if (payload.action === 'sensor_update' && (!isBleConnected() || !isSensorCalibrated || isCalibrating)) {
                         payload = { action: 'sensor_clear' };
                     }
                     const visionState = await sendVisionControl(payload);
@@ -3999,9 +4005,11 @@
             // 영점 보정 적용 각도 (영점 전/초기화 직후에는 zeroOffsetAngle = 0.0)
             const calibratedAngle = (currentSensorAngle !== null) ? (currentSensorAngle - zeroOffsetAngle) : 0.0;
 
-            // 카메라 HUD 내 'Sensor Angle: ... deg' 실시간 각도 반영 및 비전 상태 동기화
-            if (currentSensorAngle !== null && !isNaN(currentSensorAngle)) {
+            // 카메라 HUD 내 'Sensor Angle: ... deg' 실시간 각도 반영 및 비전 교차검증 동기화 (영점 보정 완료 후에만 전달)
+            if (isSensorCalibrated && !isCalibrating && currentSensorAngle !== null && !isNaN(currentSensorAngle)) {
                 pushSensorAngleToVision(calibratedAngle);
+            } else {
+                pushSensorAngleToVision(null);
             }
 
             const nowEvalMs = Date.now();
@@ -4408,6 +4416,10 @@
                             }
                             if (btnText) btnText.innerText = '자세 영점 맞추기 (5초)';
                             isCalibrating = false;
+                            if (isBleConnected()) {
+                                pushSensorAngleToVision(0.0);
+                            }
+                            syncStatusToOverlay();
                             showToast('영점 보정이 완료되었습니다. (기준 자세: 0.0° 등록)');
                         }, 500);
                     }
@@ -4572,9 +4584,9 @@
                     icon: 'bg-zinc-800/80 border-zinc-700/70 text-zinc-400'
                 },
                 calibrating: {
-                    box: 'bg-blue-950/25 border-blue-500/40',
-                    badge: 'bg-blue-500/20 text-blue-300 border-blue-500/30',
-                    icon: 'bg-blue-500/20 border-blue-500/30 text-blue-300'
+                    box: 'bg-blue-950/20 border-blue-500/40',
+                    badge: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
+                    icon: 'bg-blue-500/15 border-blue-500/30 text-blue-300'
                 },
                 needsCalib: {
                     box: 'bg-[#13161f] border-zinc-800/80',
@@ -4582,19 +4594,19 @@
                     icon: 'bg-blue-500/15 border-blue-500/25 text-blue-300'
                 },
                 bad: {
-                    box: 'bg-rose-950/25 border-rose-500/40',
-                    badge: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
-                    icon: 'bg-rose-500/20 border-rose-500/30 text-rose-300'
+                    box: 'bg-rose-950/20 border-rose-500/40',
+                    badge: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+                    icon: 'bg-rose-500/15 border-rose-500/30 text-rose-300'
                 },
                 warning: {
-                    box: 'bg-amber-950/25 border-amber-500/40',
-                    badge: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-                    icon: 'bg-amber-500/20 border-amber-500/30 text-amber-300'
+                    box: 'bg-amber-950/20 border-amber-500/40',
+                    badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+                    icon: 'bg-amber-500/15 border-amber-500/30 text-amber-300'
                 },
                 normal: {
-                    box: 'bg-emerald-950/25 border-emerald-500/40',
-                    badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-                    icon: 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
+                    box: 'bg-emerald-950/20 border-emerald-500/40',
+                    badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+                    icon: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
                 }
             };
             const applyStatusBoxTone = (tone, badgeText, iconHtml, titleText, descText) => {
@@ -4662,37 +4674,7 @@
                 }
             });
 
-            if (!engineActive && !sensorActive) {
-                applyStatusBoxTone('idle', '대기', '<i class="fa-solid fa-circle-pause"></i>', '측정 대기 중', '카메라를 켜면 실시간 자세 분석이 시작됩니다.');
-            } else if (isCalibActive) {
-                applyStatusBoxTone('calibrating', '보정 중', '<i class="fa-solid fa-crosshairs"></i>', '자세 영점 측정 중', '정면을 보고 바른 자세를 잠시 유지해주세요.');
-            } else if ((engineActive && !isVisionCalibrated) || (!engineActive && sensorActive && !isSensorCalibrated)) {
-                applyStatusBoxTone('needsCalib', '보정 필요', '<i class="fa-solid fa-sliders"></i>', '영점 설정 대기', '[자세 영점 맞추기] 버튼을 눌러 기준 자세를 설정해주세요.');
-            } else if (engineActive && (isVisionFacingSide || isVisionUserAway || isVisionUndetected || currentStatus === 'UNDETECTED')) {
-                const badgeText = isVisionFacingSide ? '측면' : (isVisionUserAway ? '자리 비움' : '미인식');
-                if (isVisionFacingSide) {
-                    applyStatusBoxTone('idle', badgeText, '<i class="fa-solid fa-user-slash"></i>', '측면 바라보기 감지', '정면을 바라보면 자세 측정을 자동으로 재개합니다.');
-                } else if (isVisionUserAway) {
-                    applyStatusBoxTone('idle', badgeText, '<i class="fa-solid fa-user-slash"></i>', '자리 비움', '사용자가 화면에 돌아오면 측정을 재개합니다.');
-                } else {
-                    applyStatusBoxTone('idle', badgeText, '<i class="fa-solid fa-user-slash"></i>', '인식 대기', '얼굴과 어깨가 카메라 화면 안에 보이도록 맞춰주세요.');
-                }
-            } else if (currentStatus === 'BAD' || bads.length > 0) {
-                const badFallbackMap = {
-                    'BENT_BACK': '허리굽힘',
-                    'ROUND_SHOULDER': '라운드숄더',
-                    'SHOULDER_TILT': '어깨뒤틀림',
-                    'TURTLE_NECK': '거북목'
-                };
-                const issueText = bads.length > 0 ? bads.slice(0, 2).join(' · ') : (badFallbackMap[currentPostureType] || '거북목');
-                applyStatusBoxTone('bad', '불량', '<i class="fa-solid fa-triangle-exclamation"></i>', `${issueText} 주의`, '불량 자세가 지속되고 있습니다. 자세를 바르게 교정해주세요.');
-            } else if (warnings.length > 0) {
-                applyStatusBoxTone('warning', '주의', '<i class="fa-solid fa-clock"></i>', `${warnings.slice(0, 2).join(' · ')} 감지 중`, `기준을 벗어난 자세가 감지되었습니다 (${maxWarnElapsed.toFixed(1)}초 경과).`);
-            } else {
-                applyStatusBoxTone('normal', '정상', '<i class="fa-solid fa-circle-check"></i>', '바른 자세 유지 중', engineActive ? '모든 부위가 안정적인 기준 범위 내에 있습니다.' : '웨어러블 센서 기준 바른 자세입니다.');
-            }
-
-            // 실시간 센서 각도 행 동기화
+            // 실시간 센서 각도 행 먼저 동기화 (센서 단독 모드의 주의/불량 상태도 상단 판정 박스와 일치시킴)
             const sRow = document.getElementById('liveRowSensorAngle');
             const sDot = document.getElementById('liveDotSensorAngle');
             const sVal = document.getElementById('liveValSensorAngle');
@@ -4712,14 +4694,58 @@
                         const pitchTh = Number(appliedUserConfig && appliedUserConfig.pitchThreshold) || 9.0;
                         const isBent = Math.abs(calAngle) >= pitchTh;
                         if (isBent && isPostureAlertActive) {
+                            if (!engineActive) {
+                                bads.push('허리굽힘');
+                            }
                             applyRowTone(sRow, sDot, sVal, sState, 'bad', formattedAngle, '불량');
                         } else if (isBent) {
-                            applyRowTone(sRow, sDot, sVal, sState, 'warning', formattedAngle, '주의');
+                            const sensorWarnSec = (!engineActive && badPostureStartTime > 0)
+                                ? Math.max(0, (Date.now() - badPostureStartTime) / 1000)
+                                : 0;
+                            if (!engineActive) {
+                                warnings.push('허리굽힘');
+                                maxWarnElapsed = Math.max(maxWarnElapsed, sensorWarnSec);
+                            }
+                            applyRowTone(
+                                sRow, sDot, sVal, sState, 'warning', formattedAngle,
+                                (!engineActive && sensorWarnSec > 0) ? `주의 ${sensorWarnSec.toFixed(1)}s` : '주의'
+                            );
                         } else {
                             applyRowTone(sRow, sDot, sVal, sState, 'normal', formattedAngle, '정상');
                         }
                     }
                 }
+            }
+
+            const hasConfirmedBad = bads.length > 0 || (engineActive && !latestVisionBufferStatus && latestVisionConfirmedIssues.length > 0);
+            if (!engineActive && !sensorActive) {
+                applyStatusBoxTone('idle', '대기', '<i class="fa-solid fa-circle-pause"></i>', '측정 대기 중', '카메라를 켜면 실시간 자세 분석이 시작됩니다.');
+            } else if (isCalibActive) {
+                applyStatusBoxTone('calibrating', '보정 중', '<i class="fa-solid fa-crosshairs"></i>', '자세 영점 측정 중', '정면을 보고 바른 자세를 잠시 유지해주세요.');
+            } else if ((engineActive && !isVisionCalibrated) || (!engineActive && sensorActive && !isSensorCalibrated)) {
+                applyStatusBoxTone('needsCalib', '보정 필요', '<i class="fa-solid fa-sliders"></i>', '영점 설정 대기', '[자세 영점 맞추기] 버튼을 눌러 기준 자세를 설정해주세요.');
+            } else if (engineActive && (isVisionFacingSide || isVisionUserAway || isVisionUndetected || currentStatus === 'UNDETECTED')) {
+                const badgeText = isVisionFacingSide ? '측면' : (isVisionUserAway ? '자리 비움' : '미인식');
+                if (isVisionFacingSide) {
+                    applyStatusBoxTone('idle', badgeText, '<i class="fa-solid fa-user-slash"></i>', '측면 바라보기 감지', '정면을 바라보면 자세 측정을 자동으로 재개합니다.');
+                } else if (isVisionUserAway) {
+                    applyStatusBoxTone('idle', badgeText, '<i class="fa-solid fa-user-slash"></i>', '자리 비움', '사용자가 화면에 돌아오면 측정을 재개합니다.');
+                } else {
+                    applyStatusBoxTone('idle', badgeText, '<i class="fa-solid fa-user-slash"></i>', '인식 대기', '얼굴과 어깨가 카메라 화면 안에 보이도록 맞춰주세요.');
+                }
+            } else if (hasConfirmedBad) {
+                const badFallbackMap = {
+                    'BENT_BACK': '허리굽힘',
+                    'ROUND_SHOULDER': '라운드숄더',
+                    'SHOULDER_TILT': '어깨뒤틀림',
+                    'TURTLE_NECK': '거북목'
+                };
+                const issueText = bads.length > 0 ? bads.slice(0, 2).join(' · ') : (badFallbackMap[currentPostureType] || '거북목');
+                applyStatusBoxTone('bad', '불량', '<i class="fa-solid fa-triangle-exclamation"></i>', `${issueText} 주의`, '불량 자세가 지속되고 있습니다. 자세를 바르게 교정해주세요.');
+            } else if (warnings.length > 0) {
+                applyStatusBoxTone('warning', '주의', '<i class="fa-solid fa-clock"></i>', `${warnings.slice(0, 2).join(' · ')} 감지 중`, `기준을 벗어난 자세가 감지되었습니다 (${maxWarnElapsed.toFixed(1)}초 경과).`);
+            } else {
+                applyStatusBoxTone('normal', '정상', '<i class="fa-solid fa-circle-check"></i>', '바른 자세 유지 중', engineActive ? '모든 부위가 안정적인 기준 범위 내에 있습니다.' : '웨어러블 센서 기준 바른 자세입니다.');
             }
         }
 

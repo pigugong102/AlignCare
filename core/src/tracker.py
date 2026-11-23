@@ -141,13 +141,13 @@ class HybridTracker:
             min_tracking_confidence=0.5,
         )
 
-        # 랜드마크 노이즈 및 Jitter 방지용 스무딩 필터 초기화 (어깨/몸통 포즈는 One-Euro 필터로 정지 떨림 강력 억제)
+        # 랜드마크 노이즈 및 Jitter 방지용 스무딩 필터 초기화 (얼굴 귀/코 및 몸통 포즈 모두 One-Euro 필터로 정지 떨림 억제)
         self.landmark_filter = LandmarkFilter(
-            method=filter_method,
+            method="ONE_EURO",
             alpha=alpha,
-            min_cutoff=ONE_EURO_MIN_CUTOFF,
-            beta=ONE_EURO_BETA,
-            d_cutoff=ONE_EURO_D_CUTOFF
+            min_cutoff=1.0,
+            beta=0.025,
+            d_cutoff=1.0,
         )
         self.pose_landmark_filter = LandmarkFilter(
             method="ONE_EURO",
@@ -866,6 +866,7 @@ class HybridTracker:
         raw_pose_nose = best_pose['raw_pose_nose']
         raw_sh_dist = best_pose['raw_sh_dist']
 
+        ear_clamped = False
         # 어깨(몸통)는 정상 감지되었으나 고개를 푹 숙여 얼굴(FaceMesh)만 가려진 경우:
         # Pose 코와 귀(또는 이전 얼굴 너비 기반 가상 귀)로 폴백하여 추적을 유지한다.
         if not faces:
@@ -917,18 +918,22 @@ class HybridTracker:
             raw_pt454 = best_face['pt454']
             if raw_pt234[0] > raw_pt454[0]:
                 raw_pt234, raw_pt454 = raw_pt454, raw_pt234
-            # 정면 주시 중 가림/노이즈로 양쪽 귀 너비만 급격히 오므라드는 단일 프레임 폭 붕괴 방어
+            # 정면 주시 중 한쪽 또는 양쪽 귀가 가려져 코 쪽으로 급격히 오므라드는 단일 프레임 폭 붕괴 방어
             if (
                 self.prev_face_width is not None and self.prev_face_width > 20.0
                 and self.prev_sh_dist is not None and self.prev_sh_dist > 20.0
                 and abs((raw_sh_dist / self.prev_sh_dist) - 1.0) < 0.12
             ):
-                raw_fw = math.hypot(raw_pt234[0] - raw_pt454[0], raw_pt234[1] - raw_pt454[1])
-                face_cx = (raw_pt234[0] + raw_pt454[0]) * 0.5
-                if raw_fw < (self.prev_face_width * 0.72) and abs(raw_pt1[0] - face_cx) <= (self.prev_face_width * 0.15):
+                left_span = raw_pt1[0] - raw_pt234[0]
+                right_span = raw_pt454[0] - raw_pt1[0]
+                if max(left_span, right_span) < (self.prev_face_width * 0.52):
                     min_half = self.prev_face_width * 0.42
-                    raw_pt234 = (face_cx - min_half, raw_pt234[1], raw_pt234[2])
-                    raw_pt454 = (face_cx + min_half, raw_pt454[1], raw_pt454[2])
+                    if left_span < (self.prev_face_width * 0.34):
+                        raw_pt234 = (raw_pt1[0] - min_half, raw_pt234[1], raw_pt234[2])
+                        ear_clamped = True
+                    if right_span < (self.prev_face_width * 0.34):
+                        raw_pt454 = (raw_pt1[0] + min_half, raw_pt454[1], raw_pt454[2])
+                        ear_clamped = True
 
         # 4. [타인 진입 방어] FaceMesh 얼굴과 Pose 상체의 동일 인물 정합성 검증
         face_pose_nose_dist = math.hypot(raw_pt1[0] - raw_pose_nose[0], raw_pt1[1] - raw_pose_nose[1])
@@ -1043,8 +1048,14 @@ class HybridTracker:
                 'neck_z_forward': sm_neck_anchor[2] - sm_pose_nose[2],
             }
         }
-        if faces:
-            self.prev_face_width = output['metrics_raw']['curr_face_width']
+        if faces and not ear_clamped:
+            curr_fw = output['metrics_raw']['curr_face_width']
+            curr_fcx = output['metrics_raw']['curr_face_center_x']
+            if curr_fw > 20.0 and abs(sm_pt1[0] - curr_fcx) <= (curr_fw * 0.18):
+                if self.prev_face_width is not None and self.prev_face_width > 20.0:
+                    self.prev_face_width = self.prev_face_width * 0.82 + curr_fw * 0.18
+                else:
+                    self.prev_face_width = curr_fw
         self.last_valid_output = output
         self.last_valid_time = curr_time
         return output
