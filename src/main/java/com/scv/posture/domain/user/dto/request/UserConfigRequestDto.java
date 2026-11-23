@@ -4,6 +4,8 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.*;
 
 @Getter
@@ -34,5 +36,7 @@ public class UserConfigRequestDto {
     private Double visionConfidenceThreshold;
 
     // # 비전 자세 판정 민감도 (high / medium / low)
+    @Size(max = 20, message = "민감도 설정은 20자 이하여야 합니다.")
+    @Pattern(regexp = "^(?i)(high|medium|low)$", message = "민감도는 high, medium, low 중 하나여야 합니다.")
     private String sensitivity;
 }

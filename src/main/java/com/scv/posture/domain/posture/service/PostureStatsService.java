@@ -58,7 +58,6 @@ public class PostureStatsService {
     }
 
     // # [호환용] 기간별 자세 통계 산출 (현재 활성 사용자 기준)
-    @Transactional
     public PostureStatsResponseDto getPostureStats(String period) {
         return getPostureStats(period, null);
     }
@@ -74,7 +73,6 @@ public class PostureStatsService {
     }
 
     // # [사용자별] 기간별 자세 통계 산출 (다중 기기 독립 측정 실시간 합산 및 클라우드 동기화 지원)
-    @Transactional
     public PostureStatsResponseDto getPostureStats(String period, String userId) {
         String normalizedPeriod = (period == null || period.isBlank()) ? "day" : period.trim().toLowerCase();
         String targetUserId = (userId != null && !userId.isBlank()) ? userId.trim() : authService.getActiveUserId();
@@ -106,7 +104,8 @@ public class PostureStatsService {
             PostureStatsResponseDto response = localStats;
 
             if (firebaseFirestoreService.isFirebaseEnabled()) {
-                String cacheKey = targetUserId + "_day";
+                String todayStr = LocalDate.now().toString();
+                String cacheKey = targetUserId + "_day_" + todayStr;
                 long nowMs = System.currentTimeMillis();
                 CachedCloudStats cached = cloudDocCache.get(cacheKey);
                 Map<String, Object> cloudData = null;
@@ -115,7 +114,6 @@ public class PostureStatsService {
                     cloudData = cached.rawData;
                 } else {
                     try {
-                        String todayStr = LocalDate.now().toString();
                         Optional<Map<String, Object>> opt = firebaseFirestoreService.findDashboardStats(targetUserId, todayStr);
                         if (opt.isPresent()) {
                             cloudData = opt.get();
@@ -156,7 +154,14 @@ public class PostureStatsService {
                             ? LocalDate.now().minusDays(6)
                             : LocalDate.now().withDayOfMonth(1);
                     LocalDate eDate = LocalDate.now();
-                    List<Map<String, Object>> dailyList = firebaseFirestoreService.fetchDashboardStatsRange(targetUserId, sDate, eDate);
+                    List<Map<String, Object>> dailyList = new ArrayList<>(
+                            firebaseFirestoreService.fetchDashboardStatsRange(targetUserId, sDate, eDate)
+                    );
+
+                    // 과거 일자 중 클라우드에 미동기화되었거나 로컬 측정이 더 많은 날짜 병합
+                    if (localStats != null && localStats.getTotalCount() != null && localStats.getTotalCount() > 0L) {
+                        mergeUnsyncedPastLocalStats(dailyList, targetUserId, sDate, eDate);
+                    }
 
                     // 오늘 날짜의 최신 병합 데이터(다른 기기 + 로컬)를 dailyList의 오늘 날짜에 반영하여 주간/월간 통계에도 실시간 측정치 즉시 연동
                     PostureStatsResponseDto todayCombined = getPostureStats("day", targetUserId);
@@ -188,6 +193,58 @@ public class PostureStatsService {
         }
 
         return localStats;
+    }
+
+    private void mergeUnsyncedPastLocalStats(List<Map<String, Object>> dailyList,
+                                             String targetUserId,
+                                             LocalDate sDate,
+                                             LocalDate eDate) {
+        LocalDate today = LocalDate.now();
+        LocalDate pastEnd = eDate.isBefore(today) ? eDate : today.minusDays(1);
+        if (sDate.isAfter(pastEnd)) {
+            return;
+        }
+        List<PostureLog> pastLogs = postureLogRepository.findLogsByUserIdAndPeriod(
+                targetUserId, sDate.atStartOfDay(), pastEnd.atTime(LocalTime.MAX));
+        if (pastLogs == null || pastLogs.isEmpty()) {
+            return;
+        }
+        Set<LocalDate> localDates = new HashSet<>();
+        for (PostureLog pl : pastLogs) {
+            if (pl.getTimestamp() != null) {
+                localDates.add(pl.getTimestamp().toLocalDate());
+            }
+        }
+        Map<String, Integer> cloudIdxMap = new HashMap<>();
+        for (int i = 0; i < dailyList.size(); i++) {
+            String dStr = asString(dailyList.get(i).get("date"), "");
+            if (!dStr.isBlank()) {
+                cloudIdxMap.put(dStr, i);
+            }
+        }
+        String myDeviceId = FirebaseFirestoreService.getDeviceId();
+        for (LocalDate d : localDates) {
+            LocalDateTime dStart = d.atStartOfDay();
+            LocalDateTime dEnd = d.atTime(LocalTime.MAX);
+            PostureStatsResponseDto localDay = calculateLocalStats("day", targetUserId, dStart, dEnd);
+            if (localDay == null || localDay.getTotalCount() == null || localDay.getTotalCount() <= 0L) {
+                continue;
+            }
+            String dStr = d.toString();
+            Integer idx = cloudIdxMap.get(dStr);
+            if (idx == null) {
+                dailyList.add(convertDayDtoToMap(localDay, dStr));
+                cloudIdxMap.put(dStr, dailyList.size() - 1);
+            } else {
+                Map<String, Object> existingCloud = dailyList.get(idx);
+                PostureStatsResponseDto otherDto = extractOtherDevicesStats(existingCloud, myDeviceId, "day", dStart, dEnd, localDay);
+                if (otherDto != null && otherDto.getTotalCount() != null && otherDto.getTotalCount() > 0L) {
+                    dailyList.set(idx, convertDayDtoToMap(combineDayStats(otherDto, localDay), dStr));
+                } else if (localDay.getTotalCount() > asLong(existingCloud.get("totalCount"), 0L)) {
+                    dailyList.set(idx, convertDayDtoToMap(localDay, dStr));
+                }
+            }
+        }
     }
 
     // # 현재 로컬 DB 기반 순수 자세 통계 산출 (외부 클라우드 데이터 미포함)
@@ -358,12 +415,15 @@ public class PostureStatsService {
                 if (entry.getKey() == null || !(entry.getValue() instanceof Map<?, ?>)) continue;
                 String devId = entry.getKey().toString();
                 if (devId.equals(myDeviceId)) {
-                    // 동일 기기: 로컬 DB가 초기화(0건)되었는데 클라우드에 이전 기록이 있는 경우 복원 지원
+                    // 동일 기기: 로컬 DB가 초기화/부분 유실된 경우 클라우드와의 순수 차분(delta)을 보존하여 이전 누적치 유지
                     long myLocalCount = localStats != null && localStats.getTotalCount() != null ? localStats.getTotalCount() : 0L;
                     long myCloudCount = asLong(((Map<?, ?>) entry.getValue()).get("totalCount"), 0L);
-                    if (myLocalCount == 0L && myCloudCount > 0L) {
+                    if (myCloudCount > myLocalCount) {
                         PostureStatsResponseDto myPrevDto = parseDashboardStatsFromCloud((Map<String, Object>) entry.getValue(), period, startTime, endTime);
-                        otherCombined = combineDayStats(otherCombined, myPrevDto);
+                        PostureStatsResponseDto deltaDto = (myLocalCount == 0L)
+                                ? myPrevDto
+                                : subtractLocalStatsFromCloud(myPrevDto, localStats);
+                        otherCombined = combineDayStats(otherCombined, deltaDto);
                     }
                     continue;
                 }
@@ -384,6 +444,90 @@ public class PostureStatsService {
             }
         }
         return null;
+    }
+
+    // # 동일 기기에서 로컬 DB 재시작 후 신규 로그가 누적될 때 클라우드 기존분 중 중복을 제외한 차분만 보존
+    private PostureStatsResponseDto subtractLocalStatsFromCloud(PostureStatsResponseDto cloudDto, PostureStatsResponseDto localDto) {
+        if (cloudDto == null) return null;
+        if (localDto == null || localDto.getTotalCount() == null || localDto.getTotalCount() <= 0L) {
+            return cloudDto;
+        }
+        long cTotal = cloudDto.getTotalCount() != null ? cloudDto.getTotalCount() : 0L;
+        long lTotal = localDto.getTotalCount();
+        long dTotal = Math.max(0L, cTotal - lTotal);
+        if (dTotal <= 0L) {
+            return null;
+        }
+        long dGood = Math.max(0L, (cloudDto.getGoodCount() != null ? cloudDto.getGoodCount() : 0L) - (localDto.getGoodCount() != null ? localDto.getGoodCount() : 0L));
+        long dBad = Math.max(0L, (cloudDto.getBadCount() != null ? cloudDto.getBadCount() : 0L) - (localDto.getBadCount() != null ? localDto.getBadCount() : 0L));
+        long dUndet = Math.max(0L, dTotal - dGood - dBad);
+        long dVib = Math.max(0L, (cloudDto.getTotalVibrationCount() != null ? cloudDto.getTotalVibrationCount() : 0L) - (localDto.getTotalVibrationCount() != null ? localDto.getTotalVibrationCount() : 0L));
+
+        Map<String, Long> badParts = createEmptyPartMap();
+        if (cloudDto.getBadPartCounts() != null) {
+            for (Map.Entry<String, Long> e : cloudDto.getBadPartCounts().entrySet()) {
+                long lv = localDto.getBadPartCounts() != null ? localDto.getBadPartCounts().getOrDefault(e.getKey(), 0L) : 0L;
+                badParts.put(e.getKey(), Math.max(0L, e.getValue() - lv));
+            }
+        }
+        Map<String, Long> vibParts = createEmptyPartMap();
+        if (cloudDto.getVibrationPartCounts() != null) {
+            for (Map.Entry<String, Long> e : cloudDto.getVibrationPartCounts().entrySet()) {
+                long lv = localDto.getVibrationPartCounts() != null ? localDto.getVibrationPartCounts().getOrDefault(e.getKey(), 0L) : 0L;
+                vibParts.put(e.getKey(), Math.max(0L, e.getValue() - lv));
+            }
+        }
+
+        List<PostureStatsResponseDto.TrendPointDto> cTp = cloudDto.getTrendPoints();
+        List<PostureStatsResponseDto.TrendPointDto> lTp = localDto.getTrendPoints();
+        List<PostureStatsResponseDto.TrendPointDto> deltaPoints = new ArrayList<>(24);
+        long mG = 0, mV = 0, aG = 0, aV = 0, eG = 0, eV = 0;
+        for (int h = 0; h < 24; h++) {
+            PostureStatsResponseDto.TrendPointDto cp = (cTp != null && h < cTp.size()) ? cTp.get(h) : null;
+            PostureStatsResponseDto.TrendPointDto lp = (lTp != null && h < lTp.size()) ? lTp.get(h) : null;
+            long cg = (cp != null && cp.getGoodCount() != null) ? cp.getGoodCount() : 0L;
+            long cb = (cp != null && cp.getBadCount() != null) ? cp.getBadCount() : 0L;
+            long lg = (lp != null && lp.getGoodCount() != null) ? lp.getGoodCount() : 0L;
+            long lb = (lp != null && lp.getBadCount() != null) ? lp.getBadCount() : 0L;
+            long hg = Math.max(0L, cg - lg);
+            long hb = Math.max(0L, cb - lb);
+            long hv = hg + hb;
+            if (h < 12) { mG += hg; mV += hv; }
+            else if (h < 18) { aG += hg; aV += hv; }
+            else { eG += hg; eV += hv; }
+            deltaPoints.add(PostureStatsResponseDto.TrendPointDto.builder()
+                    .label(cp != null && cp.getLabel() != null ? cp.getLabel() : String.format("%02d시", h))
+                    .goodRate(hv > 0 ? Math.round((hg * 100.0 / hv) * 10.0) / 10.0 : null)
+                    .badRate(hv > 0 ? Math.round((hb * 100.0 / hv) * 10.0) / 10.0 : null)
+                    .goodCount(hv > 0 ? hg : null)
+                    .badCount(hv > 0 ? hb : null)
+                    .detailTime(cp != null ? cp.getDetailTime() : null)
+                    .isMajorPoint(hv > 0)
+                    .build());
+        }
+
+        long valid = dGood + dBad;
+        return PostureStatsResponseDto.builder()
+                .period(cloudDto.getPeriod())
+                .startTime(cloudDto.getStartTime())
+                .endTime(cloudDto.getEndTime())
+                .totalCount(dTotal)
+                .totalMeasurementSeconds(dTotal)
+                .formattedMeasurementTime(formatSeconds(dTotal))
+                .goodPostureRate(valid > 0 ? Math.round((dGood * 100.0 / valid) * 10.0) / 10.0 : 0.0)
+                .totalVibrationCount(dVib)
+                .avgVisionAngle(cloudDto.getAvgVisionAngle())
+                .avgSensorAngle(cloudDto.getAvgSensorAngle())
+                .goodCount(dGood)
+                .badCount(dBad)
+                .undetectedCount(dUndet)
+                .trendPoints(deltaPoints)
+                .badPartCounts(badParts)
+                .vibrationPartCounts(vibParts)
+                .morningGoodRate(mV > 0 ? Math.round((mG * 100.0 / mV) * 10.0) / 10.0 : 0.0)
+                .afternoonGoodRate(aV > 0 ? Math.round((aG * 100.0 / aV) * 10.0) / 10.0 : 0.0)
+                .eveningGoodRate(eV > 0 ? Math.round((eG * 100.0 / eV) * 10.0) / 10.0 : 0.0)
+                .build();
     }
 
     // # 두 개의 일별 자세 통계 DTO를 수학적으로 완전하게 병합 (다중 기기 실시간 합산)
@@ -632,15 +776,22 @@ public class PostureStatsService {
             }
         } catch (Exception e) {
             log.debug("[PostureStatsService] Shutdown sync skipped: {}", e.getMessage());
+        } finally {
+            try {
+                cloudSyncExecutor.shutdown();
+                if (!cloudSyncExecutor.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                    cloudSyncExecutor.shutdownNow();
+                }
+            } catch (Exception e) {
+                cloudSyncExecutor.shutdownNow();
+            }
         }
     }
 
     public void clearStatsCache(String userId) {
         if (userId != null) {
-            String uid = userId.trim();
-            cloudDocCache.remove(uid + "_day");
-            cloudDocCache.remove(uid + "_week");
-            cloudDocCache.remove(uid + "_month");
+            String prefix = userId.trim() + "_";
+            cloudDocCache.keySet().removeIf(k -> k.startsWith(prefix));
         }
     }
 
@@ -708,8 +859,12 @@ public class PostureStatsService {
         // # 벌크 삭제 쿼리 실행
         int deletedCount = postureLogRepository.deleteByUserIdAndTimestampBetweenBulk(targetUserId, thresholdTime, now);
 
-        // # 클라우드 Firestore에서도 해당 기간 로그 삭제 및 오늘 통계 갱신
+        // # 클라우드 Firestore에서도 해당 기간 로그/일별 통계 정리 및 오늘 통계 갱신
         firebaseFirestoreService.deletePostureLogsByRange(targetUserId, thresholdTime, now);
+        LocalDate today = LocalDate.now();
+        if (thresholdTime.toLocalDate().isBefore(today)) {
+            firebaseFirestoreService.deleteDashboardStatsByDateRange(targetUserId, thresholdTime.toLocalDate(), today.minusDays(1));
+        }
         syncTodayStatsAfterDelete(targetUserId);
 
         log.info("Deleted recent {} minutes posture logs for user {}. Count: {}, Range: [{} ~ {}]",
@@ -740,47 +895,30 @@ public class PostureStatsService {
 
         int deletedCount = postureLogRepository.deleteByUserIdAndTimestampBetweenBulk(targetUserId, start, end);
 
-        // # 클라우드 Firestore에서도 해당 기간 로그 삭제 및 오늘 통계 갱신
+        // # 클라우드 Firestore에서도 해당 기간 로그 및 일별 통계 문서 정리
         firebaseFirestoreService.deletePostureLogsByRange(targetUserId, start, end);
-        syncTodayStatsAfterDelete(targetUserId);
+        LocalDate today = LocalDate.now();
+        if (startDate.isBefore(today)) {
+            LocalDate pastEnd = endDate.isBefore(today) ? endDate : today.minusDays(1);
+            firebaseFirestoreService.deleteDashboardStatsByDateRange(targetUserId, startDate, pastEnd);
+        }
+        clearStatsCache(targetUserId);
+        if (!startDate.isAfter(today) && !endDate.isBefore(today)) {
+            syncTodayStatsAfterDelete(targetUserId);
+        }
 
         log.info("Deleted posture logs for user {} by date range [{} ~ {}]. Count: {}", targetUserId, start, end, deletedCount);
 
         return PostureDeleteResponseDto.successRange(deletedCount, startDate.toString(), endDate.toString());
     }
 
-    // # 데이터 삭제 직후 오늘자 클라우드 대시보드 요약 통계를 실제 남은 건수로 동기화
+    // # 데이터 삭제 직후 오늘자 클라우드 대시보드 요약 통계를 실제 남은 건수/추이/부위별로 완전 동기화
     private void syncTodayStatsAfterDelete(String targetUserId) {
         clearStatsCache(targetUserId);
         if (!firebaseFirestoreService.isFirebaseEnabled()) return;
         LocalDateTime startTime = LocalDate.now().atStartOfDay();
         LocalDateTime endTime = LocalDate.now().atTime(LocalTime.MAX);
-        PostureStatsProjection projection = postureLogRepository.getStatsByUserIdAndPeriod(targetUserId, startTime, endTime);
-        long totalCount = (projection != null && projection.getTotalCount() != null) ? projection.getTotalCount() : 0L;
-        long goodCount = (projection != null && projection.getGoodCount() != null) ? projection.getGoodCount() : 0L;
-        long badCount = (projection != null && projection.getBadCount() != null) ? projection.getBadCount() : 0L;
-        long undetectedCount = (projection != null && projection.getUndetectedCount() != null) ? projection.getUndetectedCount() : 0L;
-        long vibrationCount = (projection != null && projection.getVibrationCount() != null) ? projection.getVibrationCount() : 0L;
-        long validTotal = goodCount + badCount;
-        double goodRate = validTotal > 0 ? Math.round((goodCount * 100.0 / validTotal) * 10.0) / 10.0 : 0.0;
-        double avgVision = (projection != null && projection.getAvgVisionAngle() != null) ? Math.round(projection.getAvgVisionAngle() * 10.0) / 10.0 : 0.0;
-        double avgSensor = (projection != null && projection.getAvgSensorAngle() != null) ? Math.round(projection.getAvgSensorAngle() * 10.0) / 10.0 : 0.0;
-
-        PostureStatsResponseDto updatedDto = PostureStatsResponseDto.builder()
-                .period("day")
-                .startTime(startTime)
-                .endTime(endTime)
-                .totalCount(totalCount)
-                .totalMeasurementSeconds(totalCount)
-                .formattedMeasurementTime(formatSeconds(totalCount))
-                .goodPostureRate(goodRate)
-                .totalVibrationCount(vibrationCount)
-                .avgVisionAngle(avgVision)
-                .avgSensorAngle(avgSensor)
-                .goodCount(goodCount)
-                .badCount(badCount)
-                .undetectedCount(undetectedCount)
-                .build();
+        PostureStatsResponseDto updatedDto = calculateLocalStats("day", targetUserId, startTime, endTime);
         firebaseFirestoreService.syncDashboardStats(targetUserId, LocalDate.now().toString(), "day", updatedDto, true);
     }
 
@@ -1190,9 +1328,29 @@ public class PostureStatsService {
             Double m = asDouble(day.get("morningGoodRate"), null);
             Double a = asDouble(day.get("afternoonGoodRate"), null);
             Double e = asDouble(day.get("eveningGoodRate"), null);
-            if (m != null && m > 0) { sumMorning += m; mDays++; }
-            if (a != null && a > 0) { sumAfternoon += a; aDays++; }
-            if (e != null && e > 0) { sumEvening += e; eDays++; }
+            boolean hasM = false, hasA = false, hasE = false;
+            Object tpDayObj = day.get("trendPoints");
+            if (tpDayObj instanceof List<?> tpDayList && !tpDayList.isEmpty()) {
+                for (int h = 0; h < Math.min(24, tpDayList.size()); h++) {
+                    Object hpObj = tpDayList.get(h);
+                    if (hpObj instanceof Map<?, ?> hpMap) {
+                        boolean active = hpMap.get("goodRate") != null || hpMap.get("badRate") != null
+                                || asLong(hpMap.get("goodCount"), 0L) > 0L || asLong(hpMap.get("badCount"), 0L) > 0L;
+                        if (active) {
+                            if (h < 12) hasM = true;
+                            else if (h < 18) hasA = true;
+                            else hasE = true;
+                        }
+                    }
+                }
+            } else if (tc > 0) {
+                hasM = (m != null && m > 0);
+                hasA = (a != null && a > 0);
+                hasE = (e != null && e > 0);
+            }
+            if (m != null && (hasM || m > 0)) { sumMorning += m; mDays++; }
+            if (a != null && (hasA || a > 0)) { sumAfternoon += a; aDays++; }
+            if (e != null && (hasE || e > 0)) { sumEvening += e; eDays++; }
 
             Object badObj = day.get("badPartCounts");
             if (badObj instanceof Map<?, ?> mObj) {
@@ -1254,7 +1412,7 @@ public class PostureStatsService {
                 boolean hasHourlyData = false;
                 if (subHourly != null) {
                     for (Map<String, Object> hp : subHourly) {
-                        if (hp != null && hp.get("goodRate") != null) {
+                        if (hp != null && (hp.get("goodRate") != null || hp.get("badRate") != null)) {
                             hasHourlyData = true;
                             break;
                         }
@@ -1268,6 +1426,7 @@ public class PostureStatsService {
 
                     Double gr = null;
                     Double br = null;
+                    Long gc = null;
                     Long bc = null;
 
                     if (hasHourlyData && subHourly != null && h < subHourly.size()) {
@@ -1275,6 +1434,7 @@ public class PostureStatsService {
                         if (hPoint != null) {
                             gr = (hPoint.get("goodRate") != null) ? asDouble(hPoint.get("goodRate"), null) : null;
                             br = (hPoint.get("badRate") != null) ? asDouble(hPoint.get("badRate"), null) : null;
+                            gc = asLong(hPoint.get("goodCount"), null);
                             bc = asLong(hPoint.get("badCount"), null);
                             if (gr != null && br != null && (gr + br) > 0.0) {
                                 double sum = gr + br;
@@ -1282,12 +1442,17 @@ public class PostureStatsService {
                                 br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
                             } else if (gr != null && br == null) {
                                 br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
+                            } else if (gr == null && gc != null && bc != null && (gc + bc) > 0L) {
+                                long hv = gc + bc;
+                                gr = Math.round((gc * 100.0 / hv) * 10.0) / 10.0;
+                                br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
                             }
                         }
                     } else if (!hasHourlyData && dayAvg != null && h == 12) {
                         // 세부 시간대 로그가 없는 과거 클라우드 데이터인 경우 정오(12시)에 일평균 수치를 부여하여 메인 추세선이 단절되지 않도록 보장
                         gr = dayAvg;
                         br = Math.max(0.0, Math.round((100.0 - dayAvg) * 10.0) / 10.0);
+                        gc = (dData != null) ? asLong(dData.get("goodCount"), null) : null;
                         bc = (dData != null) ? asLong(dData.get("badCount"), null) : null;
                     }
 
@@ -1295,6 +1460,7 @@ public class PostureStatsService {
                             .label(label)
                             .goodRate(gr)
                             .badRate(br)
+                            .goodCount(gc)
                             .badCount(bc)
                             .detailTime(detailTime)
                             .isMajorPoint(false)
@@ -1328,7 +1494,7 @@ public class PostureStatsService {
                 boolean hasHourlyData = false;
                 if (subHourly != null) {
                     for (Map<String, Object> hp : subHourly) {
-                        if (hp != null && hp.get("goodRate") != null) {
+                        if (hp != null && (hp.get("goodRate") != null || hp.get("badRate") != null)) {
                             hasHourlyData = true;
                             break;
                         }
@@ -1344,6 +1510,7 @@ public class PostureStatsService {
 
                     Double gr = null;
                     Double br = null;
+                    Long gc = null;
                     Long bc = null;
 
                     if (hasHourlyData && subHourly != null && h < subHourly.size()) {
@@ -1351,6 +1518,7 @@ public class PostureStatsService {
                         if (hPoint != null) {
                             gr = (hPoint.get("goodRate") != null) ? asDouble(hPoint.get("goodRate"), null) : null;
                             br = (hPoint.get("badRate") != null) ? asDouble(hPoint.get("badRate"), null) : null;
+                            gc = asLong(hPoint.get("goodCount"), null);
                             bc = asLong(hPoint.get("badCount"), null);
                             if (gr != null && br != null && (gr + br) > 0.0) {
                                 double sum = gr + br;
@@ -1358,12 +1526,17 @@ public class PostureStatsService {
                                 br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
                             } else if (gr != null && br == null) {
                                 br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
+                            } else if (gr == null && gc != null && bc != null && (gc + bc) > 0L) {
+                                long hv = gc + bc;
+                                gr = Math.round((gc * 100.0 / hv) * 10.0) / 10.0;
+                                br = Math.max(0.0, Math.round((100.0 - gr) * 10.0) / 10.0);
                             }
                         }
                     } else if (!hasHourlyData && dayAvg != null && h == 12) {
                         // 세부 시간대 로그가 없는 과거 클라우드 데이터인 경우 정오(12시)에 일평균 수치를 부여하여 메인 추세선이 단절되지 않도록 보장
                         gr = dayAvg;
                         br = Math.max(0.0, Math.round((100.0 - dayAvg) * 10.0) / 10.0);
+                        gc = (dData != null) ? asLong(dData.get("goodCount"), null) : null;
                         bc = (dData != null) ? asLong(dData.get("badCount"), null) : null;
                     }
 
@@ -1371,6 +1544,7 @@ public class PostureStatsService {
                             .label(label)
                             .goodRate(gr)
                             .badRate(br)
+                            .goodCount(gc)
                             .badCount(bc)
                             .detailTime(detailTime)
                             .isMajorPoint(false)

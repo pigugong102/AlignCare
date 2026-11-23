@@ -16,14 +16,20 @@ import java.util.List;
 public class AppWindowLauncher {
 
     public static volatile Process appProcess = null;
+    private static volatile long appLaunchedAtMs = 0L;
 
     public static void terminateBrowserProcess() {
         AppWindowCloseInterceptor.stop();
-        if (appProcess != null && appProcess.isAlive()) {
+        Process proc = appProcess;
+        if (proc != null) {
             try {
-                log.info("[AppWindowLauncher] Terminating browser process PID: {}", appProcess.pid());
-                appProcess.destroyForcibly();
+                log.info("[AppWindowLauncher] Terminating browser process PID: {}", proc.pid());
+                proc.descendants().forEach(ProcessHandle::destroyForcibly);
+                if (proc.isAlive()) {
+                    proc.destroyForcibly();
+                }
             } catch (Exception ignored) {}
+            appProcess = null;
         }
     }
 
@@ -112,7 +118,7 @@ public class AppWindowLauncher {
                         command.add("--start-maximized");
                     } else {
                         command.add("--window-size=" + AppSystemTray.getSavedWidth() + "," + AppSystemTray.getSavedHeight());
-                        if (AppSystemTray.getSavedX() >= 0 && AppSystemTray.getSavedY() >= 0) {
+                        if (AppSystemTray.hasSavedWindowPosition()) {
                             command.add("--window-position=" + AppSystemTray.getSavedX() + "," + AppSystemTray.getSavedY());
                         }
                     }
@@ -124,19 +130,33 @@ public class AppWindowLauncher {
                     command.add("--disk-cache-size=1");
                     command.add("--disable-features=msImplicitSignin,msEdgeSyncNotice,msEdgeSyncPromotion,msFirstRunExperience,msEdgeDefaultBrowserNotice,msSignInPrompt,msHubApps");
 
-                    Process process = new ProcessBuilder(command).start();
+                    ProcessBuilder pb = new ProcessBuilder(command);
+                    pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+                    pb.redirectError(ProcessBuilder.Redirect.DISCARD);
+                    Process process = pb.start();
+                    final long launchedAt = System.currentTimeMillis();
+                    appLaunchedAtMs = launchedAt;
 
                     appProcess = process;
                     AppSystemTray.setCachedAppHwnd(null);
 
-                    // 창 프로세스 종료 시 백엔드 즉시 종료 (30초 지연 방지)
+                    // 창 프로세스 종료 시 백엔드 즉시 종료 (단, 기존 Edge 프로필 창으로 핸드오프되어 2.5초 내 code=0 종료된 경우는 제외)
                     process.onExit().thenAccept(p -> {
-                        log.info("[AppWindowLauncher] Standalone app window terminated (PID: {}). Exiting immediately.", p.pid());
+                        long aliveMs = System.currentTimeMillis() - launchedAt;
+                        int exitCode = -1;
+                        try {
+                            exitCode = p.exitValue();
+                        } catch (Exception ignored) {}
+                        if (aliveMs < 2500L && exitCode == 0 && AppSystemTray.findAppWindowHwnd() != null) {
+                            log.info("[AppWindowLauncher] Browser launcher (PID: {}) handed off to existing window in {}ms; keeping backend alive.",
+                                    p.pid(), aliveMs);
+                            return;
+                        }
+                        log.info("[AppWindowLauncher] Standalone app window terminated (PID: {}, aliveMs={}). Exiting immediately.",
+                                p.pid(), aliveMs);
                         try {
                             AppSystemTray.saveCurrentWindowState(AppSystemTray.getCachedAppHwnd());
-                            if (AppSystemTray.getShutdownSyncCallback() != null) {
-                                AppSystemTray.getShutdownSyncCallback().run();
-                            }
+                            AppSystemTray.runShutdownSyncOnce();
                         } catch (Exception ignored) {}
                         System.exit(0);
                     });

@@ -63,7 +63,11 @@ public class AppSplashWindow {
                 bar.setBorderPainted(false);
                 panel.add(bar);
 
-                window.setBackground(new Color(0, 0, 0, 0));
+                try {
+                    window.setBackground(new Color(0, 0, 0, 0));
+                } catch (Exception ignored) {
+                    window.setBackground(new Color(15, 17, 23));
+                }
                 window.setContentPane(panel);
                 window.setVisible(true);
 

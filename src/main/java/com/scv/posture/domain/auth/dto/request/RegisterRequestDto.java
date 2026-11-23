@@ -22,5 +22,6 @@ public class RegisterRequestDto {
     private String password;
 
     @NotBlank(message = "이름(닉네임)을 입력해주세요.")
+    @Size(max = 50, message = "이름(닉네임)은 50자 이하여야 합니다.")
     private String name;
 }

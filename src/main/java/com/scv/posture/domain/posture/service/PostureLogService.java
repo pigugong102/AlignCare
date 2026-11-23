@@ -69,9 +69,11 @@ public class PostureLogService {
                 saved.getVisionAngle(), saved.getSensorAngle(), saved.getVibrationTriggered());
 
         // 창이 최소화/가려져 있을 때 윈도우 우하단 트레이 알림 및 음성 알림 트리거
+        // (트랜잭션 내부 블로킹 소켓/락 방지를 위해 volatile 프로세스 상태만 확인)
+        Process vp = com.scv.posture.global.config.VisionProcessManager.visionProcess;
         boolean isConfirmedBad = "BAD".equalsIgnoreCase(saved.getPostureStatus())
                 && (Boolean.TRUE.equals(saved.getVibrationTriggered())
-                || com.scv.posture.global.config.VisionProcessManager.isRunning());
+                || (vp != null && vp.isAlive()));
         com.scv.posture.global.config.AppSystemTray.onPostureEvaluated(
                 saved.getPostureStatus(),
                 saved.getPostureTypes(),

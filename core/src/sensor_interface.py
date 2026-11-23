@@ -1,10 +1,11 @@
 import sys
+import math
 import json
 import time
 import random
 import threading
 from abc import ABC, abstractmethod
-from typing import Tuple
+from typing import Optional, Tuple
 
 # Windows 콘솔 UTF-8 입출력 인코딩 보장 (단독 실행 시 한글 깨짐 방지)
 if sys.platform.startswith("win"):
@@ -47,31 +48,37 @@ class SensorInterface(ABC):
         pass
 
     @staticmethod
-    def parse_packet(packet_bytes: bytes) -> Tuple[float, float]:
+    def parse_packet(packet_bytes: bytes) -> Optional[Tuple[float, float]]:
         """
         블루투스/시리얼 하드웨어 바이트 패킷을 파싱하여 (pitch, roll) 튜플로 반환.
         - 규격 1 (Key-Value): b"PITCH:<값>,ROLL:<값>\\n"
         - 규격 2 (ESP32 펌웨어 JSON): b'{"sensorAngle":<값>,"rawAngle":<값>,...}\\n'
-        패킷 깨짐, 디코딩 오류, 키 누락 등 예외 발생 시 안전하게 (0.0, 0.0)을 반환합니다.
+        패킷 깨짐, 디코딩 오류, NaN/Inf, 키 누락 등 예외 발생 시 안전하게 None을 반환합니다.
         """
         try:
             if not packet_bytes or not isinstance(packet_bytes, (bytes, bytearray)):
-                return 0.0, 0.0
+                return None
 
             decoded = packet_bytes.decode("utf-8", errors="strict").strip()
             if not decoded:
-                return 0.0, 0.0
+                return None
 
             # 1) 실제 ESP32 아두이노 펌웨어(esp32_bluetooth_posture.ino)의 JSON 패킷 호환 지원
             if decoded.startswith("{") and decoded.endswith("}"):
                 data = json.loads(decoded)
+                if not isinstance(data, dict):
+                    return None
                 if "sensorAngle" in data:
                     pitch = float(data["sensorAngle"])
                     roll = float(data.get("rollAngle", 0.0))
-                    return pitch, roll
-                if "p" in data:
-                    return float(data["p"]), float(data.get("r", 0.0))
-                return 0.0, 0.0
+                elif "p" in data:
+                    pitch = float(data["p"])
+                    roll = float(data.get("r", 0.0))
+                else:
+                    return None
+                if not (math.isfinite(pitch) and math.isfinite(roll)):
+                    return None
+                return pitch, roll
 
             # 2) 표준 Key-Value 패킷 (b"PITCH:<값>,ROLL:<값>\n") 파싱
             parsed_values = {}
@@ -82,13 +89,15 @@ class SensorInterface(ABC):
                 parsed_values[key.strip().upper()] = float(val_str.strip())
 
             if "PITCH" not in parsed_values or "ROLL" not in parsed_values:
-                return 0.0, 0.0
+                return None
 
             pitch = float(parsed_values["PITCH"])
             roll = float(parsed_values["ROLL"])
+            if not (math.isfinite(pitch) and math.isfinite(roll)):
+                return None
             return pitch, roll
         except Exception:
-            return 0.0, 0.0
+            return None
 
 
 # 모듈 레벨 유틸리티 별칭
@@ -150,8 +159,9 @@ class MockSensorDevice(SensorInterface):
         """진동 모터 On/Off 플래그 갱신 및 MCU 명령 콘솔 로그 출력"""
         with self._lock:
             self.motor_active = bool(activate)
+            is_active = self.motor_active
 
-        if self.motor_active:
+        if is_active:
             print("[MCU Command] VIB:1 (진동 시작)")
         else:
             print("[MCU Command] VIB:0 (진동 정지)")
@@ -182,12 +192,13 @@ class MockSensorDevice(SensorInterface):
             loop_start = time.perf_counter()
 
             raw_packet = self._generate_raw_packet()
-            pitch, roll = self.parse_packet(raw_packet)
-
-            with self._lock:
-                self._latest_packet = raw_packet
-                self._latest_pitch = pitch
-                self._latest_roll = roll
+            parsed = self.parse_packet(raw_packet)
+            if parsed is not None:
+                pitch, roll = parsed
+                with self._lock:
+                    self._latest_packet = raw_packet
+                    self._latest_pitch = pitch
+                    self._latest_roll = roll
 
             elapsed = time.perf_counter() - loop_start
             sleep_time = max(0.0, self.interval - elapsed)
@@ -237,10 +248,13 @@ class RealBleSensorDevice(SensorInterface):
         # Windows USB/Bluetooth 시리얼(COM 포트) 연결 시도
         try:
             import serial  # type: ignore
-            self._serial_conn = serial.Serial(self.port, self.baudrate, timeout=0.1)
+            conn = serial.Serial(self.port, self.baudrate, timeout=0.1)
+            with self._lock:
+                self._serial_conn = conn
             print(f"[RealBleSensorDevice] ESP32 시리얼 포트({self.port}, {self.baudrate}bps) 연결 성공!")
         except Exception as e:
-            self._serial_conn = None
+            with self._lock:
+                self._serial_conn = None
             print(f"[RealBleSensorDevice] 실물 블루투스 센서 대기 모드 시작 (Port: {self.port}, BLE: {self.ble_address or 'AlignCare_Neck'}, 상태: 기기 미연결 - {e})")
 
         self._worker_thread = threading.Thread(target=self._receive_loop, name="RealBleSensorWorker", daemon=True)
@@ -253,12 +267,14 @@ class RealBleSensorDevice(SensorInterface):
         if self._worker_thread is not None and self._worker_thread.is_alive():
             self._worker_thread.join(timeout=0.5)
         self._worker_thread = None
-        if self._serial_conn is not None:
+        with self._lock:
+            conn = self._serial_conn
+            self._serial_conn = None
+        if conn is not None:
             try:
-                self._serial_conn.close()
+                conn.close()
             except Exception:
                 pass
-            self._serial_conn = None
         print("[RealBleSensorDevice] 블루투스 센서 리소스 해제 및 연결 종료 완료.")
 
     def get_latest_angles(self) -> Tuple[float, float]:
@@ -268,26 +284,30 @@ class RealBleSensorDevice(SensorInterface):
     def on_ble_notification(self, _sender: int, data: bytearray) -> None:
         """BLE GATT Notification 콜백 수신 시 바이트 패킷 즉시 파싱 및 각도 갱신"""
         raw_bytes = bytes(data)
-        pitch, roll = self.parse_packet(raw_bytes)
-        with self._lock:
-            self._latest_packet = raw_bytes
-            self._latest_pitch = pitch
-            self._latest_roll = roll
+        parsed = self.parse_packet(raw_bytes)
+        if parsed is not None:
+            pitch, roll = parsed
+            with self._lock:
+                self._latest_packet = raw_bytes
+                self._latest_pitch = pitch
+                self._latest_roll = roll
 
     def send_motor_command(self, activate: bool) -> None:
         with self._lock:
             self.motor_active = bool(activate)
+            is_active = self.motor_active
+            conn = self._serial_conn
 
         # 아두이노 펌웨어(esp32_bluetooth_posture.ino)의 parseCommand("VIB:ON" / "VIB:OFF") 규격으로 전송
-        hw_cmd_bytes = b"VIB:ON\n" if self.motor_active else b"VIB:OFF\n"
-        if self._serial_conn is not None and getattr(self._serial_conn, "is_open", False):
+        hw_cmd_bytes = b"VIB:ON\n" if is_active else b"VIB:OFF\n"
+        if conn is not None and getattr(conn, "is_open", False):
             try:
-                self._serial_conn.write(hw_cmd_bytes)
-                self._serial_conn.flush()
+                conn.write(hw_cmd_bytes)
+                conn.flush()
             except Exception:
                 pass
 
-        if self.motor_active:
+        if is_active:
             print("[MCU Command] VIB:1 (진동 시작)")
         else:
             print("[MCU Command] VIB:0 (진동 정지)")
@@ -295,15 +315,19 @@ class RealBleSensorDevice(SensorInterface):
     def _receive_loop(self) -> None:
         """블루투스/USB 시리얼 바이트 스트림 실시간 수신 및 parse_packet 파싱 루프"""
         while self._running:
-            if self._serial_conn is not None and getattr(self._serial_conn, "is_open", False):
+            with self._lock:
+                conn = self._serial_conn
+            if conn is not None and getattr(conn, "is_open", False):
                 try:
-                    raw_line = self._serial_conn.readline()
+                    raw_line = conn.readline()
                     if raw_line:
-                        pitch, roll = self.parse_packet(raw_line)
-                        with self._lock:
-                            self._latest_packet = raw_line
-                            self._latest_pitch = pitch
-                            self._latest_roll = roll
+                        parsed = self.parse_packet(raw_line)
+                        if parsed is not None:
+                            pitch, roll = parsed
+                            with self._lock:
+                                self._latest_packet = raw_line
+                                self._latest_pitch = pitch
+                                self._latest_roll = roll
                         continue
                 except Exception:
                     pass

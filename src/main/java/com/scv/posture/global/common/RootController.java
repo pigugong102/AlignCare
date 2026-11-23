@@ -86,7 +86,9 @@ public class RootController {
     public static void broadcastEvent(String eventName, String data) {
         for (org.springframework.web.servlet.mvc.method.annotation.SseEmitter emitter : sseEmitters) {
             try {
-                emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event().name(eventName).data(data));
+                synchronized (emitter) {
+                    emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event().name(eventName).data(data));
+                }
             } catch (Exception e) {
                 sseEmitters.remove(emitter);
             }
@@ -102,8 +104,12 @@ public class RootController {
         emitter.onTimeout(() -> sseEmitters.remove(emitter));
         emitter.onError(e -> sseEmitters.remove(emitter));
         try {
-            emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event().name("connected").data("OK"));
-        } catch (Exception ignored) {}
+            synchronized (emitter) {
+                emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event().name("connected").data("OK"));
+            }
+        } catch (Exception e) {
+            sseEmitters.remove(emitter);
+        }
         return emitter;
     }
 
@@ -388,8 +394,10 @@ public class RootController {
     @org.springframework.web.bind.annotation.PostMapping("/api/app/tray/minimize")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> minimizeToTray() {
-        onWindowMinimized();
         boolean success = com.scv.posture.global.config.AppSystemTray.hideAppWindow();
+        if (success) {
+            onWindowMinimized();
+        }
         return ResponseEntity.ok(Map.of("status", success ? "MINIMIZED" : "FAILED"));
     }
 
@@ -397,8 +405,10 @@ public class RootController {
     @org.springframework.web.bind.annotation.PostMapping("/api/app/tray/restore")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> restoreFromTray() {
-        onWindowRestored();
         boolean success = com.scv.posture.global.config.AppSystemTray.restoreAppWindow();
+        if (success) {
+            onWindowRestored();
+        }
         return ResponseEntity.ok(Map.of("status", success ? "RESTORED" : "FAILED"));
     }
 

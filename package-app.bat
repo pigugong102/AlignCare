@@ -52,8 +52,12 @@ if not defined JDK_BIN (
 if exist "build\custom-runtime" rmdir /s /q "build\custom-runtime" > nul 2>&1
 "%JDK_BIN%\jlink.exe" --add-modules java.base,java.logging,java.desktop,java.instrument,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.unsupported,jdk.crypto.mscapi,jdk.crypto.cryptoki,jdk.management,jdk.management.agent,jdk.charsets,jdk.localedata,jdk.zipfs --strip-debug --no-header-files --no-man-pages --strip-native-commands --compress zip-9 --output "build\custom-runtime"
 if errorlevel 1 (
+    if exist "build\custom-runtime" rmdir /s /q "build\custom-runtime" > nul 2>&1
+    "%JDK_BIN%\jlink.exe" --add-modules java.base,java.logging,java.desktop,java.instrument,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.unsupported,jdk.crypto.mscapi,jdk.crypto.cryptoki,jdk.management,jdk.management.agent,jdk.charsets,jdk.localedata,jdk.zipfs --strip-debug --no-header-files --no-man-pages --strip-native-commands --compress=2 --output "build\custom-runtime"
+)
+if errorlevel 1 (
     echo [ERROR] jlink lightweight JRE creation failed.
-    pause
+    if not "%1"=="--no-pause" pause
     exit /b 1
 )
 
@@ -92,6 +96,12 @@ if "%NEED_CORE_BUILD%"=="1" (
     pushd core
     if exist "..\.venv\Scripts\python.exe" (
         "..\.venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --disable-windowed-traceback --log-level ERROR --name "scv-core" --paths "." --hidden-import src.config --hidden-import src.tracker --hidden-import src.analyzer --hidden-import src.renderer --hidden-import src.sender --hidden-import src.streamer --hidden-import src.buffer --hidden-import src.scorer --hidden-import src.filter --hidden-import src.posture_cross_verifier --hidden-import src.sensor_interface --hidden-import requests --exclude-module matplotlib --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask main.py
+        if errorlevel 1 (
+            echo [ERROR] PyInstaller build for scv-core.exe failed.
+            popd
+            if not "%1"=="--no-pause" pause
+            exit /b 1
+        )
     )
     popd
 )

@@ -850,7 +850,7 @@
                         <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500 text-xs">
                             <i class="fa-solid fa-lock"></i>
                         </span>
-                        <input type="text" id="screenLoginPw" placeholder="비밀번호 입력" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" style="-webkit-text-security: disc; text-security: disc;" onkeydown="if(event.key==='Enter') submitScreenLogin()" class="w-full pl-9 pr-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-blue-500 transition-colors">
+                        <input type="password" id="screenLoginPw" placeholder="비밀번호 입력" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitScreenLogin()" class="w-full pl-9 pr-3 py-2 bg-[#0a0c12] border border-zinc-800 rounded-xl text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-blue-500 transition-colors">
                     </div>
                 </div>
 
@@ -1865,7 +1865,7 @@
                                             <i class="fa-solid fa-minus text-xs"></i>
                                         </button>
                                         <div class="flex-1 bg-[#161a24] border border-zinc-700/80 rounded-lg py-1 px-3 flex items-center justify-center gap-1">
-                                            <input type="number" id="cfgReAlertIntervalSec" min="5" max="300" step="1" class="bg-transparent text-base font-bold text-amber-400 text-center w-20 outline-none" value="20" oninput="onReAlertIntervalInput(this.value)">
+                                            <input type="number" id="cfgReAlertIntervalSec" min="5" max="300" step="1" class="bg-transparent text-base font-bold text-amber-400 text-center w-20 outline-none" value="20" oninput="onReAlertIntervalTyping(this.value)" onchange="onReAlertIntervalInput(this.value)" onblur="onReAlertIntervalInput(this.value)">
                                             <span class="text-xs font-bold text-zinc-400">초</span>
                                         </div>
                                         <button type="button" onclick="adjustReAlertInterval(5)" class="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold border border-zinc-700 flex items-center justify-center text-sm active:scale-95 transition-all">
@@ -2633,7 +2633,7 @@
                         : '<i class="fa-solid fa-circle-check text-emerald-400 text-sm shrink-0"></i>'));
 
             toast.className = `${bgClass} border px-4 py-2.5 rounded-xl shadow-2xl text-xs font-medium flex items-center gap-2.5 transform transition-all duration-300 translate-y-4 opacity-0 pointer-events-auto backdrop-blur-md max-w-sm sm:max-w-md cursor-pointer select-none`;
-            toast.innerHTML = `${icon} <span class="break-words leading-relaxed">${message}</span>`;
+            toast.innerHTML = `${icon} <span class="break-words leading-relaxed">${escapeHtml(message)}</span>`;
 
             // 클릭 시 즉시 닫기
             toast.onclick = () => {
@@ -2980,10 +2980,11 @@
                     const stRes = await fetch('/api/vision/status');
                     if (stRes.ok) {
                         const stData = await stRes.json();
-                        if (stData.streamReady || stData.running) {
+                        if (stData.streamReady) {
                             hasUserChosenCameraInSession = true;
-                            if (typeof stData.activeCameraIndex === 'number') {
-                                sessionChosenCameraIndex = stData.activeCameraIndex;
+                            const resolvedCamIdx = stData.activeCameraIndex ?? stData.cameraIndex;
+                            if (typeof resolvedCamIdx === 'number') {
+                                sessionChosenCameraIndex = resolvedCamIdx;
                             }
                             isVisionEngineRunning = true;
                             resumeWebcamStream();
@@ -2998,6 +2999,51 @@
             }
         }
 
+        function attachStreamImageHandlers(img) {
+            if (!img) return;
+            const placeholder = document.getElementById('cameraPlaceholder');
+            const btnText = document.getElementById('webcamBtnText');
+            let streamRetryCount = 0;
+
+            img.onerror = () => {
+                if (!isWebcamStreaming) return;
+
+                // 사용자가 탭을 전환하여 모니터 탭이 숨겨진 상태인 경우, 브라우저의 일시 중지일 수 있으므로 중단하지 않음
+                const monitorTab = document.getElementById('tabContentMonitor');
+                if (monitorTab && monitorTab.classList.contains('hidden')) {
+                    return;
+                }
+
+                // 일시적 프레임 지연/네트워크 지연 시 최대 5회 자동 재연결
+                if (streamRetryCount < 5) {
+                    streamRetryCount++;
+                    console.warn(`카메라 스트림 재연결 시도 중 (${streamRetryCount}/5)...`);
+                    setTimeout(() => {
+                        if (isWebcamStreaming) {
+                            img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
+                        }
+                    }, 800);
+                    return;
+                }
+
+                console.error('카메라 스트림 중단 감지');
+                isWebcamStreaming = false;
+                isVisionEngineRunning = false;
+                img.onload = null;
+                img.onerror = null;
+                img.removeAttribute('src');
+                img.classList.add('hidden');
+                if (placeholder) placeholder.classList.remove('hidden');
+                updateCameraPlaceholderUI(false);
+                if (btnText) btnText.innerText = '카메라 켜기';
+                showToast('카메라 연결이 중단되었습니다.', 'error');
+            };
+
+            img.onload = () => {
+                streamRetryCount = 0;
+            };
+        }
+
         function resumeWebcamStream() {
             const img = document.getElementById('webcamStreamImg');
             const placeholder = document.getElementById('cameraPlaceholder');
@@ -3006,6 +3052,7 @@
             isWebcamStreaming = true;
             if (btnText) btnText.innerText = '카메라 끄기';
             if (img) {
+                attachStreamImageHandlers(img);
                 img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
                 img.classList.remove('hidden');
             }
@@ -3042,8 +3089,9 @@
                     if (stRes.ok) {
                         const stData = await stRes.json();
                         if (stData.streamReady) alreadyReady = true;
-                        if (typeof stData.activeCameraIndex === 'number') {
-                            prevCameraIndex = stData.activeCameraIndex;
+                        const resolvedPrevIdx = stData.activeCameraIndex ?? stData.cameraIndex;
+                        if (typeof resolvedPrevIdx === 'number') {
+                            prevCameraIndex = resolvedPrevIdx;
                         }
                     }
                 } catch (e) {}
@@ -3090,43 +3138,7 @@
                 img.classList.remove('hidden');
                 placeholder.classList.add('hidden');
 
-                let streamRetryCount = 0;
-                img.onerror = () => {
-                    if (!isWebcamStreaming) return;
-
-                    // 사용자가 탭을 전환하여 모니터 탭이 숨겨진 상태인 경우, 브라우저의 일시 중지일 수 있으므로 중단하지 않음
-                    const monitorTab = document.getElementById('tabContentMonitor');
-                    if (monitorTab && monitorTab.classList.contains('hidden')) {
-                        return;
-                    }
-
-                    // 일시적 프레임 지연/네트워크 지연 시 최대 5회 자동 재연결
-                    if (streamRetryCount < 5) {
-                        streamRetryCount++;
-                        console.warn(`카메라 스트림 재연결 시도 중 (${streamRetryCount}/5)...`);
-                        setTimeout(() => {
-                            if (isWebcamStreaming) {
-                                img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
-                            }
-                        }, 800);
-                        return;
-                    }
-
-                    console.error('카메라 스트림 중단 감지');
-                    isWebcamStreaming = false;
-                    isVisionEngineRunning = false;
-                    img.removeAttribute('src');
-                    img.classList.add('hidden');
-                    placeholder.classList.remove('hidden');
-                    updateCameraPlaceholderUI(false);
-                    btnText.innerText = '카메라 켜기';
-                    showToast('카메라 연결이 중단되었습니다.', 'error');
-                };
-
-                img.onload = () => {
-                    streamRetryCount = 0; // 프레임 정상 수신 시 재연결 카운터 리셋
-                };
-
+                attachStreamImageHandlers(img);
                 img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
                 syncVisionConfigToPython();
                 sendVisionControl({ action: 'toggle_landmarks', showLandmarks: isLandmarksVisible });
@@ -3143,11 +3155,15 @@
                 showToast('카메라를 켜지 못했습니다. 카메라 연결 상태를 확인해주세요.', 'error');
                 isWebcamStreaming = false;
                 isVisionEngineRunning = false;
-                img.removeAttribute('src');
-                img.classList.add('hidden');
-                placeholder.classList.remove('hidden');
+                if (img) {
+                    img.onload = null;
+                    img.onerror = null;
+                    img.removeAttribute('src');
+                    img.classList.add('hidden');
+                }
+                if (placeholder) placeholder.classList.remove('hidden');
                 updateCameraPlaceholderUI(false);
-                btnText.innerText = '카메라 켜기';
+                if (btnText) btnText.innerText = '카메라 켜기';
             } finally {
                 isWebcamStarting = false;
             }
@@ -3161,8 +3177,9 @@
                     const data = await res.json();
                     if (data.streamReady) {
                         hasUserChosenCameraInSession = true;
-                        if (typeof data.activeCameraIndex === 'number') {
-                            sessionChosenCameraIndex = data.activeCameraIndex;
+                        const resolvedIdx = data.activeCameraIndex ?? data.cameraIndex;
+                        if (typeof resolvedIdx === 'number') {
+                            sessionChosenCameraIndex = resolvedIdx;
                         }
                         const img = document.getElementById('webcamStreamImg');
                         const placeholder = document.getElementById('cameraPlaceholder');
@@ -3171,6 +3188,7 @@
                         isWebcamStreaming = true;
                         if (btnText) btnText.innerText = '카메라 끄기';
                         if (img) {
+                            attachStreamImageHandlers(img);
                             img.src = `${PYTHON_STREAM_URL}?t=${Date.now()}`;
                             img.classList.remove('hidden');
                         }
@@ -3299,8 +3317,8 @@
                 return stableBatteryPercent;
             }
 
-            // 충전 중 뚜렷한 전압 상승(+4% 이상) 시에만 상향 반영
-            if (medianVal >= stableBatteryPercent + 4) {
+            // 충전 중 뚜렷한 전압 상승(+4% 이상) 또는 완충 구간(98% 이상) 상향 반영
+            if (medianVal >= stableBatteryPercent + 4 || (medianVal >= 98 && medianVal > stableBatteryPercent)) {
                 stableBatteryPercent = (medianVal >= stableBatteryPercent + 8) ? medianVal : (stableBatteryPercent + 1);
                 lastBatteryDropAppliedMs = nowMs;
                 return stableBatteryPercent;
@@ -3637,45 +3655,30 @@
             const chunk = new TextDecoder('utf-8').decode(value);
             const trimmedChunk = chunk.trim();
 
-            // 1. 단일 패킷으로 완전한 JSON이 들어온 경우 즉시 파싱
-            if (trimmedChunk.startsWith('{') && trimmedChunk.endsWith('}')) {
+            // 1. 버퍼가 비어 있고 단일 청크가 완전한 JSON({...})이면 즉시 파싱
+            if (bleRxBuffer.length === 0 && trimmedChunk.startsWith('{') && trimmedChunk.endsWith('}')) {
                 parseRawSensorPacketString(trimmedChunk);
                 return;
             }
 
-            // 2. BLE MTU(20바이트) 제한으로 인해 이전 패킷이 '}' 없이 잘린 상태에서 새 '{' 패킷이 도착한 경우
-            if (trimmedChunk.startsWith('{') && bleRxBuffer.includes('{')) {
-                parseRawSensorPacketString(bleRxBuffer);
-                bleRxBuffer = '';
-            }
-
-            // 3. 현재 청크 자체에 이미 sensorAngle 수치가 포함되어 있고 '}'가 없는 경우 즉시 파싱 시도
-            if (trimmedChunk.startsWith('{') && !trimmedChunk.includes('}') && /"(?:sensorAngle|p|pitch|angle)"\s*:\s*[-+]?\d+(?:\.\d+)?/i.test(trimmedChunk)) {
-                parseRawSensorPacketString(trimmedChunk);
-                return;
-            }
-
-            // 4. 분할 패킷 또는 줄바꿈 구분 스트림 처리
+            // 2. BLE MTU(20바이트) 분할 청크 누적 후 완성된 JSON({...}) 또는 줄바꿈(\n) 패킷 추출
             bleRxBuffer += chunk;
-            if (bleRxBuffer.includes('}')) {
-                const endIdx = bleRxBuffer.lastIndexOf('}');
-                const startIdx = bleRxBuffer.lastIndexOf('{', endIdx);
-                if (startIdx !== -1 && endIdx > startIdx) {
-                    const jsonCandidate = bleRxBuffer.substring(startIdx, endIdx + 1);
-                    bleRxBuffer = bleRxBuffer.substring(endIdx + 1);
-                    parseRawSensorPacketString(jsonCandidate);
-                    return;
-                }
+            while (bleRxBuffer.includes('{') && bleRxBuffer.includes('}')) {
+                const startIdx = bleRxBuffer.indexOf('{');
+                const endIdx = bleRxBuffer.indexOf('}', startIdx);
+                if (endIdx === -1) break;
+                const jsonCandidate = bleRxBuffer.substring(startIdx, endIdx + 1);
+                bleRxBuffer = bleRxBuffer.substring(endIdx + 1);
+                parseRawSensorPacketString(jsonCandidate);
             }
             if (bleRxBuffer.includes('\n')) {
                 const lines = bleRxBuffer.split('\n');
                 bleRxBuffer = lines.pop();
                 for (const line of lines) {
-                    parseRawSensorPacketString(line);
+                    if (line.trim()) parseRawSensorPacketString(line);
                 }
             }
-            if (bleRxBuffer.length > 256) {
-                parseRawSensorPacketString(bleRxBuffer);
+            if (bleRxBuffer.length > 512) {
                 bleRxBuffer = '';
             }
         }
@@ -3686,6 +3689,8 @@
             badPostureStartTime = 0;
             goodPostureStreakCount = 0;
             currentVibration = false;
+            isPostureAlertActive = false;
+            hasVoiceAlertedInCurrentBadEpisode = false;
             if (!((isWebcamStreaming || isVisionEngineRunning) && isVisionCalibrated && latestVisionRawIssues.length > 0)) {
                 currentStatus = 'GOOD';
                 currentPostureType = 'NORMAL';
@@ -3856,6 +3861,7 @@
                 badPostureDurationCount = 0;
                 badPostureStartTime = 0;
                 goodPostureStreakCount = 0;
+                isPostureAlertActive = false;
                 hasVoiceAlertedInCurrentBadEpisode = false;
                 if (currentVibration || data.vibrating === true) {
                     currentVibration = false;
@@ -3878,6 +3884,7 @@
                 badPostureDurationCount = 0;
                 badPostureStartTime = 0;
                 goodPostureStreakCount = 0;
+                isPostureAlertActive = false;
                 if (isVisionUserAway) {
                     hasVoiceAlertedInCurrentBadEpisode = false;
                 }
@@ -3894,7 +3901,7 @@
 
             // [비전-센서 교차검증 판정 로직 + 진동 중 경계값 흔들림(채터링) 방지 히스테리시스]
             // 센서가 정상(0° 부근, activeThreshold 미만)일 때 카메라 노이즈만으로 무조건 거북목이 뜨지 않도록 교차검증!
-            const activeThreshold = currentVibration ? Math.max(2.0, threshold - 2.5) : threshold;
+            const activeThreshold = isPostureAlertActive ? Math.max(2.0, threshold - 2.5) : threshold;
             const isBackBent = Math.abs(calibratedAngle) >= activeThreshold;
             const nonPitchConfirmedIssues = visionActive
                 ? latestVisionConfirmedIssues.filter(issue => issue !== 'TURTLE_NECK' && issue !== 'TRUNK_FLEXION')
@@ -3924,26 +3931,39 @@
             const isBadPostureNow = visionActive ? (hasVisionRaw || hasVisionConfirmed) : isBackBent;
             if (isBadPostureNow) {
                 if (visionActive) {
-                    currentPostureType = (latestCrossVerifiedPosture === 'BENT_BACK') ? 'BENT_BACK' : 'TURTLE_NECK';
+                    const activeIssues = latestVisionConfirmedIssues.length > 0 ? latestVisionConfirmedIssues : latestVisionRawIssues;
+                    if (latestCrossVerifiedPosture === 'BENT_BACK' || activeIssues.includes('TRUNK_FLEXION')) {
+                        currentPostureType = 'BENT_BACK';
+                    } else if (activeIssues.includes('TURTLE_NECK') || latestCrossVerifiedPosture === 'TURTLE_NECK') {
+                        currentPostureType = 'TURTLE_NECK';
+                    } else if (activeIssues.includes('ROUND_SHOULDER')) {
+                        currentPostureType = 'ROUND_SHOULDER';
+                    } else if (activeIssues.some(i => i.includes('SHOULDER') || i.includes('TILT'))) {
+                        currentPostureType = 'SHOULDER_TILT';
+                    } else {
+                        currentPostureType = 'TURTLE_NECK';
+                    }
                 } else {
-                    currentPostureType = 'TURTLE_NECK';
+                    currentPostureType = 'BENT_BACK';
                 }
                 currentStatus = 'BAD';
                 goodPostureStreakCount = 0;
             } else {
                 goodPostureStreakCount++;
-                if (currentVibration || goodPostureStreakCount >= 2) {
+                if (isPostureAlertActive || goodPostureStreakCount >= 2) {
                     currentPostureType = 'NORMAL';
                     currentStatus = 'GOOD';
                 }
             }
 
+            const prevAlertActive = isPostureAlertActive;
             const prevVibration = currentVibration;
             const elapsedSensorBadMs = (badPostureStartTime > 0) ? (nowEvalMs - badPostureStartTime) : 0;
-            const isSensorVibrationReady = !visionActive && isBackBent && (badPostureStartTime > 0) && (elapsedSensorBadMs >= (durationSec * 1000));
-            const isVisionVibrationReady = hasVisionConfirmed;
-            currentVibration = visionActive ? isVisionVibrationReady : isSensorVibrationReady;
-            if (currentStatus === 'GOOD' && !currentVibration) {
+            const isSensorAlertReady = !visionActive && isBackBent && (badPostureStartTime > 0) && (elapsedSensorBadMs >= (durationSec * 1000));
+            const isVisionAlertReady = hasVisionConfirmed;
+            isPostureAlertActive = visionActive ? isVisionAlertReady : isSensorAlertReady;
+            currentVibration = isPostureAlertActive && isVibrationEnabled;
+            if (currentStatus === 'GOOD' && !isPostureAlertActive) {
                 hasVoiceAlertedInCurrentBadEpisode = false;
             }
             if (currentVibration) {
@@ -3971,14 +3991,14 @@
                         sendSerialCommand('VIB:OFF');
                     }
                 }
-            } else if (prevVibration || (typeof data.vibrating === 'boolean' && data.vibrating)) {
-                // 무진동 모드(진동 꺼짐)일 때는 작동 중인 모터 즉시 차단
+            } else if ((prevVibration || (typeof data.vibrating === 'boolean' && data.vibrating)) && (nowEvalMs - lastVibCmdSentTime) >= 350) {
+                // 무진동 모드(진동 꺼짐)일 때는 작동 중인 모터 즉시 차단 (쓰로틀링)
                 lastVibCmdSentTime = nowEvalMs;
                 sendSerialCommand('VIB:OFF');
             }
 
-            // 음성 알림은 불량 자세 진입 시 독립적으로 실행 (음성 알림 설정 적용 및 5초 이내 미인식 재진입 중복 방지)
-            if (currentVibration && !prevVibration) {
+            // 음성 알림은 무진동 모드와 무관하게 불량 자세 확정 시 독립적으로 실행
+            if (isPostureAlertActive && !prevAlertActive) {
                 if (!hasVoiceAlertedInCurrentBadEpisode) {
                     hasVoiceAlertedInCurrentBadEpisode = true;
                     playPostureVoiceAlert(currentPostureType);
@@ -4051,6 +4071,7 @@
         let latestVisionRawIssues = [];
         let latestVisionConfirmedIssues = [];
         let currentVibration = false;
+        let isPostureAlertActive = false;
         let hasVoiceAlertedInCurrentBadEpisode = false;
         let lastPostureLogPostTime = 0;
 
@@ -4090,8 +4111,9 @@
             }
 
             // 영점 재측정 시작 시 기존 진동이 울리고 있으면 즉시 중지
-            if (currentVibration) {
+            if (currentVibration || isPostureAlertActive) {
                 currentVibration = false;
+                isPostureAlertActive = false;
                 sendSerialCommand('VIB:OFF');
             }
 
@@ -4100,6 +4122,7 @@
                 if (btnText) btnText.innerText = '카메라 연결 중...';
                 try {
                     const stRes = await fetch('/api/vision/status');
+                    if (!isCalibrating) return;
                     const stData = stRes.ok ? await stRes.json() : {};
                     if (stData.streamReady) {
                         isVisionEngineRunning = true;
@@ -4108,16 +4131,22 @@
                         const savedPref = parseInt(localStorage.getItem('aligncare-selected-camera') || '0', 10);
                         const camIdx = (sessionChosenCameraIndex !== null) ? sessionChosenCameraIndex : (!isNaN(savedPref) ? savedPref : 0);
                         await startWebcamWithCamera(camIdx, sessionChosenCameraName || '');
+                        if (!isCalibrating) return;
                     }
                 } catch (e) {}
             }
 
-            // 파이썬 비전 엔진(analyzer.py) 및 ESP32 하드웨어에 즉시 영점 캘리브레이션 요청 전송
+            if (!isCalibrating) return;
+
+            // 파이썬 비전 엔진(analyzer.py)에 먼저 영점 캘리브레이션 요청 전송 후 ESP32 하드웨어 동기화
             const calibStartState = await sendVisionControl({ action: 'calibrate' });
+            if (!isCalibrating) return;
             if (calibStartState) {
                 applyVisionStateSnapshot(calibStartState);
             }
-            sendSerialCommand('CALIB');
+            if (isBleConnected()) {
+                sendSerialCommand('CALIB');
+            }
 
             if (modal) modal.classList.remove('hidden');
 
@@ -4163,6 +4192,7 @@
                         let visionCalibFailed = false;
                         let motionStdVal = null;
                         const finishState = await sendVisionControl({ action: 'finish_calibration' });
+                        if (!isCalibrating) return;
                         if (finishState) {
                             applyVisionStateSnapshot(finishState);
                             if (finishState.calibFailed === true || finishState.isCalibrated === false) {
@@ -4172,13 +4202,15 @@
                         }
 
                         if (visionCalibFailed) {
-                            // [실패 및 롤백] 영점 측정 중 몸이 흔들려 관절값 변화가 심한 경우 영점 등록 거부 및 재시도 안내
+                            // [실패 및 롤백] 영점 측정 중 몸이 흔들려 관절값 변화가 심한 경우 영점 등록 거부 및 하드웨어 영점 리셋
+                            isSensorCalibrated = false;
+                            isVisionCalibrated = false;
                             if (countdownNum) {
                                 countdownNum.className = 'text-xl font-extrabold text-rose-400 select-none';
                                 countdownNum.innerText = '실패';
                             }
                             if (btnText) btnText.innerText = '움직임 감지 (재시도 필요)';
-                            if (!isSensorCalibrated && isBleConnected()) {
+                            if (isBleConnected()) {
                                 sendSerialCommand('RESET');
                             }
                             const stdInfo = (typeof motionStdVal === 'number' && motionStdVal > 0) ? ` (흔들림: ${motionStdVal.toFixed(1)}px)` : '';
@@ -4264,6 +4296,7 @@
             badPostureStartTime = 0;
             goodPostureStreakCount = 0;
             currentVibration = false;
+            isPostureAlertActive = false;
             hasVoiceAlertedInCurrentBadEpisode = false;
             lastVibCmdSentTime = Date.now();
 
@@ -4300,7 +4333,13 @@
                     textElem.innerText = '바른 자세';
                 } else if (currentStatus === 'BAD') {
                     badge.className = 'px-3 py-1 rounded-lg text-xs font-medium bg-rose-600 text-white backdrop-blur-md shadow-sm border border-rose-500/30 flex items-center gap-1.5';
-                    textElem.innerText = (currentPostureType === 'BENT_BACK') ? '허리/등 굽힘 주의' : '거북목 주의';
+                    const alertLabelMap = {
+                        'BENT_BACK': '허리/등 굽힘 주의',
+                        'ROUND_SHOULDER': '라운드숄더 주의',
+                        'SHOULDER_TILT': '어깨 비대칭 주의',
+                        'TURTLE_NECK': '거북목 주의'
+                    };
+                    textElem.innerText = alertLabelMap[currentPostureType] || '거북목 주의';
                 } else {
                     badge.className = 'px-3 py-1 rounded-lg text-xs font-medium bg-zinc-800 text-zinc-300 backdrop-blur-md shadow-sm border border-zinc-700 flex items-center gap-1.5';
                     textElem.innerText = '미인식';
@@ -4313,10 +4352,15 @@
         }
 
 
-        // # 로컬 스토리지 자세 로그 저장 (오프라인/웹 단독 모드 지원)
+        function getUserLocalLogsKey() {
+            const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
+            return `aligncare_local_logs_${uid}`;
+        }
+
+        // # 로컬 스토리지 자세 로그 저장 (오프라인/웹 단독 모드 지원, 사용자별 격리)
         function saveLocalPostureLog(payload) {
             try {
-                const key = 'aligncare_local_logs';
+                const key = getUserLocalLogsKey();
                 const logs = JSON.parse(localStorage.getItem(key) || '[]');
                 logs.push({
                     ...payload,
@@ -4330,7 +4374,7 @@
         // # 로컬 통계 렌더링 폴백 (백엔드 미실행 시에도 부위별 취약 통계 포함 실시간 계산)
         function renderLocalStatsFallback() {
             try {
-                const logs = JSON.parse(localStorage.getItem('aligncare_local_logs') || '[]');
+                const logs = JSON.parse(localStorage.getItem(getUserLocalLogsKey()) || '[]');
                 const total = logs.length;
                 let good = 0, bad = 0, undetected = 0;
                 const badPartCounts = { turtleNeck: 0, trunkFlexion: 0, roundShoulder: 0, leftShoulder: 0, rightShoulder: 0 };
@@ -4403,16 +4447,20 @@
         }
 
         let isStatsLoading = false;
+        let statsRequestSeq = 0;
 
         // # 통계 데이터 조회
         async function loadStats() {
-            if (isStatsLoading) return;
+            if (currentPeriod === 'delete') return;
+            const reqSeq = ++statsRequestSeq;
+            const reqPeriod = currentPeriod;
+            const targetUid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
             isStatsLoading = true;
             try {
-                const targetUid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
-                const res = await fetch(`/api/stats?period=${currentPeriod}&userId=${encodeURIComponent(targetUid)}`);
+                const res = await fetch(`/api/stats?period=${encodeURIComponent(reqPeriod)}&userId=${encodeURIComponent(targetUid)}`);
                 if (!res.ok) throw new Error('통계 데이터를 불러오지 못했습니다.');
                 const data = await res.json();
+                if (reqSeq !== statsRequestSeq || currentPeriod !== reqPeriod) return;
 
                 const gVal = Number(data.goodCount) || 0;
                 const bVal = Number(data.badCount) || 0;
@@ -4444,11 +4492,15 @@
                 if (statCountEl) statCountEl.innerText = Number(data.totalCount).toLocaleString();
 
                 updateChart(data.goodCount, data.badCount, data.undetectedCount);
-                if (typeof updateTrendChart === 'function') updateTrendChart(currentPeriod, data);
+                if (typeof updateTrendChart === 'function') updateTrendChart(reqPeriod, data);
             } catch (err) {
-                renderLocalStatsFallback();
+                if (reqSeq === statsRequestSeq && currentPeriod === reqPeriod) {
+                    renderLocalStatsFallback();
+                }
             } finally {
-                isStatsLoading = false;
+                if (reqSeq === statsRequestSeq) {
+                    isStatsLoading = false;
+                }
             }
         }
 
@@ -4787,7 +4839,7 @@
                     tooltipEl.innerHTML = `
                         <div style="display:flex; align-items:center; gap:6px; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid ${borderDivider}; font-size:${f12}px; font-weight:700; color:${titleColor}; letter-spacing:0.02em;">
                             <span style="display:inline-block; width:8px; height:8px; border-radius:9999px; background-color:${avgValColor};"></span>
-                            <span>${displayTitle}</span>
+                            <span>${escapeHtml(displayTitle)}</span>
                         </div>
                         <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; font-size:${f12}px;">
                             <span style="color:${avgLabelColor}; font-weight:700;">일평균 바른 자세율</span>
@@ -4798,7 +4850,7 @@
                     tooltipEl.innerHTML = `
                         <div style="display:flex; align-items:center; gap:6px; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid ${borderDivider}; font-size:${f12}px; font-weight:700; color:${titleColor}; letter-spacing:0.02em;">
                             <i class="fa-regular fa-clock" style="color:${clockColor}; font-size:${f13}px;"></i>
-                            <span>${displayTitle}</span>
+                            <span>${escapeHtml(displayTitle)}</span>
                         </div>
                         <div style="display:flex; flex-direction:column; gap:6px;">
                             <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; font-size:${f12}px;">
@@ -4855,6 +4907,8 @@
 
             // [SRS 5.0.9] 바른 자세 또는 불량 자세의 유효 측정 데이터가 없거나 0건일 때 (미인식만 있는 경우 포함)
             if (validCount === 0) {
+                const staleTooltip = document.getElementById('trendChartHtmlTooltip');
+                if (staleTooltip) staleTooltip.style.opacity = '0';
                 if (emptyState) emptyState.classList.remove('hidden');
                 if (trendLineChartInstance) {
                     trendLineChartInstance.destroy();
@@ -5284,7 +5338,7 @@
         function maskUserName(name) {
             if (!name) return '***';
             const s = String(name).trim();
-            if (s.includes('코호트') || s.includes('표준') || s.includes('평균')) return s;
+            if (s.includes('코호트') || s.includes('표준') || s.includes('평균') || s.includes('우수 회원')) return s;
             if (s.length <= 1) return s + '*';
             if (s.length === 2) return s.charAt(0) + '*';
             return s.charAt(0) + '*'.repeat(s.length - 1);
@@ -5327,10 +5381,13 @@
             }
         }
 
+        let benchmarkRequestSeq = 0;
+
         async function loadBenchmarkStats(showToastMsg = false, forceRefresh = false) {
             const targetUid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
             const period = currentBenchmarkPeriod || 'day';
             const storageKey = `aligncare_benchmark_${targetUid}_${period}`;
+            const reqSeq = ++benchmarkRequestSeq;
 
             // 1. 이미 저장된 데이터가 있고 강제 새로고침이 아니면 즉시 저장된 데이터로 렌더링 (0초 즉시 표시, Firebase 요청 0건)
             if (!forceRefresh) {
@@ -5339,14 +5396,15 @@
                     if (saved) {
                         const parsed = JSON.parse(saved);
                         if (parsed && (parsed.rankings || parsed.myRank)) {
-                            renderBenchmarkUI(parsed);
+                            if (reqSeq === benchmarkRequestSeq && currentBenchmarkPeriod === period) {
+                                renderBenchmarkUI(parsed);
+                            }
                             return;
                         }
                     }
                 } catch (e) {}
             }
 
-            if (isBenchmarkLoading) return;
             isBenchmarkLoading = true;
             try {
                 const res = await fetch(`/api/stats/benchmark?period=${encodeURIComponent(period)}&userId=${encodeURIComponent(targetUid)}`);
@@ -5358,17 +5416,21 @@
                     localStorage.setItem(storageKey, JSON.stringify(data));
                 } catch (e) {}
 
+                if (reqSeq !== benchmarkRequestSeq || currentBenchmarkPeriod !== period) return;
+
                 renderBenchmarkUI(data);
                 if (showToastMsg) {
                     showToast('사용자 비교 데이터가 최신 상태로 갱신되었습니다.');
                 }
             } catch (err) {
                 console.error('Failed to load benchmark stats:', err);
-                if (showToastMsg) {
-                    showToast('벤치마크 데이터를 불러오는 데 실패했습니다.');
+                if (showToastMsg && reqSeq === benchmarkRequestSeq) {
+                    showToast('벤치마크 데이터를 불러오는 데 실패했습니다.', 'error');
                 }
             } finally {
-                isBenchmarkLoading = false;
+                if (reqSeq === benchmarkRequestSeq) {
+                    isBenchmarkLoading = false;
+                }
             }
         }
 
@@ -5646,9 +5708,9 @@
                                 </td>
                                 <td class="py-3 px-4 text-center font-bold text-zinc-100 tabular-nums">${Number(item.goodPostureRate || 0).toFixed(1)}%</td>
                                 <td class="py-3 px-4 text-center">
-                                    <span class="px-2 py-0.5 rounded text-[10px] border ${gradeColor}">${item.grade || 'B'}</span>
+                                    <span class="px-2 py-0.5 rounded text-[10px] border ${gradeColor}">${escapeHtml(item.grade || 'B')}</span>
                                 </td>
-                                <td class="py-3 px-4 text-center tabular-nums text-zinc-400">${timeDisplay}</td>
+                                <td class="py-3 px-4 text-center tabular-nums text-zinc-400">${escapeHtml(timeDisplay)}</td>
                                 <td class="py-3 px-4 text-center text-xs ${weaknessDisplay === '양호' || weaknessDisplay === '전체 양호' ? 'text-emerald-400' : 'text-amber-300'}">${escapeHtml(weaknessDisplay)}</td>
                                 <td class="py-3 px-4 text-center text-zinc-500 text-[11px]">${escapeHtml(item.lastActive || '-')}</td>
                             </tr>
@@ -5834,7 +5896,7 @@
                     try {
                         new Notification('AlignCare 알림 테스트', {
                             body: '우측 하단 팝업 알림(트레이 배너)이 정상적으로 작동하고 있습니다.',
-                            icon: 'icon.ico'
+                            icon: 'favicon.ico'
                         });
                     } catch (e) {}
                 } else if (Notification.permission === 'default') {
@@ -5843,7 +5905,7 @@
                             try {
                                 new Notification('AlignCare 알림 테스트', {
                                     body: '우측 하단 팝업 알림(트레이 배너)이 정상적으로 작동하고 있습니다.',
-                                    icon: 'icon.ico'
+                                    icon: 'favicon.ico'
                                 });
                             } catch (e) {}
                         }
@@ -5863,7 +5925,7 @@
             }).catch(() => {});
         }
 
-        function updateReAlertUI() {
+        function updateReAlertUI(skipInputOverwrite = false) {
             const toggle = document.getElementById('cfgReAlertToggle');
             if (toggle) toggle.checked = isReAlertEnabled;
             const label = document.getElementById('labelReAlertToggle');
@@ -5885,9 +5947,11 @@
                 controls.classList.toggle('opacity-50', !isReAlertEnabled);
                 controls.classList.toggle('pointer-events-none', !isReAlertEnabled);
             }
-            const input = document.getElementById('cfgReAlertIntervalSec');
-            if (input && parseInt(input.value, 10) !== reAlertIntervalSec) {
-                input.value = reAlertIntervalSec;
+            if (!skipInputOverwrite) {
+                const input = document.getElementById('cfgReAlertIntervalSec');
+                if (input && parseInt(input.value, 10) !== reAlertIntervalSec) {
+                    input.value = reAlertIntervalSec;
+                }
             }
             document.querySelectorAll('.preset-realert').forEach(btn => {
                 const bVal = parseInt(btn.getAttribute('data-val'), 10);
@@ -5925,10 +5989,26 @@
             setReAlertInterval(reAlertIntervalSec + delta);
         }
 
+        function onReAlertIntervalTyping(val) {
+            const trimmed = String(val ?? '').trim();
+            if (!trimmed) return;
+            const parsed = parseInt(trimmed, 10);
+            if (isNaN(parsed) || parsed < 5 || parsed > 300) return;
+            reAlertIntervalSec = parsed;
+            updateReAlertUI(true);
+            saveAlertPreferences();
+            syncReAlertConfigToBackend();
+        }
+
         function onReAlertIntervalInput(val) {
             const parsed = parseInt(val, 10);
-            if (isNaN(parsed)) return;
+            if (isNaN(parsed)) {
+                updateReAlertUI();
+                return;
+            }
             reAlertIntervalSec = Math.max(5, Math.min(300, parsed));
+            const input = document.getElementById('cfgReAlertIntervalSec');
+            if (input) input.value = reAlertIntervalSec;
             updateReAlertUI();
             saveAlertPreferences();
             syncReAlertConfigToBackend();
@@ -5945,25 +6025,9 @@
                 reAlertIntervalSec
             };
             localStorage.setItem(`aligncare_alert_prefs_${uid}`, JSON.stringify(prefs));
-            localStorage.setItem('aligncare_alert_prefs', JSON.stringify(prefs));
         }
 
-        function loadAlertPreferences() {
-            const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
-            let prefs = null;
-            try {
-                prefs = JSON.parse(localStorage.getItem(`aligncare_alert_prefs_${uid}`) || localStorage.getItem('aligncare_alert_prefs') || 'null');
-            } catch (e) {}
-
-            if (prefs) {
-                if (typeof prefs.isVibrationEnabled === 'boolean') isVibrationEnabled = prefs.isVibrationEnabled;
-                if (typeof prefs.isVoiceAlertEnabled === 'boolean') isVoiceAlertEnabled = prefs.isVoiceAlertEnabled;
-                if (typeof prefs.voiceAlertVolume === 'number') voiceAlertVolume = Math.max(0, Math.min(100, prefs.voiceAlertVolume));
-                if (typeof prefs.isTrayNotificationEnabled === 'boolean') isTrayNotificationEnabled = prefs.isTrayNotificationEnabled;
-                if (typeof prefs.isReAlertEnabled === 'boolean') isReAlertEnabled = prefs.isReAlertEnabled;
-                if (typeof prefs.reAlertIntervalSec === 'number') reAlertIntervalSec = Math.max(5, Math.min(300, Math.round(prefs.reAlertIntervalSec)));
-            }
-
+        function syncAlertPreferencesUI() {
             // UI 엘리먼트 상태 동기화
             const vibToggle = document.getElementById('cfgVibrationToggle');
             if (vibToggle) vibToggle.checked = isVibrationEnabled;
@@ -6006,6 +6070,55 @@
                     reAlertIntervalSec: reAlertIntervalSec
                 })
             }).catch(() => {});
+        }
+
+        function resetAlertAndConfigDefaults() {
+            isVibrationEnabled = true;
+            isVoiceAlertEnabled = true;
+            voiceAlertVolume = 80;
+            isTrayNotificationEnabled = true;
+            isReAlertEnabled = true;
+            reAlertIntervalSec = 20;
+            appliedUserConfig = {
+                pitchThreshold: getPitchThresholdForSensitivity('medium'),
+                badPostureDurationSec: 3,
+                defaultVibrationLevel: 3,
+                sensitivity: 'medium'
+            };
+
+            if (document.getElementById('cfgDurationSec')) document.getElementById('cfgDurationSec').value = 3;
+            if (document.getElementById('cfgVibrationLevel')) document.getElementById('cfgVibrationLevel').value = 3;
+            if (document.getElementById('cfgSensitivity')) document.getElementById('cfgSensitivity').value = 'medium';
+            if (document.getElementById('cfgReAlertIntervalSec')) document.getElementById('cfgReAlertIntervalSec').value = 20;
+
+            syncAlertPreferencesUI();
+            updateAllConfigHighlights();
+        }
+
+        function loadAlertPreferences() {
+            const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
+            isVibrationEnabled = true;
+            isVoiceAlertEnabled = true;
+            voiceAlertVolume = 80;
+            isTrayNotificationEnabled = true;
+            isReAlertEnabled = true;
+            reAlertIntervalSec = 20;
+
+            let prefs = null;
+            try {
+                prefs = JSON.parse(localStorage.getItem(`aligncare_alert_prefs_${uid}`) || 'null');
+            } catch (e) {}
+
+            if (prefs) {
+                if (typeof prefs.isVibrationEnabled === 'boolean') isVibrationEnabled = prefs.isVibrationEnabled;
+                if (typeof prefs.isVoiceAlertEnabled === 'boolean') isVoiceAlertEnabled = prefs.isVoiceAlertEnabled;
+                if (typeof prefs.voiceAlertVolume === 'number') voiceAlertVolume = Math.max(0, Math.min(100, prefs.voiceAlertVolume));
+                if (typeof prefs.isTrayNotificationEnabled === 'boolean') isTrayNotificationEnabled = prefs.isTrayNotificationEnabled;
+                if (typeof prefs.isReAlertEnabled === 'boolean') isReAlertEnabled = prefs.isReAlertEnabled;
+                if (typeof prefs.reAlertIntervalSec === 'number') reAlertIntervalSec = Math.max(5, Math.min(300, Math.round(prefs.reAlertIntervalSec)));
+            }
+
+            syncAlertPreferencesUI();
         }
 
         function updateAllConfigHighlights() {
@@ -6147,6 +6260,7 @@
 
         // # 기기 설정 로드 및 저장
         async function loadUserConfig() {
+            resetAlertAndConfigDefaults();
             loadAlertPreferences();
             try {
                 const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
@@ -6154,7 +6268,10 @@
                 if (!res.ok) throw new Error();
                 const data = await res.json();
 
-                const local = JSON.parse(localStorage.getItem(`aligncare_user_config_${uid}`) || localStorage.getItem('aligncare_user_config') || '{}');
+                let local = {};
+                try {
+                    local = JSON.parse(localStorage.getItem(`aligncare_user_config_${uid}`) || '{}');
+                } catch (e) {}
                 const resolvedSens = String(
                     data.sensitivity
                     || local.sensitivity
@@ -6188,7 +6305,10 @@
             } catch (err) {
                 // 백엔드 미실행 시 로컬 스토리지 또는 기본값 적용
                 const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
-                const local = JSON.parse(localStorage.getItem(`aligncare_user_config_${uid}`) || localStorage.getItem('aligncare_user_config') || '{}');
+                let local = {};
+                try {
+                    local = JSON.parse(localStorage.getItem(`aligncare_user_config_${uid}`) || '{}');
+                } catch (e) {}
                 const resolvedSens = String(local.sensitivity || 'medium').toLowerCase();
                 const resolvedDur = Math.max(1, Math.min(60, parseInt(local.badPostureDurationSec || 3, 10)));
                 const resolvedVib = Math.max(1, Math.min(5, parseInt(local.defaultVibrationLevel || 3, 10)));
@@ -6297,7 +6417,7 @@
 
         function cleanLocalLogsByRange(startDateStr, endDateStr) {
             try {
-                const key = 'aligncare_local_logs';
+                const key = getUserLocalLogsKey();
                 let logs = JSON.parse(localStorage.getItem(key) || '[]');
                 const startMs = new Date(startDateStr + 'T00:00:00').getTime();
                 const endMs = new Date(endDateStr + 'T23:59:59.999').getTime();
@@ -6338,7 +6458,10 @@
                 const res = await fetch(`/api/posture/log/range?startDate=${startDate}&endDate=${endDate}&userId=${encodeURIComponent(uid)}`, {
                     method: 'DELETE'
                 });
-                const result = await res.json();
+                let result = {};
+                try {
+                    result = await res.json();
+                } catch (parseErr) {}
                 if (res.ok) {
                     cleanLocalLogsByRange(startDate, endDate);
                     showToast(result.message || '기간 내 측정 기록이 성공적으로 삭제되었습니다.');
@@ -6346,8 +6469,7 @@
                     throw new Error(result.message || '삭제 처리에 실패했습니다.');
                 }
             } catch (err) {
-                cleanLocalLogsByRange(startDate, endDate);
-                showToast(`${startDate} ~ ${endDate} 기간의 기록이 삭제되었습니다.`);
+                showToast(err?.message || '기간 내 측정 기록 삭제 중 오류가 발생했습니다.', 'error');
             }
         }
 
@@ -6846,13 +6968,21 @@
         let isDesktopAppMode = false;
         let lastVoiceAlertPlayedAt = 0;
         let currentVoiceAudio = null;
+        let sharedAudioCtx = null;
 
         // # 알림 차임벨(비프음) 톤 재생 (Web Audio API 기반 무지연 즉시 재생)
         function playAlertChime(volume = 0.8) {
+            if (typeof volume !== 'number' || volume <= 0) return;
             try {
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
                 if (!AudioCtx) return;
-                const ctx = new AudioCtx();
+                if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+                    sharedAudioCtx = new AudioCtx();
+                }
+                const ctx = sharedAudioCtx;
+                if (ctx.state === 'suspended') {
+                    ctx.resume().catch(() => {});
+                }
                 const now = ctx.currentTime;
                 const osc = ctx.createOscillator();
                 const gain = ctx.createGain();
@@ -6864,6 +6994,10 @@
                 gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
                 osc.connect(gain);
                 gain.connect(ctx.destination);
+                osc.onended = () => {
+                    try { osc.disconnect(); } catch (e) {}
+                    try { gain.disconnect(); } catch (e) {}
+                };
                 osc.start(now);
                 osc.stop(now + 0.5);
             } catch (e) {}
@@ -6871,6 +7005,7 @@
 
         // # 브라우저 내장 한국어 음성 합성 (Web Speech API - 파일이 없어도 100% 음성 안내 보장)
         function speakKoreanVoice(text, volume = 0.8) {
+            if (typeof volume !== 'number' || volume <= 0) return false;
             if (!('speechSynthesis' in window)) return false;
             try {
                 window.speechSynthesis.cancel();
@@ -6878,7 +7013,7 @@
                 utter.lang = 'ko-KR';
                 utter.rate = 1.0;
                 utter.pitch = 1.05;
-                utter.volume = Math.max(0.1, Math.min(1.0, volume));
+                utter.volume = Math.max(0, Math.min(1.0, volume));
                 const voices = window.speechSynthesis.getVoices();
                 if (voices && voices.length > 0) {
                     const koVoice = voices.find(v => v.lang && v.lang.startsWith('ko'));
@@ -6969,7 +7104,13 @@
             lastVoiceAlertPlayedAt = now;
 
             const vol = typeof voiceAlertVolume === 'number' ? voiceAlertVolume : 80;
-            const volFrac = Math.max(0.1, Math.min(1.0, vol / 100.0));
+            const volFrac = Math.max(0, Math.min(1.0, vol / 100.0));
+            if (volFrac <= 0) {
+                if (isTest) {
+                    showToast('음성 알림 음량이 0%로 설정되어 음소거 상태입니다.', 'warning');
+                }
+                return;
+            }
 
             const voiceScripts = {
                 'TURTLE_NECK': '목을 세우고 턱을 당겨주세요.',
@@ -7221,11 +7362,30 @@
                     try {
                         const fbEmail = idInput.includes("@") ? idInput : `${idInput}@aligncare.app`;
                         const userCred = await window.fbManager.auth.signInWithEmailAndPassword(fbEmail, pwInput);
+                        const idToken = await userCred.user.getIdToken();
+                        const fbName = userCred.user.displayName || (userCred.user.email ? userCred.user.email.split('@')[0] : 'Firebase 사용자');
+                        const fbLoginRes = await fetch('/api/auth/firebase-login', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                idToken,
+                                firebaseUid: userCred.user.uid,
+                                email: userCred.user.email,
+                                name: fbName
+                            })
+                        });
+                        if (!fbLoginRes.ok) {
+                            let fbErrData = {};
+                            try { fbErrData = await fbLoginRes.json(); } catch (e) {}
+                            try { await window.fbManager.auth.signOut(); } catch (e) {}
+                            throw new Error(fbErrData.message || errMsg);
+                        }
+                        const fbData = await fbLoginRes.json();
                         currentUser = {
-                            userId: userCred.user.uid,
-                            email: userCred.user.email || '익명 계정',
-                            name: userCred.user.displayName || (userCred.user.email ? userCred.user.email.split('@')[0] : 'Firebase 사용자'),
-                            authProvider: 'FIREBASE'
+                            userId: fbData.userId || userCred.user.uid,
+                            email: fbData.email || userCred.user.email || '익명 계정',
+                            name: fbData.name || fbName,
+                            authProvider: fbData.authProvider || 'FIREBASE'
                         };
                         saveSessionUser(currentUser, rememberMe);
                         showDashboardScreen();
@@ -7236,7 +7396,9 @@
                         showToast(`${currentUser.name}님 환영합니다!`);
                         return;
                     } catch (fbErr) {
-                        // Firebase도 실패 시 원래 백엔드 에러 메시지 표기
+                        if (fbErr && fbErr.message && !String(fbErr.code || '').startsWith('auth/')) {
+                            errMsg = fbErr.message;
+                        }
                     }
                 }
 
@@ -7328,6 +7490,7 @@
             } else {
                 sessionStorage.setItem('aligncare_session_user', JSON.stringify(user));
                 localStorage.removeItem('aligncare_session_user');
+                localStorage.removeItem('aligncare_current_user');
             }
         }
 
@@ -7358,19 +7521,35 @@
                                 authProvider: user.isAnonymous ? 'ANONYMOUS' : 'FIREBASE'
                             };
 
+                            let idToken = null;
                             try {
-                                await fetch('/api/auth/firebase-login', {
+                                idToken = await user.getIdToken();
+                            } catch (e) {}
+
+                            try {
+                                const fbRes = await fetch('/api/auth/firebase-login', {
                                     method: 'POST',
                                     headers: { 'Content-Type': 'application/json' },
                                     body: JSON.stringify({
+                                        idToken,
                                         firebaseUid: user.uid,
                                         email: user.email,
                                         name: currentUser.name
                                     })
                                 });
+                                if (fbRes.ok) {
+                                    const fbData = await fbRes.json();
+                                    currentUser = {
+                                        userId: fbData.userId || currentUser.userId,
+                                        email: fbData.email || currentUser.email,
+                                        name: fbData.name || currentUser.name,
+                                        authProvider: fbData.authProvider || currentUser.authProvider
+                                    };
+                                }
                             } catch (e) {}
 
-                            saveSessionUser(currentUser, true);
+                            const rememberPref = Boolean(localStorage.getItem('aligncare_session_user')) || !sessionStorage.getItem('aligncare_session_user');
+                            saveSessionUser(currentUser, rememberPref);
                             showDashboardScreen();
                             updateAuthUI();
                             loadUserConfig();
@@ -7430,17 +7609,20 @@
             }
 
             const isCloud = (window.fbManager && window.fbManager.isInitialized) || (firebaseStatus && firebaseStatus.firebaseEnabled);
+            const projId = (window.fbManager && window.fbManager.config && window.fbManager.config.projectId) ? ` (${window.fbManager.config.projectId})` : '';
+            const dbText = isCloud ? `Firebase Cloud${projId}` : '로컬 DB (H2)';
+            const dbClass = isCloud
+                ? 'font-semibold text-emerald-400 font-mono text-[11px]'
+                : 'font-semibold text-amber-400 font-mono text-[11px]';
 
             const mypageDbEl = document.getElementById('mypageDbStorageDisplay');
             if (settingsDbEl) {
-                const projId = (window.fbManager && window.fbManager.config && window.fbManager.config.projectId) ? ` (${window.fbManager.config.projectId})` : '';
-                settingsDbEl.innerText = `Firebase Cloud${projId}`;
-                settingsDbEl.className = 'font-semibold text-emerald-400 font-mono text-[11px]';
+                settingsDbEl.innerText = dbText;
+                settingsDbEl.className = dbClass;
             }
             if (mypageDbEl) {
-                const projId = (window.fbManager && window.fbManager.config && window.fbManager.config.projectId) ? ` (${window.fbManager.config.projectId})` : '';
-                mypageDbEl.innerText = `Firebase Cloud${projId}`;
-                mypageDbEl.className = 'font-semibold text-emerald-400 font-mono text-[11px]';
+                mypageDbEl.innerText = dbText;
+                mypageDbEl.className = dbClass;
             }
 
             // 모달 내부 상태 동기화
@@ -7548,7 +7730,35 @@
             updateCameraPlaceholderUI(false);
 
             // 2. BLE 진동 및 무선 연결 해제
-            emergencyStopAndReleaseBle();
+            try {
+                await disconnectBluetoothSerial(true);
+            } catch (e) {
+                emergencyStopAndReleaseBle();
+            }
+
+            // 3. 영점 보정, 자세 판정, 알림, 기간 상태 초기화
+            clearCalibrationTimers();
+            isCalibrating = false;
+            isSensorCalibrated = false;
+            isVisionCalibrated = false;
+            isCalibMeasuringSensor = false;
+            calibSensorAngleSum = 0.0;
+            calibSensorAngleCount = 0;
+            currentVisionAngle = null;
+            currentSensorAngle = null;
+            currentStatus = 'GOOD';
+            currentPostureType = 'NORMAL';
+            latestCrossVerifiedPosture = 'NORMAL';
+            isVisionUserAway = false;
+            isVisionUndetected = false;
+            latestVisionProtruded = false;
+            latestVisionRawIssues = [];
+            latestVisionConfirmedIssues = [];
+            currentVibration = false;
+            isPostureAlertActive = false;
+            hasVoiceAlertedInCurrentBadEpisode = false;
+            currentPeriod = 'day';
+            currentBenchmarkPeriod = 'day';
 
             if (window.fbManager && window.fbManager.isInitialized && window.fbManager.auth) {
                 try {
@@ -7565,6 +7775,8 @@
             sessionStorage.removeItem('aligncare_session_user');
             currentUser = null;
 
+            resetAlertAndConfigDefaults();
+            syncStatusToOverlay();
             closeAuthModal();
             stopDashboardPolling();
             switchTab('monitor');
@@ -7651,7 +7863,7 @@
                     currentUser.userId = data.userId || newUserId;
                     currentUser.email = data.email || currentUser.email;
                 }
-                saveSessionUser(currentUser, true);
+                saveSessionUser(currentUser, Boolean(localStorage.getItem('aligncare_session_user')));
                 updateAuthUI();
                 syncMypageUI();
                 input.value = '';
@@ -7690,7 +7902,7 @@
                 if (currentUser) {
                     currentUser.name = data.name || newName;
                 }
-                saveSessionUser(currentUser, true);
+                saveSessionUser(currentUser, Boolean(localStorage.getItem('aligncare_session_user')));
                 updateAuthUI();
                 syncMypageUI();
                 input.value = '';
@@ -7756,10 +7968,12 @@
             initCloseActionPref();
             detectEnvironment();
             await initAuth();
-            loadStats();
-            loadUserConfig();
+            if (currentUser && currentUser.userId) {
+                loadStats();
+                loadUserConfig();
+                checkInitialVisionStatus();
+            }
             syncStatusToOverlay();
-            checkInitialVisionStatus();
         });
 
         // # 창 정상 종료 시에만 백엔드에 안전 종료 비콘 전송
@@ -7777,7 +7991,7 @@
                 if (res.ok) {
                     const data = await res.json();
                     if (data && data.closeRequested) {
-                        openAppCloseModal(true);
+                        openAppCloseModal(false);
                     }
                 }
             } catch (e) {}

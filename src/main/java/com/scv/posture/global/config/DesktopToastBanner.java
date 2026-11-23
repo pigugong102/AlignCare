@@ -273,14 +273,13 @@ public final class DesktopToastBanner {
             }
         });
 
+        shownAtMs = System.currentTimeMillis();
+        activeDurationMs = durationMs;
+        currentWindow = window;
+        progressPanel = barPanel;
         window.setContentPane(root);
         window.setLocation(x, y);
         window.setVisible(true);
-
-        currentWindow = window;
-        progressPanel = barPanel;
-        shownAtMs = System.currentTimeMillis();
-        activeDurationMs = durationMs;
 
         progressTimer = new Timer(TICK_MS, e -> {
             long elapsed = System.currentTimeMillis() - shownAtMs;

@@ -1,5 +1,8 @@
 package com.scv.posture.domain.auth.service;
 
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseToken;
 import com.scv.posture.domain.auth.dto.request.FirebaseLoginRequestDto;
 import com.scv.posture.domain.auth.dto.request.LoginRequestDto;
 import com.scv.posture.domain.auth.dto.request.RegisterRequestDto;
@@ -10,6 +13,7 @@ import com.scv.posture.domain.auth.dto.response.AuthResponseDto;
 import com.scv.posture.domain.auth.dto.response.UserProfileResponseDto;
 import com.scv.posture.domain.posture.repository.PostureLogRepository;
 import com.scv.posture.domain.posture.service.PostureStatsService;
+import com.scv.posture.domain.posture.service.UserBenchmarkService;
 import com.scv.posture.domain.user.entity.User;
 import com.scv.posture.domain.user.entity.UserConfig;
 import com.scv.posture.domain.user.repository.UserConfigRepository;
@@ -69,18 +73,35 @@ public class AuthService {
         }
     }
 
-    // # 세션 복원 시 클라우드 계정/설정/자세 측정 데이터 즉시 동기화
-    @Transactional
+    // # 세션 복원 시 계정 존재 확인 후 클라우드 계정/설정/자세 측정 데이터 동기화 (네트워크 I/O 중 DB 트랜잭션 점유 배제)
     public void restoreSession(String userId) {
         if (userId == null || userId.isBlank()) return;
         String target = userId.trim();
+        if (target.contains("/")) return;
+
+        boolean existsLocally = userRepository.findByUserId(target).isPresent();
+        boolean syncedFromCloud = false;
+        try {
+            syncedFromCloud = syncUserFromFirebaseIfPresent(target).isPresent();
+        } catch (Exception e) {
+            log.warn("[AuthService] Cloud user lookup skipped during session restore for '{}': {}", target, e.getMessage());
+        }
+
+        if (!existsLocally && !syncedFromCloud) {
+            log.warn("[AuthService] Ignoring session restore for unknown user '{}'.", target);
+            return;
+        }
+
         setActiveUserId(target);
         try {
-            syncUserFromFirebaseIfPresent(target);
             userConfigService.syncConfigFromCloud(target);
+        } catch (Exception e) {
+            log.warn("[AuthService] Session config sync skipped for '{}': {}", target, e.getMessage());
+        }
+        try {
             postureStatsService.syncLogsFromCloudAsync(target, true);
         } catch (Exception e) {
-            log.warn("[AuthService] Session cloud sync partially skipped for '{}': {}", target, e.getMessage());
+            log.warn("[AuthService] Session stats sync skipped for '{}': {}", target, e.getMessage());
         }
     }
 
@@ -88,6 +109,9 @@ public class AuthService {
     @Transactional
     public AuthResponseDto register(RegisterRequestDto dto) {
         String input = dto.getEmail().trim();
+        if (!input.contains("@") && (input.contains("/") || input.length() > 50)) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "아이디 형식이 올바르지 않습니다 (50자 이하, '/' 불가).");
+        }
         if (userRepository.existsByEmail(input) || userRepository.existsByUserId(input)) {
             throw new CustomException(ErrorCode.DUPLICATE_EMAIL, "이미 사용 중인 아이디 또는 이메일입니다: " + input);
         }
@@ -147,7 +171,7 @@ public class AuthService {
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "등록되지 않은 아이디 또는 이메일입니다."));
 
         String inputHashed = hashPassword(dto.getPassword());
-        if (user.getPassword() != null && !user.getPassword().equals(inputHashed)) {
+        if (user.getPassword() == null || user.getPassword().isBlank() || !user.getPassword().equals(inputHashed)) {
             throw new CustomException(ErrorCode.INVALID_PASSWORD, "비밀번호가 올바르지 않습니다.");
         }
 
@@ -175,48 +199,69 @@ public class AuthService {
     // # 클라우드 Firestore에서 사용자 계정 조회 후 로컬 DB에 생성 또는 최신화
     private Optional<User> syncUserFromFirebaseIfPresent(String input) {
         return firebaseFirestoreService.findUser(input)
-                .map(data -> {
-                    String userId = (String) data.get("userId");
-                    String email = (String) data.get("email");
-                    String name = (String) data.getOrDefault("name", userId);
-                    String password = (String) data.get("password");
-                    String authProvider = (String) data.getOrDefault("authProvider", "LOCAL");
-                    String firebaseUid = (String) data.get("firebaseUid");
+                .flatMap(data -> {
+                    String rawUserId = asNonBlankString(data.get("userId"));
+                    String email = asNonBlankString(data.get("email"));
+                    String password = asNonBlankString(data.get("password"));
+                    String firebaseUid = asNonBlankString(data.get("firebaseUid"));
+                    String rawName = asNonBlankString(data.get("name"));
+                    if (rawUserId == null || (email == null && rawName == null && password == null && firebaseUid == null)) {
+                        return Optional.empty();
+                    }
 
-                    Optional<User> existingOpt = userRepository.findByUserId(userId)
-                            .filter(u -> userId != null && userId.equals(u.getUserId()))
+                    String name = (rawName != null) ? rawName : rawUserId;
+                    String rawProvider = asNonBlankString(data.get("authProvider"));
+                    String authProvider = (rawProvider != null) ? rawProvider : "LOCAL";
+
+                    Optional<User> existingOpt = userRepository.findByUserId(rawUserId)
+                            .filter(u -> rawUserId.equals(u.getUserId()))
                             .or(() -> email != null ? userRepository.findByEmail(email).filter(u -> email.equals(u.getEmail())) : Optional.empty());
 
                     User saved;
                     if (existingOpt.isPresent()) {
                         User existing = existingOpt.get();
                         existing.updateProfile(name, firebaseUid);
-                        if (password != null && !password.isBlank()) {
+                        if (password != null) {
                             existing.updatePassword(password);
                         }
-                        if (email != null && !email.isBlank()) {
+                        if (email != null) {
                             existing.updateEmail(email);
                         }
                         saved = userRepository.save(existing);
                     } else {
                         User newUser = User.builder()
-                                .userId(userId)
-                                .email(email != null ? email : userId + "@aligncare.local")
+                                .userId(rawUserId)
+                                .email(email != null ? email : rawUserId + "@aligncare.local")
                                 .name(name)
                                 .password(password)
                                 .authProvider(authProvider)
                                 .firebaseUid(firebaseUid)
                                 .build();
                         saved = userRepository.save(newUser);
-                        log.info("[AuthService] Cloud user '{}' successfully synced into local DB.", userId);
+                        log.info("[AuthService] Cloud user '{}' successfully synced into local DB.", rawUserId);
                     }
-                    return saved;
+                    return Optional.of(saved);
                 });
     }
 
     // # Firebase 소셜 / 토큰 연동 로그인
     @Transactional
     public AuthResponseDto firebaseLogin(FirebaseLoginRequestDto dto) {
+        boolean tokenVerified = false;
+        if (dto.getIdToken() != null && !dto.getIdToken().isBlank() && !FirebaseApp.getApps().isEmpty()) {
+            try {
+                FirebaseToken decoded = FirebaseAuth.getInstance().verifyIdToken(dto.getIdToken().trim());
+                if (!dto.getFirebaseUid().equals(decoded.getUid())) {
+                    throw new CustomException(ErrorCode.UNAUTHORIZED_ACCESS, "Firebase 인증 토큰 UID가 일치하지 않습니다.");
+                }
+                tokenVerified = true;
+            } catch (CustomException ce) {
+                throw ce;
+            } catch (Exception e) {
+                throw new CustomException(ErrorCode.UNAUTHORIZED_ACCESS, "유효하지 않은 Firebase 인증 토큰입니다.");
+            }
+        }
+
         String email = (dto.getEmail() != null && !dto.getEmail().isBlank())
                 ? dto.getEmail().trim().toLowerCase()
                 : "fb_" + dto.getFirebaseUid() + "@aligncare.cloud";
@@ -225,20 +270,34 @@ public class AuthService {
                 ? dto.getName().trim()
                 : "Firebase 사용자";
 
-        User user = syncUserFromFirebaseIfPresent(email)
+        Optional<User> existingUserOpt = syncUserFromFirebaseIfPresent(email)
                 .or(() -> userRepository.findByFirebaseUid(dto.getFirebaseUid()))
-                .or(() -> userRepository.findByEmail(email))
-                .orElseGet(() -> {
-                    String newUserId = "fb_" + dto.getFirebaseUid().substring(0, Math.min(dto.getFirebaseUid().length(), 16));
-                    User newUser = User.builder()
-                            .userId(newUserId)
-                            .email(email)
-                            .name(name)
-                            .authProvider("FIREBASE")
-                            .firebaseUid(dto.getFirebaseUid())
-                            .build();
-                    return userRepository.save(newUser);
-                });
+                .or(() -> userRepository.findByEmail(email));
+
+        if (existingUserOpt.isPresent()) {
+            User existingUser = existingUserOpt.get();
+            if (!tokenVerified
+                    && "LOCAL".equalsIgnoreCase(existingUser.getAuthProvider())
+                    && existingUser.getPassword() != null
+                    && !existingUser.getPassword().isBlank()) {
+                throw new CustomException(ErrorCode.UNAUTHORIZED_ACCESS,
+                        "기존 로컬 계정은 유효한 Firebase 토큰 또는 비밀번호 인증이 필요합니다.");
+            }
+        }
+
+        User user = existingUserOpt.orElseGet(() -> {
+            String sanitizedUid = dto.getFirebaseUid().replaceAll("[^a-zA-Z0-9_-]", "");
+            if (sanitizedUid.isBlank()) sanitizedUid = UUID.randomUUID().toString().substring(0, 8);
+            String newUserId = "fb_" + sanitizedUid.substring(0, Math.min(sanitizedUid.length(), 16));
+            User newUser = User.builder()
+                    .userId(newUserId)
+                    .email(email)
+                    .name(name)
+                    .authProvider("FIREBASE")
+                    .firebaseUid(dto.getFirebaseUid())
+                    .build();
+            return userRepository.save(newUser);
+        });
 
         user.updateProfile(name, dto.getFirebaseUid());
 
@@ -261,14 +320,17 @@ public class AuthService {
                 user.getUserId(),
                 user.getEmail(),
                 user.getName(),
-                "FIREBASE",
+                user.getAuthProvider(),
                 firebaseFirestoreService.isFirebaseEnabled()
         );
     }
 
     // # 로그아웃 (로그아웃 직전까지 측정한 오늘 통계 리포트를 클라우드에 최종 즉시 동기화 및 카메라 정지)
     public void logout() {
-        String oldUserId = this.activeUserId;
+        String oldUserId;
+        synchronized (this) {
+            oldUserId = this.activeUserId;
+        }
         log.info("[AuthService] Logging out user: {}", oldUserId);
         try {
             if (oldUserId != null && !oldUserId.isBlank()) {
@@ -286,7 +348,11 @@ public class AuthService {
             log.warn("[AuthService] Failed to stop vision process on logout: {}", e.getMessage());
         }
 
-        this.activeUserId = "user1";
+        synchronized (this) {
+            if (oldUserId == null || oldUserId.equals(this.activeUserId)) {
+                this.activeUserId = "user1";
+            }
+        }
     }
 
     // # 현재 활성 사용자 프로필 조회
@@ -325,11 +391,15 @@ public class AuthService {
         String oldUserId = (targetUserId != null && !targetUserId.isBlank()) ? targetUserId.trim() : getActiveUserId();
         String newUserId = dto.getNewUserId().trim();
 
+        if (newUserId.contains("/") || newUserId.length() > 50) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "아이디는 50자 이하이며 '/' 문자를 포함할 수 없습니다.");
+        }
+
         if (oldUserId.equals(newUserId)) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "현재 사용 중인 아이디와 동일합니다.");
         }
 
-        if (!oldUserId.equalsIgnoreCase(newUserId)) {
+        if (!oldUserId.equals(newUserId)) {
             if (userRepository.existsByUserId(newUserId) || userRepository.existsByEmail(newUserId)) {
                 throw new CustomException(ErrorCode.DUPLICATE_EMAIL, "이미 사용 중인 아이디입니다: " + newUserId);
             }
@@ -342,28 +412,38 @@ public class AuthService {
         User user = userRepository.findByUserId(oldUserId)
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "사용자를 찾을 수 없습니다: " + oldUserId));
 
-        // 가상 이메일 포맷인 경우 아이디 변경에 맞춰 이메일도 자동 갱신
-        if (user.getEmail() != null && user.getEmail().endsWith("@aligncare.local")) {
-            user.updateEmail(newUserId + "@aligncare.local");
+        // 가상/기본 이메일 포맷인 경우 아이디 변경에 맞춰 이메일도 자동 갱신
+        if (user.getEmail() != null && (user.getEmail().endsWith("@aligncare.local")
+                || user.getEmail().equals(oldUserId + "@aligncare.com"))) {
+            String domain = user.getEmail().endsWith("@aligncare.com") ? "@aligncare.com" : "@aligncare.local";
+            String candidateEmail = newUserId + domain;
+            if (!userRepository.existsByEmail(candidateEmail)) {
+                user.updateEmail(candidateEmail);
+            }
         }
 
         user.updateUserId(newUserId);
-        User savedUser = userRepository.save(user);
+        User savedUser = userRepository.saveAndFlush(user);
 
         // UserConfig 이관
-        userConfigRepository.findByUserId(oldUserId).ifPresent(config -> {
+        UserConfig savedConfig = userConfigRepository.findByUserId(oldUserId).map(config -> {
             config.updateUserId(newUserId);
-            userConfigRepository.save(config);
-            firebaseFirestoreService.syncUserConfig(config);
-        });
+            return userConfigRepository.saveAndFlush(config);
+        }).orElse(null);
 
         // 자세 로그 데이터 전체 이관
         postureLogRepository.updateUserIdBulk(oldUserId, newUserId);
 
-        // Firestore 신규 동기화 및 구 문서 삭제
+        // 로컬 영속화 완료 후 Firestore 신규 동기화, 구 문서 삭제 및 통계/벤치마크 캐시 초기화
+        if (savedConfig != null) {
+            firebaseFirestoreService.syncUserConfig(savedConfig);
+        }
         firebaseFirestoreService.syncUser(savedUser);
         firebaseFirestoreService.deleteDocument("users", oldUserId);
         firebaseFirestoreService.deleteDocument("user_configs", oldUserId);
+        postureStatsService.clearStatsCache(oldUserId);
+        postureStatsService.clearStatsCache(newUserId);
+        UserBenchmarkService.clearBenchmarkCache();
 
         setActiveUserId(newUserId);
         String token = generateSimpleToken(savedUser);
@@ -388,8 +468,12 @@ public class AuthService {
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "사용자를 찾을 수 없습니다: " + uid));
 
         String currentHashed = hashPassword(dto.getCurrentPassword());
-        if (user.getPassword() != null && !user.getPassword().equals(currentHashed)) {
-            throw new CustomException(ErrorCode.INVALID_PASSWORD, "현재 비밀번호가 일치하지 않습니다.");
+        if (user.getPassword() != null && !user.getPassword().isBlank()) {
+            if (!user.getPassword().equals(currentHashed)) {
+                throw new CustomException(ErrorCode.INVALID_PASSWORD, "현재 비밀번호가 일치하지 않습니다.");
+            }
+        } else if (!"FIREBASE".equalsIgnoreCase(user.getAuthProvider())) {
+            throw new CustomException(ErrorCode.INVALID_PASSWORD, "현재 비밀번호가 올바르지 않습니다.");
         }
 
         String newHashed = hashPassword(dto.getNewPassword());
@@ -403,10 +487,19 @@ public class AuthService {
     private String generateUserIdFromEmail(String email) {
         String prefix = email.split("@")[0].replaceAll("[^a-zA-Z0-9_-]", "");
         if (prefix.isBlank()) prefix = "user";
-        if (!userRepository.existsByUserId(prefix)) {
+        if (prefix.length() > 40) {
+            prefix = prefix.substring(0, 40);
+        }
+        if (!userRepository.existsByUserId(prefix) && !firebaseFirestoreService.existsUser(prefix)) {
             return prefix;
         }
         return prefix + "_" + UUID.randomUUID().toString().substring(0, 6);
+    }
+
+    private String asNonBlankString(Object val) {
+        if (val == null) return null;
+        String s = val.toString().trim();
+        return s.isBlank() ? null : s;
     }
 
     // # 헬퍼: SHA-256 비밀번호 해싱

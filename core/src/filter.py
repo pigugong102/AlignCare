@@ -70,7 +70,7 @@ class OneEuroFilter:
 
     def filter(self, x, timestamp=None):
         if timestamp is None:
-            timestamp = time.time()
+            timestamp = time.monotonic()
 
         x = float(x)
         if self.x_prev is None or self.t_prev is None:
@@ -81,6 +81,7 @@ class OneEuroFilter:
 
         t_e = timestamp - self.t_prev
         if t_e <= 1e-5:
+            self.t_prev = timestamp
             return self.x_prev
 
         # 1. 속도(미분값) 계산 및 스무딩

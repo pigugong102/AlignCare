@@ -56,18 +56,28 @@ public class DataInitializer implements ApplicationRunner {
     }
 
     private void initUser(String userId, String defaultName, String defaultEmail) {
-        Optional<User> existingUser = userRepository.findByUserId(userId);
-        if (existingUser.isEmpty()) {
+        try {
+            if (userRepository.findByUserId(userId).isPresent() || userRepository.findByEmail(defaultEmail).isPresent()) {
+                return;
+            }
             Optional<Map<String, Object>> cloudUserOpt = firebaseFirestoreService.findUser(userId);
             if (cloudUserOpt.isPresent()) {
                 Map<String, Object> data = cloudUserOpt.get();
+                Object rawEmail = data.get("email");
+                Object rawPw = data.get("password");
+                Object rawName = data.get("name");
+                Object rawProvider = data.get("authProvider");
+                String emailVal = (rawEmail != null && !rawEmail.toString().isBlank()) ? rawEmail.toString() : defaultEmail;
+                if (userRepository.findByEmail(emailVal).isPresent()) {
+                    return;
+                }
                 User synced = User.builder()
                         .userId(userId)
-                        .email((String) data.getOrDefault("email", defaultEmail))
-                        .password((String) data.getOrDefault("password", DEFAULT_PW_HASH))
-                        .name((String) data.getOrDefault("name", defaultName))
-                        .authProvider((String) data.getOrDefault("authProvider", "LOCAL"))
-                        .firebaseUid((String) data.get("firebaseUid"))
+                        .email(emailVal)
+                        .password((rawPw != null && !rawPw.toString().isBlank()) ? rawPw.toString() : DEFAULT_PW_HASH)
+                        .name((rawName != null && !rawName.toString().isBlank()) ? rawName.toString() : defaultName)
+                        .authProvider((rawProvider != null && !rawProvider.toString().isBlank()) ? rawProvider.toString() : "LOCAL")
+                        .firebaseUid(data.get("firebaseUid") != null ? data.get("firebaseUid").toString() : null)
                         .build();
                 userRepository.save(synced);
                 log.info("[DataInitializer] Restored user from Firestore: {} ({})", userId, synced.getName());
@@ -83,6 +93,8 @@ public class DataInitializer implements ApplicationRunner {
                 firebaseFirestoreService.syncUser(saved);
                 log.info("[DataInitializer] Test user created: {} ({})", userId, defaultName);
             }
+        } catch (Exception e) {
+            log.warn("[DataInitializer] Failed to initialize default user '{}': {}", userId, e.getMessage());
         }
     }
 

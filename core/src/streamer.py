@@ -22,6 +22,7 @@ class VideoStreamServer:
         self.condition = threading.Condition()
         self.running = False
         self.server_thread = None
+        self._http_server = None
 
         # Flask/Werkzeug 콘솔 요청 로그 음소거 (프레임 요청으로 인한 터미널 도배 방지)
         log = logging.getLogger('werkzeug')
@@ -71,7 +72,8 @@ class VideoStreamServer:
             if request.method == 'OPTIONS':
                 return jsonify({"success": True})
 
-            data = request.get_json(force=True, silent=True) or {}
+            raw_data = request.get_json(force=True, silent=True)
+            data = raw_data if isinstance(raw_data, dict) else {}
             if callable(self.control_handler):
                 result = self.control_handler(data)
                 if isinstance(result, dict):
@@ -111,7 +113,7 @@ class VideoStreamServer:
         try:
             while self.running:
                 with self.condition:
-                    while self.running and self.frame_id == last_sent_id:
+                    while self.running and (self.latest_frame_bytes is None or self.frame_id == last_sent_id):
                         self.condition.wait(timeout=0.5)
                     frame_bytes = self.latest_frame_bytes
                     curr_id = self.frame_id
@@ -129,6 +131,15 @@ class VideoStreamServer:
             with self.condition:
                 self.active_clients = max(0, self.active_clients - 1)
 
+    def _run_server(self):
+        try:
+            from werkzeug.serving import make_server
+            self._http_server = make_server(self.host, self.port, self.app, threaded=True)
+            self._http_server.serve_forever()
+        except Exception:
+            if self.running:
+                self.app.run(host=self.host, port=self.port, threaded=True, use_reloader=False)
+
     def start(self):
         """
         백그라운드 데몬 스레드로 Flask 스트리밍 서버 기동
@@ -138,7 +149,7 @@ class VideoStreamServer:
 
         self.running = True
         self.server_thread = threading.Thread(
-            target=lambda: self.app.run(host=self.host, port=self.port, threaded=True, use_reloader=False),
+            target=self._run_server,
             daemon=True
         )
         self.server_thread.start()
@@ -148,3 +159,16 @@ class VideoStreamServer:
         self.running = False
         with self.condition:
             self.condition.notify_all()
+        srv = self._http_server
+        if srv is not None:
+            try:
+                srv.shutdown()
+            except Exception:
+                pass
+            try:
+                srv.server_close()
+            except Exception:
+                pass
+            self._http_server = None
+        if self.server_thread is not None and self.server_thread.is_alive():
+            self.server_thread.join(timeout=1.0)

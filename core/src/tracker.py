@@ -41,8 +41,12 @@ def _ensure_ascii_mediapipe_modules():
                 dst_py = os.path.join(dst_mp, "python")
                 os.makedirs(dst_py, exist_ok=True)
                 marker = os.path.join(dst_modules, "pose_landmark", "pose_landmark_cpu.binarypb")
-                if not os.path.isfile(marker):
+                marker_tflite = os.path.join(dst_modules, "pose_landmark", "pose_landmark_full.tflite")
+                done_flag = os.path.join(dst_modules, ".copy_complete")
+                if not (os.path.isfile(marker) and os.path.isfile(marker_tflite) and os.path.isfile(done_flag)):
                     shutil.copytree(src_modules, dst_modules, dirs_exist_ok=True)
+                    with open(done_flag, "w", encoding="utf-8") as f:
+                        f.write("ok")
                 sb.__file__ = os.path.join(dst_py, "solution_base.py")
                 return
             except Exception:
@@ -151,8 +155,8 @@ class HybridTracker:
             held['is_intruder_rejected'] = True
             return held
 
-        # 장시간(1.5초 이상) 주 사용자가 사라진 경우: 영점 미설정 시에만 락 해제
-        if self.calib_anchor is None and self.intruder_reject_count > 45:
+        # 장시간(1.5초 이상) 주 사용자가 사라진 경우: 영점 사용자 포함 연속 추적 히스토리 해제하여 재인식 허용
+        if self.intruder_reject_count > 45:
             self.prev_neck_anchor = None
             self.prev_nose = None
             self.prev_sh_dist = None
@@ -165,7 +169,7 @@ class HybridTracker:
 
     def _process_locked(self, frame):
         h, w, _ = frame.shape
-        curr_time = time.time()
+        curr_time = time.monotonic()
 
         # MediaPipe 추론 최적화
         frame.flags.writeable = False
@@ -204,6 +208,9 @@ class HybridTracker:
         is_tracking_ok = (nose_lm.visibility > 0.30 and sh_l_lm.visibility > 0.30 and sh_r_lm.visibility > 0.30)
         if not is_tracking_ok:
             self.landmark_filter.reset()
+            self.prev_neck_anchor = None
+            self.prev_nose = None
+            self.prev_sh_dist = None
             return {'is_tracking_ok': False, 'is_body_present': True}
             
         raw_pt11 = (float(sh_l_lm.x * w), float(sh_l_lm.y * h), float(sh_l_lm.z * w))   # Pose 좌측 어깨
@@ -224,6 +231,9 @@ class HybridTracker:
         if not results_face.multi_face_landmarks:
             if nose_lm.visibility <= 0.35:
                 self.landmark_filter.reset()
+                self.prev_neck_anchor = None
+                self.prev_nose = None
+                self.prev_sh_dist = None
                 return {
                     'is_tracking_ok': False,
                     'is_body_present': True,
@@ -318,6 +328,9 @@ class HybridTracker:
         )
         if is_out_of_bounds:
             self.landmark_filter.reset()
+            self.prev_neck_anchor = None
+            self.prev_nose = None
+            self.prev_sh_dist = None
             return {'is_tracking_ok': True, 'is_out_of_bounds': True, 'is_body_present': True}
             
         # 5. 정상 주 사용자 확인 완료 -> 공간 락온 상태 갱신 및 스무딩 필터 적용

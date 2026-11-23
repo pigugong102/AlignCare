@@ -62,7 +62,7 @@ class PostureAnalyzer:
         samples = tuple(samples)
         n = len(samples)
         if n < 5:
-            return True, 0.0, {}
+            return False, 999.0, {}
 
         # 1. 안면 코 좌표 (x, y) 분산 및 표준편차
         nose_xs = [s['nose_x'] for s in samples]
@@ -136,24 +136,29 @@ class PostureAnalyzer:
             self.last_calib_failed = False
             self.last_calib_motion_std = 0.0
             self.latest_vision_protruded = False
+            self.latest_cross_verified_posture = 'NORMAL'
             self.latest_raw_detected = []
             self.latest_detailed_confirmed = []
             self.buffer.reset()
             self.scorer.reset()
             print(f"[캘리브레이션] 영점 설정 시작: {READY_DURATION}초 준비 후 {CALIB_DURATION}초간 안정성 검증 데이터를 수집합니다.")
 
-    def update_external_sensor(self, sensor_pitch, pitch_threshold=9.0):
+    def update_external_sensor(self, sensor_pitch, pitch_threshold=None):
         """웹 UI(블루투스 BLE)에서 수신된 실시간 등 센서 Pitch 각도 주입"""
         with self._lock:
             if sensor_pitch is not None:
                 try:
-                    self.external_sensor_pitch = float(sensor_pitch)
-                    self.external_sensor_updated_at = time.time()
+                    val = float(sensor_pitch)
+                    if math.isfinite(val):
+                        self.external_sensor_pitch = val
+                        self.external_sensor_updated_at = time.time()
                 except (ValueError, TypeError):
                     pass
             if pitch_threshold is not None:
                 try:
-                    self.back_pitch_threshold = float(pitch_threshold)
+                    th_val = float(pitch_threshold)
+                    if math.isfinite(th_val):
+                        self.back_pitch_threshold = th_val
                 except (ValueError, TypeError):
                     pass
 
@@ -226,7 +231,7 @@ class PostureAnalyzer:
                 return (self.calib_state == 'DONE') and not self.last_calib_failed
 
             is_final_stable, final_std, _ = self._check_calibration_stability(self.calib_samples)
-            has_enough_samples = len(self.calib_samples) >= 3
+            has_enough_samples = len(self.calib_samples) >= 5
             self.last_calib_motion_std = final_std
 
             if is_final_stable and has_enough_samples:
@@ -274,6 +279,28 @@ class PostureAnalyzer:
 
         # 0. 캘리브레이션 시퀀스 최우선 처리 (일시적 관절 미인식/경계 프레임이 있어도 타이머와 HUD가 멈추지 않도록 보장)
         if self.calib_state == 'READY':
+            has_valid_ready_frame = bool(
+                landmarks_data
+                and landmarks_data.get('is_tracking_ok')
+                and not landmarks_data.get('is_out_of_bounds')
+                and not landmarks_data.get('is_intruder_rejected', False)
+                and 'metrics_raw' in landmarks_data
+            )
+            if has_valid_ready_frame:
+                self.calib_tracking_lost_frames = 0
+            else:
+                self.calib_tracking_lost_frames += 1
+                if self.calib_tracking_lost_frames >= 45:
+                    self._abort_calibration_on_undetected(curr_time, force=True)
+                    status_texts = [
+                        "SCORE: --.- pt",
+                        f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s",
+                        "Neck: --.-% | Shld: --.-%",
+                        "Trunk: --.-% | Tilt: --.-%",
+                        self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False)
+                    ]
+                    return None, None, False, status_texts, (0, 0, 255)
+
             elapsed = curr_time - self.timer_start
             rem = max(0.0, READY_DURATION - elapsed)
             status_texts = [
@@ -296,6 +323,7 @@ class PostureAnalyzer:
                 landmarks_data
                 and landmarks_data.get('is_tracking_ok')
                 and not landmarks_data.get('is_out_of_bounds')
+                and not landmarks_data.get('is_intruder_rejected', False)
                 and 'metrics_raw' in landmarks_data
                 and landmarks_data['metrics_raw'].get('curr_neck_drop', 0.0) > 15.0
             )
@@ -318,7 +346,7 @@ class PostureAnalyzer:
                 })
             else:
                 self.calib_tracking_lost_frames += 1
-                if self.calib_tracking_lost_frames >= 45 and len(self.calib_samples) == 0:
+                if self.calib_tracking_lost_frames >= 45:
                     self._abort_calibration_on_undetected(curr_time, force=True)
                     status_texts = [
                         "SCORE: --.- pt",
@@ -384,8 +412,10 @@ class PostureAnalyzer:
         if not landmarks_data.get('is_tracking_ok'):
             is_body_present = bool(landmarks_data.get('is_body_present', False))
             self.buffer.reset_on_undetected(is_body_present=is_body_present, curr_time=curr_time)
+            self.scorer.reset()
             if not self.buffer.was_bad_before_undetected:
                 self.latest_vision_protruded = False
+                self.latest_cross_verified_posture = 'NORMAL'
                 self.latest_raw_detected = []
                 self.latest_detailed_confirmed = []
             confirmed_now = self.buffer.get_confirmed_bad_issues() if self.buffer.was_bad_before_undetected else None
@@ -404,8 +434,10 @@ class PostureAnalyzer:
         if landmarks_data.get('is_out_of_bounds'):
             is_body_present = bool(landmarks_data.get('is_body_present', True))
             self.buffer.reset_on_undetected(is_body_present=is_body_present, curr_time=curr_time)
+            self.scorer.reset()
             if not self.buffer.was_bad_before_undetected:
                 self.latest_vision_protruded = False
+                self.latest_cross_verified_posture = 'NORMAL'
                 self.latest_raw_detected = []
                 self.latest_detailed_confirmed = []
             confirmed_now = self.buffer.get_confirmed_bad_issues() if self.buffer.was_bad_before_undetected else None
@@ -464,9 +496,11 @@ class PostureAnalyzer:
             if self.is_facing_side:
                 self.latest_is_undetected = True
                 self.latest_vision_protruded = False
+                self.latest_cross_verified_posture = 'NORMAL'
                 self.latest_raw_detected = []
                 self.latest_detailed_confirmed = []
                 self.buffer.reset()
+                self.scorer.reset()
                 status_color = (180, 180, 180)
                 status_texts.append("SCORE: --.- pt")
                 status_texts.append(f"Sens: {self.config.sensitivity.upper()} | Buf: {self.config.buffer_duration:.0f}s")
@@ -474,7 +508,8 @@ class PostureAnalyzer:
                 status_texts.append("Trunk: --.-% | Tilt: --.-%")
                 status_texts.append(self._get_sensor_angle_hud_text(curr_time, allow_vision_fallback=False))
             else:
-                self.latest_is_undetected = bool(landmarks_data.get('is_intruder_rejected', False))
+                is_intruder_rejected = bool(landmarks_data.get('is_intruder_rejected', False))
+                self.latest_is_undetected = is_intruder_rejected
                 # 4대 지표 실시간 편차 계산 (%)
                 scale_diff = (face_scale_ratio - 1.0) * 100
                 sh_diff = ((raw['curr_sh_dist'] / max(1e-5, self.base_sh_dist)) - 1.0) * 100
@@ -509,6 +544,7 @@ class PostureAnalyzer:
                     'sh_diff': sh_diff,
                     'tilt_ratio': tilt_ratio
                 }
+                scorer_metrics = dict(metrics_dict)
                 
                 # 민감도 프리셋 임계치를 기준으로 순수 감지 여부 판정
                 raw_detected = []
@@ -517,54 +553,79 @@ class PostureAnalyzer:
                 is_vision_trunk = scale_diff > th_trunk
                 is_vision_neck = neck_diff < th_neck
                 is_vision_protruded = is_vision_trunk or is_vision_neck
-                self.latest_vision_angle = max(0.0, float(scale_diff) * 0.8 + max(0.0, -float(neck_diff)) * 0.5)
 
-                sensor_active = self.is_external_sensor_active(curr_time)
+                if is_intruder_rejected:
+                    self.latest_vision_angle = 0.0
+                    self.latest_vision_protruded = False
+                    self.latest_cross_verified_posture = 'NORMAL'
+                    scorer_metrics = {
+                        'trunk_flexion': 0.0,
+                        'turtle_neck': 0.0,
+                        'round_shoulder': 0.0,
+                        'shoulder_asymmetry': 0.0,
+                        'scale_diff': 0.0,
+                        'neck_diff': 0.0,
+                        'sh_diff': 0.0,
+                        'tilt_ratio': 0.0
+                    }
+                    buffer_status = self.buffer.update({m: False for m in self.buffer.METRICS}, curr_time=curr_time)
+                else:
+                    self.latest_vision_angle = max(0.0, float(scale_diff) * 0.8 + max(0.0, -float(neck_diff)) * 0.5)
+                    sensor_active = self.is_external_sensor_active(curr_time)
 
-                if sensor_active:
-                    # [비전-센서 교차검증(Cross-Verification) 수정]
-                    # 웨어러블 센서는 목/상부 흉추에 부착되어 실제 경추·상체 굴곡 각도를 계측함.
-                    # 센서 각도가 정상(예: 0° 부근, 임계치 미만)일 때 카메라 2D 노이즈만으로 무조건 거북목이 뜨지 않도록 교차검증!
-                    is_sensor_bent = abs(self.external_sensor_pitch) >= self.back_pitch_threshold
-                    if not is_sensor_bent:
-                        # 센서가 정상 범위(0도 부근)이면 목/허리 굽힘 오판 차단 (정상 판정)
-                        self.latest_vision_protruded = False
-                        self.latest_cross_verified_posture = 'NORMAL'
+                    if sensor_active:
+                        # [비전-센서 교차검증(Cross-Verification) 수정]
+                        # 웨어러블 센서는 목/상부 흉추에 부착되어 실제 경추·상체 굴곡 각도를 계측함.
+                        # 센서 각도가 정상(예: 0° 부근, 임계치 미만)일 때 카메라 2D 노이즈만으로 무조건 거북목이 뜨지 않도록 교차검증!
+                        is_sensor_bent = abs(self.external_sensor_pitch) >= self.back_pitch_threshold
+                        if not is_sensor_bent:
+                            # 센서가 정상 범위(0도 부근)이면 목/허리 굽힘 오판 차단 (정상 판정 및 점수 감점 억제)
+                            self.latest_vision_protruded = False
+                            self.latest_cross_verified_posture = 'NORMAL'
+                            scorer_metrics['turtle_neck'] = max(neck_diff, th_neck)
+                            scorer_metrics['neck_diff'] = scorer_metrics['turtle_neck']
+                            scorer_metrics['trunk_flexion'] = min(scale_diff, th_trunk)
+                            scorer_metrics['scale_diff'] = scorer_metrics['trunk_flexion']
+                        else:
+                            # 센서에서 전방 굴곡(임계치 이상)이 감지되었더라도, 카메라(비전)에서도 실제로
+                            # 허리 굽힘 또는 거북목이 감지된 경우에만 불량으로 판정 (센서 단독 변화 오판 방지)
+                            self.latest_vision_protruded = bool(is_vision_protruded)
+                            if is_vision_trunk:
+                                raw_detected.append('trunk_flexion')
+                            if is_vision_neck:
+                                raw_detected.append('turtle_neck')
+                            if 'turtle_neck' in raw_detected:
+                                self.latest_cross_verified_posture = 'TURTLE_NECK'
+                            elif 'trunk_flexion' in raw_detected:
+                                self.latest_cross_verified_posture = 'BENT_BACK'
+                            else:
+                                self.latest_cross_verified_posture = 'NORMAL'
                     else:
-                        # 센서에서 전방 굴곡(임계치 이상)이 감지되었더라도, 카메라(비전)에서도 실제로
-                        # 허리 굽힘 또는 거북목이 감지된 경우에만 불량으로 판정 (센서 단독 변화 오판 방지)
-                        self.latest_vision_protruded = bool(is_vision_protruded)
+                        # 센서 미연결 시 비전 단독 4대 지표 판정 수행 (미세 노이즈 오판 방지를 위해 거북목 단독 임계치 마진 보강)
+                        is_vision_neck_effective = neck_diff < (th_neck * 1.35)
+                        self.latest_vision_protruded = bool(is_vision_trunk or is_vision_neck_effective)
                         if is_vision_trunk:
                             raw_detected.append('trunk_flexion')
-                        if is_vision_neck:
+                        if is_vision_neck_effective:
                             raw_detected.append('turtle_neck')
+                        else:
+                            scorer_metrics['turtle_neck'] = max(neck_diff, th_neck)
+                            scorer_metrics['neck_diff'] = scorer_metrics['turtle_neck']
                         if 'turtle_neck' in raw_detected:
                             self.latest_cross_verified_posture = 'TURTLE_NECK'
                         elif 'trunk_flexion' in raw_detected:
                             self.latest_cross_verified_posture = 'BENT_BACK'
                         else:
                             self.latest_cross_verified_posture = 'NORMAL'
-                else:
-                    # 센서 미연결 시 비전 단독 4대 지표 판정 수행 (미세 노이즈 오판 방지를 위해 거북목 단독 임계치 마진 보강)
-                    self.latest_vision_protruded = bool(is_vision_protruded)
-                    if is_vision_trunk:
-                        raw_detected.append('trunk_flexion')
-                    if neck_diff < (th_neck * 1.35):
-                        raw_detected.append('turtle_neck')
-                    if 'turtle_neck' in raw_detected:
-                        self.latest_cross_verified_posture = 'TURTLE_NECK'
-                    elif 'trunk_flexion' in raw_detected:
-                        self.latest_cross_verified_posture = 'BENT_BACK'
-                    else:
-                        self.latest_cross_verified_posture = 'NORMAL'
 
-                if sh_diff < self.config.get_threshold('round_shoulder'):
-                    raw_detected.append('round_shoulder')
-                if tilt_ratio > self.config.get_threshold('shoulder_asymmetry'):
-                    raw_detected.append('shoulder_asymmetry')
-                    
-                # [적용 1] PostureStateBuffer 시간 누적 상태 갱신 (설정된 지연 시간 버퍼 머신)
-                buffer_status = self.buffer.update(raw_detected, curr_time=curr_time)
+                    if sh_diff < self.config.get_threshold('round_shoulder'):
+                        raw_detected.append('round_shoulder')
+                    if tilt_ratio > self.config.get_threshold('shoulder_asymmetry'):
+                        raw_detected.append('shoulder_asymmetry')
+                        
+                    # [적용 1] PostureStateBuffer 시간 누적 상태 갱신 (설정된 지연 시간 버퍼 머신)
+                    buffer_status = self.buffer.update(raw_detected, curr_time=curr_time)
+
                 confirmed_bad = self.buffer.get_confirmed_bad_issues()  # 버퍼 초과 확정 경고
                 warning_issues = self.buffer.get_warning_issues()       # 버퍼링 대기 목록
 
@@ -594,7 +655,7 @@ class PostureAnalyzer:
                 self.latest_detailed_confirmed = detailed_confirmed
                 
                 # [적용 2] PostureScorer 100점 만점 실시간 점수 산출 및 EMA 스무딩
-                smooth_score, raw_score, deductions = self.scorer.calculate(metrics_dict)
+                smooth_score, raw_score, deductions = self.scorer.calculate(scorer_metrics)
                 
                 # 전체 상태 색상 결정 (NORMAL -> WARNING -> BAD)
                 buf_dur = self.config.buffer_duration

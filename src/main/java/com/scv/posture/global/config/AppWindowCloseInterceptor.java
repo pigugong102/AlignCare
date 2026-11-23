@@ -23,6 +23,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class AppWindowCloseInterceptor {
 
     private static volatile boolean isRunning = false;
+    private static volatile int hookThreadId = 0;
     private static HHOOK mouseHook = null;
     private static HHOOK keyboardHook = null;
     private static LowLevelMouseProc mouseProc = null;
@@ -107,14 +108,16 @@ public class AppWindowCloseInterceptor {
     }
 
     public static void notifyCloseRequested() {
-        log.info("[AppWindowCloseInterceptor] Window close ('X' / Alt+F4) intercepted! Notifying listeners...");
-        for (Runnable listener : closeListeners) {
-            try {
-                listener.run();
-            } catch (Exception e) {
-                log.warn("[AppWindowCloseInterceptor] Listener error: {}", e.getMessage());
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            log.info("[AppWindowCloseInterceptor] Window close ('X' / Alt+F4) intercepted! Notifying listeners...");
+            for (Runnable listener : closeListeners) {
+                try {
+                    listener.run();
+                } catch (Exception e) {
+                    log.warn("[AppWindowCloseInterceptor] Listener error: {}", e.getMessage());
+                }
             }
-        }
+        });
     }
 
     public static synchronized void start() {
@@ -122,6 +125,7 @@ public class AppWindowCloseInterceptor {
         isRunning = true;
 
         Thread hookThread = new Thread(() -> {
+            hookThreadId = Kernel32.INSTANCE.GetCurrentThreadId();
             try {
                 mouseProc = (nCode, wParam, info) -> {
                     if (nCode >= 0) {
@@ -130,25 +134,20 @@ public class AppWindowCloseInterceptor {
                             int x = info.pt.x;
                             int y = info.pt.y;
                             HWND targetHwnd = CustomUser32.INSTANCE.WindowFromPoint(new WinDef.POINT.ByValue(x, y));
-                            HWND fgHwnd = User32.INSTANCE.GetForegroundWindow();
 
                             HWND appHwnd = AppSystemTray.getCachedAppHwnd();
                             if (appHwnd == null || !User32.INSTANCE.IsWindow(appHwnd)
-                                    || (!isSameAppWindow(targetHwnd, appHwnd) && !isSameAppWindow(fgHwnd, appHwnd))) {
+                                    || !isSameAppWindow(targetHwnd, appHwnd)) {
                                 HWND resolved = resolveAlignCareRootHwnd(targetHwnd);
-                                if (resolved == null) {
-                                    resolved = resolveAlignCareRootHwnd(fgHwnd);
-                                }
                                 if (resolved != null) {
                                     appHwnd = resolved;
                                 }
                             }
 
                             if (appHwnd != null && User32.INSTANCE.IsWindow(appHwnd) && User32.INSTANCE.IsWindowVisible(appHwnd) && !CustomUser32.INSTANCE.IsIconic(appHwnd)) {
-                                // [핵심 해결] 마우스 커서 위치 아래의 윈도우(Z-Order 최상단)를 확인!
-                                // 크롬이나 파일탐색기 등 다른 프로그램이 AlignCare 위를 덮고 있는 경우,
-                                // WindowFromPoint는 크롬/탐색기 핸들을 반환하므로 AlignCare가 절대 가로채지 않습니다.
-                                if (isSameAppWindow(targetHwnd, appHwnd) || isSameAppWindow(fgHwnd, appHwnd)) {
+                                // [핵심 해결] 마우스 커서 위치 아래의 윈도우(Z-Order 최상단)만 확인!
+                                // 다른 창이 AlignCare 위를 덮고 있는 경우 WindowFromPoint는 다른 창을 반환하므로 가로채지 않습니다.
+                                if (isSameAppWindow(targetHwnd, appHwnd)) {
                                     WinDef.RECT rect = new WinDef.RECT();
                                     User32.INSTANCE.GetWindowRect(appHwnd, rect);
 
@@ -197,10 +196,19 @@ public class AppWindowCloseInterceptor {
 
                 keyboardProc = (nCode, wParam, info) -> {
                     if (nCode >= 0) {
-                        // Alt + F4
-                        if (info.vkCode == 0x73 /* VK_F4 */ && (info.flags & 0x20 /* LLKHF_ALTDOWN */) != 0) {
+                        int msgType = wParam.intValue();
+                        // Alt + F4 (WM_SYSKEYDOWN = 0x0104, WM_KEYDOWN = 0x0100)
+                        if ((msgType == 0x0104 || msgType == 0x0100)
+                                && info.vkCode == 0x73 /* VK_F4 */
+                                && (info.flags & 0x20 /* LLKHF_ALTDOWN */) != 0) {
                             HWND fgHwnd = User32.INSTANCE.GetForegroundWindow();
                             HWND appHwnd = AppSystemTray.getCachedAppHwnd();
+                            if (appHwnd == null || !User32.INSTANCE.IsWindow(appHwnd) || !isSameAppWindow(fgHwnd, appHwnd)) {
+                                HWND resolved = resolveAlignCareRootHwnd(fgHwnd);
+                                if (resolved != null) {
+                                    appHwnd = resolved;
+                                }
+                            }
                             if (appHwnd != null && isSameAppWindow(fgHwnd, appHwnd)) {
                                 log.info("[AppWindowCloseInterceptor] User pressed Alt+F4 on AlignCare window. Suppressing close and showing modal.");
                                 notifyCloseRequested();
@@ -222,13 +230,14 @@ public class AppWindowCloseInterceptor {
                 }
 
                 MSG msg = new MSG();
-                while (isRunning && User32.INSTANCE.GetMessage(msg, null, 0, 0) != 0) {
+                while (isRunning && User32.INSTANCE.GetMessage(msg, null, 0, 0) > 0) {
                     User32.INSTANCE.TranslateMessage(msg);
                     User32.INSTANCE.DispatchMessage(msg);
                 }
             } catch (Exception e) {
                 log.warn("[AppWindowCloseInterceptor] Hook loop encountered error: {}", e.getMessage());
             } finally {
+                hookThreadId = 0;
                 stop();
             }
         }, "window-close-hook-thread");
@@ -239,6 +248,12 @@ public class AppWindowCloseInterceptor {
 
     public static synchronized void stop() {
         isRunning = false;
+        int tid = hookThreadId;
+        if (tid != 0) {
+            try {
+                User32.INSTANCE.PostThreadMessage(tid, 0x0012 /* WM_QUIT */, new WPARAM(0), new LPARAM(0));
+            } catch (Exception ignored) {}
+        }
         if (mouseHook != null) {
             try {
                 User32.INSTANCE.UnhookWindowsHookEx(mouseHook);
