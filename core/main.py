@@ -483,7 +483,7 @@ def main():
                 with cam_switch_lock:
                     show_lm = state["show_landmarks"]
                 
-                # 3. Renderer 렌더링 (단일 CAM 뷰 + 관절 포인트 On/Off + 실시간 각도 HUD)
+                # 3. Renderer 렌더링 (단일 CAM 뷰 + 관절 포인트 On/Off, 화면 텍스트/HUD 미표출)
                 output_frame = renderer.render(
                     frame=frame,
                     view_mode=view_mode,
