@@ -229,6 +229,7 @@ def parse_args():
     parser.add_argument("--no-sender", action="store_true", help="백엔드 API 로그 전송 비활성화")
     parser.add_argument("--no-stream", action="store_true", help="Flask MJPEG 스트리밍 비활성화")
     parser.add_argument("--headless", action="store_true", help="OpenCV 자체 창(imshow) 비활성화 (HTML 웹 스트리밍 전용)")
+    parser.add_argument("--self-test", action="store_true", help="PoseLandmarker 다중 포즈 및 트래커 초기화 자가 검증 후 종료")
     return parser.parse_args()
 
 
@@ -247,6 +248,23 @@ def open_camera_device(cam_index: int):
 
 def main():
     args = parse_args()
+    if args.self_test:
+        import numpy as np
+        test_tracker = HybridTracker()
+        test_tracker.process(np.zeros((480, 640, 3), dtype=np.uint8))
+        res = {
+            "ok": True,
+            "multiPose": bool(test_tracker.use_multi_pose),
+            "modelLoaded": test_tracker.pose_landmarker is not None,
+        }
+        test_tracker.close()
+        try:
+            if sys.stdout is not None:
+                print(json.dumps(res, ensure_ascii=False))
+        except Exception:
+            pass
+        sys.exit(0)
+
     tracker = HybridTracker()
     analyzer = PostureAnalyzer()
     renderer = DualViewRenderer()
