@@ -1045,82 +1045,82 @@
                         </div>
 
                         <!-- # 우측 로컬 실시간 상태 패널 (로컬 비전 엔진 메모리 직접 조회, DB/Firebase 토큰 소모 0) -->
-                        <aside id="livePostureSidePanel" class="lg:col-span-4 h-full flex flex-col justify-between gap-3 bg-[#0f1117] border border-zinc-800/80 rounded-xl p-4">
-                            <!-- 1. 현재 판정 상태 -->
-                            <div id="livePanelStatusBox" class="p-3.5 rounded-xl bg-[#13161f] border border-zinc-800/80 transition-colors">
-                                <div class="flex items-center justify-between gap-2 mb-1.5">
-                                    <span class="text-[11px] font-semibold text-zinc-400">현재 판정 상태</span>
-                                    <span id="livePanelStatusBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700/80 whitespace-nowrap">대기</span>
+                        <aside id="livePostureSidePanel" class="lg:col-span-4 h-full min-h-0 flex flex-col justify-between gap-3 bg-[#0f1117] border border-zinc-800/80 rounded-xl p-4 overflow-hidden">
+                            <!-- 1. 현재 판정 상태 (고정 높이/2줄 슬롯으로 줄바꿈 시 레이아웃 밀림 방지) -->
+                            <div id="livePanelStatusBox" class="h-[120px] p-3.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex flex-col justify-between overflow-hidden shrink-0 transition-colors">
+                                <div class="flex items-center justify-between gap-2 shrink-0">
+                                    <span class="text-[11px] font-semibold text-zinc-400 whitespace-nowrap">현재 판정 상태</span>
+                                    <span id="livePanelStatusBadge" class="w-[68px] text-center inline-flex items-center justify-center text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700/80 whitespace-nowrap shrink-0">대기</span>
                                 </div>
-                                <div class="flex items-center gap-2.5 mt-1">
+                                <div class="flex items-center gap-2.5 mt-1 min-w-0">
                                     <div id="livePanelStatusIcon" class="w-8 h-8 rounded-lg bg-zinc-800/80 border border-zinc-700/70 flex items-center justify-center text-zinc-400 text-sm shrink-0">
                                         <i class="fa-solid fa-circle-pause"></i>
                                     </div>
-                                    <div class="min-w-0">
-                                        <p id="livePanelStatusTitle" class="text-sm font-bold text-zinc-100 truncate">측정 대기 중</p>
-                                        <p id="livePanelStatusDesc" class="text-[11px] text-zinc-400 mt-0.5 leading-snug">카메라를 켜면 실시간 자세 분석이 시작됩니다.</p>
+                                    <div class="min-w-0 flex-1">
+                                        <p id="livePanelStatusTitle" class="text-sm font-bold text-zinc-100 truncate block">측정 대기 중</p>
+                                        <p id="livePanelStatusDesc" class="text-[11px] text-zinc-400 mt-0.5 leading-[16px] h-[32px] line-clamp-2 overflow-hidden">카메라를 켜면 실시간 자세 분석이 시작됩니다.</p>
                                     </div>
                                 </div>
                             </div>
 
-                            <!-- 2. 부위별 실시간 상태 (거북목 · 라운드숄더 · 허리굽힘 · 어깨뒤틀림) -->
-                            <div class="flex-1 flex flex-col justify-between gap-2">
-                                <div class="flex items-center justify-between px-0.5">
-                                    <span class="text-[11px] font-semibold text-zinc-400">부위별 실시간 상태</span>
+                            <!-- 2. 부위별 실시간 상태 (거북목 · 라운드숄더 · 허리굽힘 · 어깨뒤틀림 · 센서 각도) -->
+                            <div class="flex-1 min-h-0 flex flex-col justify-between gap-2">
+                                <div class="flex items-center justify-between px-0.5 shrink-0">
+                                    <span class="text-[11px] font-semibold text-zinc-400 whitespace-nowrap">부위별 실시간 상태</span>
                                 </div>
-                                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 flex-1">
-                                    <div id="liveRowTurtleNeck" class="px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors">
+                                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 flex-1 min-h-0 content-between">
+                                    <div id="liveRowTurtleNeck" class="h-[46px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span id="liveDotTurtleNeck" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
                                             <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">거북목</span>
                                         </div>
-                                        <div class="flex items-center gap-2 shrink-0">
-                                            <span id="liveValTurtleNeck" class="text-xs font-mono font-semibold text-zinc-400 tabular-nums">--.-%</span>
-                                            <span id="liveStateTurtleNeck" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap">대기</span>
+                                        <div class="flex items-center gap-1.5 shrink-0">
+                                            <span id="liveValTurtleNeck" class="w-[56px] text-right text-xs font-mono font-semibold text-zinc-400 tabular-nums shrink-0">--.-%</span>
+                                            <span id="liveStateTurtleNeck" class="w-[68px] text-center inline-flex items-center justify-center text-[11px] font-semibold px-1 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap shrink-0">대기</span>
                                         </div>
                                     </div>
 
-                                    <div id="liveRowRoundShoulder" class="px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors">
+                                    <div id="liveRowRoundShoulder" class="h-[46px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span id="liveDotRoundShoulder" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
                                             <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">라운드숄더</span>
                                         </div>
-                                        <div class="flex items-center gap-2 shrink-0">
-                                            <span id="liveValRoundShoulder" class="text-xs font-mono font-semibold text-zinc-400 tabular-nums">--.-%</span>
-                                            <span id="liveStateRoundShoulder" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap">대기</span>
+                                        <div class="flex items-center gap-1.5 shrink-0">
+                                            <span id="liveValRoundShoulder" class="w-[56px] text-right text-xs font-mono font-semibold text-zinc-400 tabular-nums shrink-0">--.-%</span>
+                                            <span id="liveStateRoundShoulder" class="w-[68px] text-center inline-flex items-center justify-center text-[11px] font-semibold px-1 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap shrink-0">대기</span>
                                         </div>
                                     </div>
 
-                                    <div id="liveRowTrunkFlexion" class="px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors">
+                                    <div id="liveRowTrunkFlexion" class="h-[46px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span id="liveDotTrunkFlexion" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
                                             <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">허리굽힘</span>
                                         </div>
-                                        <div class="flex items-center gap-2 shrink-0">
-                                            <span id="liveValTrunkFlexion" class="text-xs font-mono font-semibold text-zinc-400 tabular-nums">--.-%</span>
-                                            <span id="liveStateTrunkFlexion" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap">대기</span>
+                                        <div class="flex items-center gap-1.5 shrink-0">
+                                            <span id="liveValTrunkFlexion" class="w-[56px] text-right text-xs font-mono font-semibold text-zinc-400 tabular-nums shrink-0">--.-%</span>
+                                            <span id="liveStateTrunkFlexion" class="w-[68px] text-center inline-flex items-center justify-center text-[11px] font-semibold px-1 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap shrink-0">대기</span>
                                         </div>
                                     </div>
 
-                                    <div id="liveRowShoulderTilt" class="px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors">
+                                    <div id="liveRowShoulderTilt" class="h-[46px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span id="liveDotShoulderTilt" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
                                             <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">어깨뒤틀림</span>
                                         </div>
-                                        <div class="flex items-center gap-2 shrink-0">
-                                            <span id="liveValShoulderTilt" class="text-xs font-mono font-semibold text-zinc-400 tabular-nums">--.-%</span>
-                                            <span id="liveStateShoulderTilt" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap">대기</span>
+                                        <div class="flex items-center gap-1.5 shrink-0">
+                                            <span id="liveValShoulderTilt" class="w-[56px] text-right text-xs font-mono font-semibold text-zinc-400 tabular-nums shrink-0">--.-%</span>
+                                            <span id="liveStateShoulderTilt" class="w-[68px] text-center inline-flex items-center justify-center text-[11px] font-semibold px-1 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap shrink-0">대기</span>
                                         </div>
                                     </div>
 
-                                    <div id="liveRowSensorAngle" class="px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors">
+                                    <div id="liveRowSensorAngle" class="h-[46px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span id="liveDotSensorAngle" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
                                             <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">센서 각도</span>
                                         </div>
-                                        <div class="flex items-center gap-2 shrink-0">
-                                            <span id="liveValSensorAngle" class="text-xs font-mono font-semibold text-zinc-400 tabular-nums">--.-°</span>
-                                            <span id="liveStateSensorAngle" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap">미연결</span>
+                                        <div class="flex items-center gap-1.5 shrink-0">
+                                            <span id="liveValSensorAngle" class="w-[56px] text-right text-xs font-mono font-semibold text-zinc-400 tabular-nums shrink-0">--.-°</span>
+                                            <span id="liveStateSensorAngle" class="w-[68px] text-center inline-flex items-center justify-center text-[11px] font-semibold px-1 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap shrink-0">미연결</span>
                                         </div>
                                     </div>
                                 </div>
@@ -4517,6 +4517,97 @@
             const desc = document.getElementById('livePanelStatusDesc');
             if (!box || !badge || !icon || !title || !desc) return;
 
+            const rowToneStyles = {
+                bad: {
+                    row: 'bg-rose-950/20 border-rose-500/40',
+                    dot: 'bg-rose-400',
+                    val: 'text-rose-300',
+                    state: 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                },
+                warning: {
+                    row: 'bg-amber-950/20 border-amber-500/40',
+                    dot: 'bg-amber-400',
+                    val: 'text-amber-300',
+                    state: 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                },
+                normal: {
+                    row: 'bg-[#13161f] border-zinc-800/80',
+                    dot: 'bg-emerald-400',
+                    val: 'text-zinc-200',
+                    state: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                },
+                calibrating: {
+                    row: 'bg-blue-950/20 border-blue-500/40',
+                    dot: 'bg-blue-400',
+                    val: 'text-blue-300',
+                    state: 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                },
+                needsCalib: {
+                    row: 'bg-[#13161f] border-zinc-800/80',
+                    dot: 'bg-blue-400',
+                    val: 'text-zinc-200',
+                    state: 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                },
+                idle: {
+                    row: 'bg-[#13161f] border-zinc-800/80',
+                    dot: 'bg-zinc-600',
+                    val: 'text-zinc-400',
+                    state: 'bg-zinc-800/80 text-zinc-400 border-zinc-700/60'
+                }
+            };
+            const applyRowTone = (rowEl, dotEl, valEl, stateEl, tone, valueText, stateText) => {
+                const st = rowToneStyles[tone] || rowToneStyles.idle;
+                rowEl.className = `h-[46px] px-3 rounded-xl border flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors ${st.row}`;
+                dotEl.className = `w-2 h-2 rounded-full shrink-0 ${st.dot}`;
+                valEl.className = `w-[56px] text-right text-xs font-mono font-semibold tabular-nums shrink-0 ${st.val}`;
+                valEl.innerText = valueText;
+                stateEl.className = `w-[68px] text-center inline-flex items-center justify-center text-[11px] font-semibold px-1 py-0.5 rounded-md border whitespace-nowrap shrink-0 ${st.state}`;
+                stateEl.innerText = stateText;
+            };
+
+            const boxToneStyles = {
+                idle: {
+                    box: 'bg-[#13161f] border-zinc-800/80',
+                    badge: 'bg-zinc-800 text-zinc-300 border-zinc-700/80',
+                    icon: 'bg-zinc-800/80 border-zinc-700/70 text-zinc-400'
+                },
+                calibrating: {
+                    box: 'bg-blue-950/25 border-blue-500/40',
+                    badge: 'bg-blue-500/20 text-blue-300 border-blue-500/30',
+                    icon: 'bg-blue-500/20 border-blue-500/30 text-blue-300'
+                },
+                needsCalib: {
+                    box: 'bg-[#13161f] border-zinc-800/80',
+                    badge: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
+                    icon: 'bg-blue-500/15 border-blue-500/25 text-blue-300'
+                },
+                bad: {
+                    box: 'bg-rose-950/25 border-rose-500/40',
+                    badge: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
+                    icon: 'bg-rose-500/20 border-rose-500/30 text-rose-300'
+                },
+                warning: {
+                    box: 'bg-amber-950/25 border-amber-500/40',
+                    badge: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+                    icon: 'bg-amber-500/20 border-amber-500/30 text-amber-300'
+                },
+                normal: {
+                    box: 'bg-emerald-950/25 border-emerald-500/40',
+                    badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+                    icon: 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
+                }
+            };
+            const applyStatusBoxTone = (tone, badgeText, iconHtml, titleText, descText) => {
+                const st = boxToneStyles[tone] || boxToneStyles.idle;
+                box.className = `h-[120px] p-3.5 rounded-xl border flex flex-col justify-between overflow-hidden shrink-0 transition-colors ${st.box}`;
+                badge.className = `w-[68px] text-center inline-flex items-center justify-center text-[11px] font-semibold px-1.5 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${st.badge}`;
+                badge.innerText = badgeText;
+                icon.className = `w-8 h-8 rounded-lg border flex items-center justify-center text-sm shrink-0 ${st.icon}`;
+                icon.innerHTML = iconHtml;
+                title.innerText = titleText;
+                desc.innerText = descText;
+            };
+
             const partMetaList = [
                 { key: 'turtleNeck', label: '거북목', suffix: 'TurtleNeck', signed: true },
                 { key: 'roundShoulder', label: '라운드숄더', suffix: 'RoundShoulder', signed: true },
@@ -4549,13 +4640,9 @@
                 if (!rowEl || !dotEl || !valEl || !stateEl) return;
 
                 const rawVal = canShowMetrics ? latestVisionLiveMetrics[item.key] : null;
-                if (typeof rawVal === 'number' && !isNaN(rawVal) && isFinite(rawVal)) {
-                    valEl.innerText = item.signed
-                        ? `${rawVal >= 0 ? '+' : ''}${rawVal.toFixed(1)}%`
-                        : `${rawVal.toFixed(1)}%`;
-                } else {
-                    valEl.innerText = '--.-%';
-                }
+                const valueText = (typeof rawVal === 'number' && !isNaN(rawVal) && isFinite(rawVal))
+                    ? (item.signed ? `${rawVal >= 0 ? '+' : ''}${rawVal.toFixed(1)}%` : `${rawVal.toFixed(1)}%`)
+                    : '--.-%';
 
                 const bufInfo = canShowMetrics && latestVisionBufferStatus ? latestVisionBufferStatus[item.key] : null;
                 const pState = bufInfo && typeof bufInfo.state === 'string' ? bufInfo.state : (canShowMetrics ? 'NORMAL' : 'IDLE');
@@ -4563,73 +4650,32 @@
 
                 if (pState === 'BAD') {
                     bads.push(item.label);
-                    rowEl.className = 'px-3 py-2.5 rounded-xl bg-rose-950/20 border border-rose-500/40 flex items-center justify-between gap-2 transition-colors';
-                    dotEl.className = 'w-2 h-2 rounded-full bg-rose-400 shrink-0';
-                    valEl.className = 'text-xs font-mono font-semibold text-rose-300 tabular-nums';
-                    stateEl.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/30 whitespace-nowrap';
-                    stateEl.innerText = '불량';
+                    applyRowTone(rowEl, dotEl, valEl, stateEl, 'bad', valueText, '불량');
                 } else if (pState === 'WARNING') {
                     warnings.push(item.label);
                     if (pElapsed > maxWarnElapsed) maxWarnElapsed = pElapsed;
-                    rowEl.className = 'px-3 py-2.5 rounded-xl bg-amber-950/20 border border-amber-500/40 flex items-center justify-between gap-2 transition-colors';
-                    dotEl.className = 'w-2 h-2 rounded-full bg-amber-400 shrink-0';
-                    valEl.className = 'text-xs font-mono font-semibold text-amber-300 tabular-nums';
-                    stateEl.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 whitespace-nowrap';
-                    stateEl.innerText = `주의 ${pElapsed.toFixed(1)}s`;
+                    applyRowTone(rowEl, dotEl, valEl, stateEl, 'warning', valueText, `주의 ${pElapsed.toFixed(1)}s`);
                 } else if (pState === 'NORMAL') {
-                    rowEl.className = 'px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors';
-                    dotEl.className = 'w-2 h-2 rounded-full bg-emerald-400 shrink-0';
-                    valEl.className = 'text-xs font-mono font-semibold text-zinc-200 tabular-nums';
-                    stateEl.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap';
-                    stateEl.innerText = '정상';
+                    applyRowTone(rowEl, dotEl, valEl, stateEl, 'normal', valueText, '정상');
                 } else {
-                    rowEl.className = 'px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors';
-                    dotEl.className = 'w-2 h-2 rounded-full bg-zinc-600 shrink-0';
-                    valEl.className = 'text-xs font-mono font-semibold text-zinc-400 tabular-nums';
-                    stateEl.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap';
-                    stateEl.innerText = '대기';
+                    applyRowTone(rowEl, dotEl, valEl, stateEl, 'idle', valueText, '대기');
                 }
             });
 
             if (!engineActive && !sensorActive) {
-                box.className = 'p-3.5 rounded-xl bg-[#13161f] border border-zinc-800/80 transition-colors';
-                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700/80 whitespace-nowrap';
-                badge.innerText = '대기';
-                icon.className = 'w-8 h-8 rounded-lg bg-zinc-800/80 border border-zinc-700/70 flex items-center justify-center text-zinc-400 text-sm shrink-0';
-                icon.innerHTML = '<i class="fa-solid fa-circle-pause"></i>';
-                title.innerText = '측정 대기 중';
-                desc.innerText = '카메라를 켜면 실시간 자세 분석이 시작됩니다.';
+                applyStatusBoxTone('idle', '대기', '<i class="fa-solid fa-circle-pause"></i>', '측정 대기 중', '카메라를 켜면 실시간 자세 분석이 시작됩니다.');
             } else if (isCalibActive) {
-                box.className = 'p-3.5 rounded-xl bg-blue-950/25 border border-blue-500/40 transition-colors';
-                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 whitespace-nowrap';
-                badge.innerText = '보정 중';
-                icon.className = 'w-8 h-8 rounded-lg bg-blue-500/20 border border-blue-500/30 flex items-center justify-center text-blue-300 text-sm shrink-0';
-                icon.innerHTML = '<i class="fa-solid fa-crosshairs"></i>';
-                title.innerText = '자세 영점 측정 중';
-                desc.innerText = '정면을 보고 바른 자세를 잠시 유지해주세요.';
+                applyStatusBoxTone('calibrating', '보정 중', '<i class="fa-solid fa-crosshairs"></i>', '자세 영점 측정 중', '정면을 보고 바른 자세를 잠시 유지해주세요.');
             } else if ((engineActive && !isVisionCalibrated) || (!engineActive && sensorActive && !isSensorCalibrated)) {
-                box.className = 'p-3.5 rounded-xl bg-[#13161f] border border-zinc-800/80 transition-colors';
-                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 whitespace-nowrap';
-                badge.innerText = '보정 필요';
-                icon.className = 'w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-300 text-sm shrink-0';
-                icon.innerHTML = '<i class="fa-solid fa-sliders"></i>';
-                title.innerText = '영점 설정 대기';
-                desc.innerText = '[자세 영점 맞추기] 버튼을 눌러 기준 자세를 설정해주세요.';
+                applyStatusBoxTone('needsCalib', '보정 필요', '<i class="fa-solid fa-sliders"></i>', '영점 설정 대기', '[자세 영점 맞추기] 버튼을 눌러 기준 자세를 설정해주세요.');
             } else if (engineActive && (isVisionFacingSide || isVisionUserAway || isVisionUndetected || currentStatus === 'UNDETECTED')) {
-                box.className = 'p-3.5 rounded-xl bg-[#13161f] border border-zinc-800/80 transition-colors';
-                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700/80 whitespace-nowrap';
-                badge.innerText = isVisionFacingSide ? '측면' : (isVisionUserAway ? '자리 비움' : '미인식');
-                icon.className = 'w-8 h-8 rounded-lg bg-zinc-800/80 border border-zinc-700/70 flex items-center justify-center text-zinc-400 text-sm shrink-0';
-                icon.innerHTML = '<i class="fa-solid fa-user-slash"></i>';
+                const badgeText = isVisionFacingSide ? '측면' : (isVisionUserAway ? '자리 비움' : '미인식');
                 if (isVisionFacingSide) {
-                    title.innerText = '측면 바라보기 감지';
-                    desc.innerText = '정면을 바라보면 자세 측정을 자동으로 재개합니다.';
+                    applyStatusBoxTone('idle', badgeText, '<i class="fa-solid fa-user-slash"></i>', '측면 바라보기 감지', '정면을 바라보면 자세 측정을 자동으로 재개합니다.');
                 } else if (isVisionUserAway) {
-                    title.innerText = '자리 비움';
-                    desc.innerText = '사용자가 화면에 돌아오면 측정을 재개합니다.';
+                    applyStatusBoxTone('idle', badgeText, '<i class="fa-solid fa-user-slash"></i>', '자리 비움', '사용자가 화면에 돌아오면 측정을 재개합니다.');
                 } else {
-                    title.innerText = '인식 대기';
-                    desc.innerText = '얼굴과 어깨가 카메라 화면 안에 보이도록 맞춰주세요.';
+                    applyStatusBoxTone('idle', badgeText, '<i class="fa-solid fa-user-slash"></i>', '인식 대기', '얼굴과 어깨가 카메라 화면 안에 보이도록 맞춰주세요.');
                 }
             } else if (currentStatus === 'BAD' || bads.length > 0) {
                 const badFallbackMap = {
@@ -4639,29 +4685,11 @@
                     'TURTLE_NECK': '거북목'
                 };
                 const issueText = bads.length > 0 ? bads.slice(0, 2).join(' · ') : (badFallbackMap[currentPostureType] || '거북목');
-                box.className = 'p-3.5 rounded-xl bg-rose-950/25 border border-rose-500/40 transition-colors';
-                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 whitespace-nowrap';
-                badge.innerText = '불량';
-                icon.className = 'w-8 h-8 rounded-lg bg-rose-500/20 border border-rose-500/30 flex items-center justify-center text-rose-300 text-sm shrink-0';
-                icon.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i>';
-                title.innerText = `${issueText} 주의`;
-                desc.innerText = '불량 자세가 지속되고 있습니다. 자세를 바르게 교정해주세요.';
+                applyStatusBoxTone('bad', '불량', '<i class="fa-solid fa-triangle-exclamation"></i>', `${issueText} 주의`, '불량 자세가 지속되고 있습니다. 자세를 바르게 교정해주세요.');
             } else if (warnings.length > 0) {
-                box.className = 'p-3.5 rounded-xl bg-amber-950/25 border border-amber-500/40 transition-colors';
-                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 whitespace-nowrap';
-                badge.innerText = '주의';
-                icon.className = 'w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-300 text-sm shrink-0';
-                icon.innerHTML = '<i class="fa-solid fa-clock"></i>';
-                title.innerText = `${warnings.slice(0, 2).join(' · ')} 감지 중`;
-                desc.innerText = `기준을 벗어난 자세가 감지되었습니다 (${maxWarnElapsed.toFixed(1)}초 경과).`;
+                applyStatusBoxTone('warning', '주의', '<i class="fa-solid fa-clock"></i>', `${warnings.slice(0, 2).join(' · ')} 감지 중`, `기준을 벗어난 자세가 감지되었습니다 (${maxWarnElapsed.toFixed(1)}초 경과).`);
             } else {
-                box.className = 'p-3.5 rounded-xl bg-emerald-950/25 border border-emerald-500/40 transition-colors';
-                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 whitespace-nowrap';
-                badge.innerText = '정상';
-                icon.className = 'w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-300 text-sm shrink-0';
-                icon.innerHTML = '<i class="fa-solid fa-circle-check"></i>';
-                title.innerText = '바른 자세 유지 중';
-                desc.innerText = engineActive ? '모든 부위가 안정적인 기준 범위 내에 있습니다.' : '웨어러블 센서 기준 바른 자세입니다.';
+                applyStatusBoxTone('normal', '정상', '<i class="fa-solid fa-circle-check"></i>', '바른 자세 유지 중', engineActive ? '모든 부위가 안정적인 기준 범위 내에 있습니다.' : '웨어러블 센서 기준 바른 자세입니다.');
             }
 
             // 실시간 센서 각도 행 동기화
@@ -4672,53 +4700,23 @@
             if (sRow && sDot && sVal && sState) {
                 const hasSensorVal = sensorActive && currentSensorAngle !== null && !isNaN(currentSensorAngle) && isFinite(currentSensorAngle);
                 if (!hasSensorVal) {
-                    sRow.className = 'px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors';
-                    sDot.className = 'w-2 h-2 rounded-full bg-zinc-600 shrink-0';
-                    sVal.className = 'text-xs font-mono font-semibold text-zinc-400 tabular-nums';
-                    sVal.innerText = '--.-°';
-                    sState.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 whitespace-nowrap';
-                    sState.innerText = '미연결';
+                    applyRowTone(sRow, sDot, sVal, sState, 'idle', '--.-°', '미연결');
                 } else {
                     const calAngle = isSensorCalibrated ? (currentSensorAngle - zeroOffsetAngle) : currentSensorAngle;
                     const formattedAngle = `${calAngle >= 0 ? '+' : ''}${calAngle.toFixed(1)}°`;
                     if (isCalibrating) {
-                        sRow.className = 'px-3 py-2.5 rounded-xl bg-blue-950/20 border border-blue-500/40 flex items-center justify-between gap-2 transition-colors';
-                        sDot.className = 'w-2 h-2 rounded-full bg-blue-400 shrink-0';
-                        sVal.className = 'text-xs font-mono font-semibold text-blue-300 tabular-nums';
-                        sVal.innerText = formattedAngle;
-                        sState.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30 whitespace-nowrap';
-                        sState.innerText = '보정 중';
+                        applyRowTone(sRow, sDot, sVal, sState, 'calibrating', formattedAngle, '보정 중');
                     } else if (!isSensorCalibrated) {
-                        sRow.className = 'px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors';
-                        sDot.className = 'w-2 h-2 rounded-full bg-blue-400 shrink-0';
-                        sVal.className = 'text-xs font-mono font-semibold text-zinc-200 tabular-nums';
-                        sVal.innerText = formattedAngle;
-                        sState.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30 whitespace-nowrap';
-                        sState.innerText = '보정 필요';
+                        applyRowTone(sRow, sDot, sVal, sState, 'needsCalib', formattedAngle, '보정 필요');
                     } else {
                         const pitchTh = Number(appliedUserConfig && appliedUserConfig.pitchThreshold) || 9.0;
                         const isBent = Math.abs(calAngle) >= pitchTh;
                         if (isBent && isPostureAlertActive) {
-                            sRow.className = 'px-3 py-2.5 rounded-xl bg-rose-950/20 border border-rose-500/40 flex items-center justify-between gap-2 transition-colors';
-                            sDot.className = 'w-2 h-2 rounded-full bg-rose-400 shrink-0';
-                            sVal.className = 'text-xs font-mono font-semibold text-rose-300 tabular-nums';
-                            sVal.innerText = formattedAngle;
-                            sState.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/30 whitespace-nowrap';
-                            sState.innerText = '불량';
+                            applyRowTone(sRow, sDot, sVal, sState, 'bad', formattedAngle, '불량');
                         } else if (isBent) {
-                            sRow.className = 'px-3 py-2.5 rounded-xl bg-amber-950/20 border border-amber-500/40 flex items-center justify-between gap-2 transition-colors';
-                            sDot.className = 'w-2 h-2 rounded-full bg-amber-400 shrink-0';
-                            sVal.className = 'text-xs font-mono font-semibold text-amber-300 tabular-nums';
-                            sVal.innerText = formattedAngle;
-                            sState.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 whitespace-nowrap';
-                            sState.innerText = '주의';
+                            applyRowTone(sRow, sDot, sVal, sState, 'warning', formattedAngle, '주의');
                         } else {
-                            sRow.className = 'px-3 py-2.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 transition-colors';
-                            sDot.className = 'w-2 h-2 rounded-full bg-emerald-400 shrink-0';
-                            sVal.className = 'text-xs font-mono font-semibold text-zinc-200 tabular-nums';
-                            sVal.innerText = formattedAngle;
-                            sState.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap';
-                            sState.innerText = '정상';
+                            applyRowTone(sRow, sDot, sVal, sState, 'normal', formattedAngle, '정상');
                         }
                     }
                 }

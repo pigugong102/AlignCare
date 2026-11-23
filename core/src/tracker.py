@@ -270,6 +270,8 @@ class HybridTracker:
             nose = (float(f_lm1.x * w), float(f_lm1.y * h), float(f_lm1.z * w))
             pt234 = (float(f_lm234.x * w), float(f_lm234.y * h), float(f_lm234.z * w))
             pt454 = (float(f_lm454.x * w), float(f_lm454.y * h), float(f_lm454.z * w))
+            if pt234[0] > pt454[0]:
+                pt234, pt454 = pt454, pt234
             cx = (pt234[0] + pt454[0]) / 2.0
             width = math.hypot(pt234[0] - pt454[0], pt234[1] - pt454[1])
             faces.append({
@@ -876,19 +878,22 @@ class HybridTracker:
                     'is_head_bowed_down': True
                 }
             raw_pt1 = raw_pose_nose
+            half_w = (
+                (self.prev_face_width * 0.5)
+                if (self.prev_face_width is not None and self.prev_face_width > 20.0)
+                else (raw_sh_dist * 0.22)
+            )
             ear_l_lm = pose_lms[self._POSE_LEFT_EAR]
             ear_r_lm = pose_lms[self._POSE_RIGHT_EAR]
-            if self._lm_vis(ear_l_lm) > 0.25 and self._lm_vis(ear_r_lm) > 0.25:
-                raw_pt234 = (float(ear_l_lm.x * w), float(ear_l_lm.y * h), float(ear_l_lm.z * w))
-                raw_pt454 = (float(ear_r_lm.x * w), float(ear_r_lm.y * h), float(ear_r_lm.z * w))
-            else:
-                half_w = (
-                    (self.prev_face_width * 0.5)
-                    if (self.prev_face_width is not None and self.prev_face_width > 20.0)
-                    else (raw_sh_dist * 0.22)
-                )
-                raw_pt234 = (raw_pose_nose[0] - half_w, raw_pose_nose[1], raw_pose_nose[2])
-                raw_pt454 = (raw_pose_nose[0] + half_w, raw_pose_nose[1], raw_pose_nose[2])
+            ear_y = raw_pose_nose[1]
+            if self._lm_vis(ear_l_lm) > 0.50 and self._lm_vis(ear_r_lm) > 0.50:
+                ex1 = float(ear_l_lm.x * w)
+                ex2 = float(ear_r_lm.x * w)
+                if min(ex1, ex2) < raw_pose_nose[0] < max(ex1, ex2) and abs(ex1 - ex2) > half_w * 0.5:
+                    ear_y = (float(ear_l_lm.y * h) + float(ear_r_lm.y * h)) * 0.5
+            # 거울 반전 영상에서 Pose 좌/우 귀 인덱스와 FaceMesh 234/454가 교차 스왑되며 박수 치듯 흔들리는 현상 방지
+            raw_pt234 = (raw_pose_nose[0] - half_w, ear_y, raw_pose_nose[2])
+            raw_pt454 = (raw_pose_nose[0] + half_w, ear_y, raw_pose_nose[2])
         else:
             # 선택된 주 사용자 Pose(코 및 이전 추적 위치)와 가장 일치하는 얼굴 선택
             best_face = None
@@ -910,6 +915,20 @@ class HybridTracker:
             raw_pt1 = best_face['nose']
             raw_pt234 = best_face['pt234']
             raw_pt454 = best_face['pt454']
+            if raw_pt234[0] > raw_pt454[0]:
+                raw_pt234, raw_pt454 = raw_pt454, raw_pt234
+            # 정면 주시 중 가림/노이즈로 양쪽 귀 너비만 급격히 오므라드는 단일 프레임 폭 붕괴 방어
+            if (
+                self.prev_face_width is not None and self.prev_face_width > 20.0
+                and self.prev_sh_dist is not None and self.prev_sh_dist > 20.0
+                and abs((raw_sh_dist / self.prev_sh_dist) - 1.0) < 0.12
+            ):
+                raw_fw = math.hypot(raw_pt234[0] - raw_pt454[0], raw_pt234[1] - raw_pt454[1])
+                face_cx = (raw_pt234[0] + raw_pt454[0]) * 0.5
+                if raw_fw < (self.prev_face_width * 0.72) and abs(raw_pt1[0] - face_cx) <= (self.prev_face_width * 0.15):
+                    min_half = self.prev_face_width * 0.42
+                    raw_pt234 = (face_cx - min_half, raw_pt234[1], raw_pt234[2])
+                    raw_pt454 = (face_cx + min_half, raw_pt454[1], raw_pt454[2])
 
         # 4. [타인 진입 방어] FaceMesh 얼굴과 Pose 상체의 동일 인물 정합성 검증
         face_pose_nose_dist = math.hypot(raw_pt1[0] - raw_pose_nose[0], raw_pt1[1] - raw_pose_nose[1])
@@ -1024,7 +1043,8 @@ class HybridTracker:
                 'neck_z_forward': sm_neck_anchor[2] - sm_pose_nose[2],
             }
         }
-        self.prev_face_width = output['metrics_raw']['curr_face_width']
+        if faces:
+            self.prev_face_width = output['metrics_raw']['curr_face_width']
         self.last_valid_output = output
         self.last_valid_time = curr_time
         return output
