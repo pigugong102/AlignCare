@@ -44,6 +44,7 @@ public class PostureStatsService {
     private final Map<String, Long> lastCloudSyncTimeMap = new ConcurrentHashMap<>();
     private final Map<String, Long> lastDashboardStatsSyncMap = new ConcurrentHashMap<>();
     private final Map<String, CachedCloudStats> cloudDocCache = new ConcurrentHashMap<>();
+    private final Map<String, Optional<PostureStatsResponseDto>> recoveredSameDeviceDeltaCache = new ConcurrentHashMap<>();
     private final Object cloudSyncLock = new Object();
     private static final long CLOUD_SYNC_COOLDOWN_MS = 600_000L; // 10분 쿨다운 (빈번한 쿼터 소진 방지)
     private static final long MIN_FORCE_SYNC_INTERVAL_MS = 30_000L;
@@ -126,7 +127,7 @@ public class PostureStatsService {
 
                 if (cloudData != null) {
                     String myDeviceId = FirebaseFirestoreService.getDeviceId();
-                    PostureStatsResponseDto otherDto = extractOtherDevicesStats(cloudData, myDeviceId, normalizedPeriod, startTime, endTime, localStats);
+                    PostureStatsResponseDto otherDto = extractOtherDevicesStats(cloudData, myDeviceId, targetUserId, normalizedPeriod, startTime, endTime, localStats);
                     if (otherDto != null && otherDto.getTotalCount() != null && otherDto.getTotalCount() > 0L) {
                         response = combineDayStats(otherDto, localStats);
                     } else if (localStats.getTotalCount() == 0L && asLong(cloudData.get("totalCount"), 0L) > 0L) {
@@ -135,13 +136,15 @@ public class PostureStatsService {
                 }
             }
 
-            // Firebase Cloud Firestore에 일별 요약 통계 동기화 (내 로컬 측정치만 3분 쿨다운으로 적재)
+            // Firebase Cloud Firestore에 일별 요약 통계 동기화 (내 로컬 측정치 + 세션 복구 차분만 3분 쿨다운으로 적재)
             if (localStats.getTotalCount() > 0L && firebaseFirestoreService.isFirebaseEnabled()) {
                 long nowMs = System.currentTimeMillis();
                 Long lastStatsSync = lastDashboardStatsSyncMap.get(targetUserId);
                 if (lastStatsSync == null || (nowMs - lastStatsSync) >= 180_000L) {
                     lastDashboardStatsSyncMap.put(targetUserId, nowMs);
-                    firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, localStats);
+                    String todayStr = LocalDate.now().toString();
+                    PostureStatsResponseDto myDeviceStatsToSync = combineWithRecoveredSameDeviceDelta(targetUserId, todayStr, localStats);
+                    firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, myDeviceStatsToSync);
                 }
             }
 
@@ -237,7 +240,7 @@ public class PostureStatsService {
                 cloudIdxMap.put(dStr, dailyList.size() - 1);
             } else {
                 Map<String, Object> existingCloud = dailyList.get(idx);
-                PostureStatsResponseDto otherDto = extractOtherDevicesStats(existingCloud, myDeviceId, "day", dStart, dEnd, localDay);
+                PostureStatsResponseDto otherDto = extractOtherDevicesStats(existingCloud, myDeviceId, targetUserId, "day", dStart, dEnd, localDay);
                 if (otherDto != null && otherDto.getTotalCount() != null && otherDto.getTotalCount() > 0L) {
                     dailyList.set(idx, convertDayDtoToMap(combineDayStats(otherDto, localDay), dStr));
                 } else if (localDay.getTotalCount() > asLong(existingCloud.get("totalCount"), 0L)) {
@@ -398,10 +401,80 @@ public class PostureStatsService {
                 .build();
     }
 
+    // # 동일 기기에서 로컬 DB 유실/교체 후 복원할 수 있는 선행 누적 차분을 세션별로 1회만 고정 산출
+    @SuppressWarnings("unchecked")
+    private PostureStatsResponseDto getSameDeviceRecoveredDelta(Map<String, Object> cloudData,
+                                                                String myDeviceId,
+                                                                String targetUserId,
+                                                                String period,
+                                                                LocalDateTime startTime,
+                                                                LocalDateTime endTime,
+                                                                PostureStatsResponseDto localStats) {
+        if (cloudData == null || targetUserId == null || startTime == null || endTime == null) {
+            return null;
+        }
+        String cacheKey = targetUserId.trim() + "_" + startTime.toLocalDate().toString();
+        Optional<PostureStatsResponseDto> cached = recoveredSameDeviceDeltaCache.get(cacheKey);
+        if (cached != null) {
+            return cached.orElse(null);
+        }
+
+        Object devicesObj = cloudData.get("devices");
+        if (!(devicesObj instanceof Map<?, ?> devMap) || !(devMap.get(myDeviceId) instanceof Map<?, ?> myDevRaw)) {
+            return null;
+        }
+
+        Map<String, Object> myDevMap = (Map<String, Object>) myDevRaw;
+        PostureStatsResponseDto myPrevDto = parseDashboardStatsFromCloud(myDevMap, period, startTime, endTime);
+
+        LocalDateTime lastUpdated = null;
+        Object lastUpdObj = myDevMap.get("lastUpdated");
+        if (lastUpdObj != null) {
+            try {
+                lastUpdated = LocalDateTime.parse(lastUpdObj.toString().trim());
+            } catch (Exception ignored) {}
+        }
+
+        PostureStatsResponseDto baselineLocal;
+        if (lastUpdated != null) {
+            if (!lastUpdated.isAfter(startTime)) {
+                baselineLocal = null;
+            } else {
+                LocalDateTime clampEnd = lastUpdated.isBefore(endTime) ? lastUpdated : endTime;
+                baselineLocal = calculateLocalStats(period, targetUserId, startTime, clampEnd);
+            }
+        } else {
+            baselineLocal = localStats;
+        }
+
+        long myCloudCount = (myPrevDto != null && myPrevDto.getTotalCount() != null) ? myPrevDto.getTotalCount() : 0L;
+        long baseLocalCount = (baselineLocal != null && baselineLocal.getTotalCount() != null) ? baselineLocal.getTotalCount() : 0L;
+        PostureStatsResponseDto deltaDto = null;
+        if (myCloudCount > baseLocalCount) {
+            deltaDto = (baseLocalCount == 0L)
+                    ? myPrevDto
+                    : subtractLocalStatsFromCloud(myPrevDto, baselineLocal);
+        }
+        recoveredSameDeviceDeltaCache.put(cacheKey, Optional.ofNullable(deltaDto));
+        return deltaDto;
+    }
+
+    private PostureStatsResponseDto combineWithRecoveredSameDeviceDelta(String userId, String dateStr, PostureStatsResponseDto localStats) {
+        if (userId == null || dateStr == null || localStats == null) {
+            return localStats;
+        }
+        Optional<PostureStatsResponseDto> cached = recoveredSameDeviceDeltaCache.get(userId.trim() + "_" + dateStr);
+        if (cached != null && cached.isPresent()) {
+            return combineDayStats(cached.get(), localStats);
+        }
+        return localStats;
+    }
+
     // # 클라우드 문서에서 다른 기기들의 데이터만 추출 및 합산
     @SuppressWarnings("unchecked")
     private PostureStatsResponseDto extractOtherDevicesStats(Map<String, Object> cloudData,
                                                             String myDeviceId,
+                                                            String targetUserId,
                                                             String period,
                                                             LocalDateTime startTime,
                                                             LocalDateTime endTime,
@@ -415,14 +488,11 @@ public class PostureStatsService {
                 if (entry.getKey() == null || !(entry.getValue() instanceof Map<?, ?>)) continue;
                 String devId = entry.getKey().toString();
                 if (devId.equals(myDeviceId)) {
-                    // 동일 기기: 로컬 DB가 초기화/부분 유실된 경우 클라우드와의 순수 차분(delta)을 보존하여 이전 누적치 유지
-                    long myLocalCount = localStats != null && localStats.getTotalCount() != null ? localStats.getTotalCount() : 0L;
-                    long myCloudCount = asLong(((Map<?, ?>) entry.getValue()).get("totalCount"), 0L);
-                    if (myCloudCount > myLocalCount) {
-                        PostureStatsResponseDto myPrevDto = parseDashboardStatsFromCloud((Map<String, Object>) entry.getValue(), period, startTime, endTime);
-                        PostureStatsResponseDto deltaDto = (myLocalCount == 0L)
-                                ? myPrevDto
-                                : subtractLocalStatsFromCloud(myPrevDto, localStats);
+                    // 동일 기기: 로컬 DB 초기화 전 클라우드 차분을 세션 내 1회만 고정해 이후 신규 측정 시간이 누적되도록 보장
+                    PostureStatsResponseDto deltaDto = getSameDeviceRecoveredDelta(
+                            cloudData, myDeviceId, targetUserId, period, startTime, endTime, localStats
+                    );
+                    if (deltaDto != null) {
                         otherCombined = combineDayStats(otherCombined, deltaDto);
                     }
                     continue;
@@ -737,9 +807,10 @@ public class PostureStatsService {
             LocalDateTime startTime = today.atStartOfDay();
             LocalDateTime endTime = today.atTime(LocalTime.MAX);
             PostureStatsResponseDto localStats = calculateLocalStats("day", userId.trim(), startTime, endTime);
-            if (localStats != null && localStats.getTotalCount() != null && localStats.getTotalCount() > 0L) {
+            PostureStatsResponseDto myDeviceStatsToSync = combineWithRecoveredSameDeviceDelta(userId.trim(), today.toString(), localStats);
+            if (myDeviceStatsToSync != null && myDeviceStatsToSync.getTotalCount() != null && myDeviceStatsToSync.getTotalCount() > 0L) {
                 lastDashboardStatsSyncMap.put(userId.trim(), System.currentTimeMillis());
-                java.util.concurrent.Future<?> future = firebaseFirestoreService.syncDashboardStats(userId.trim(), today.toString(), "day", localStats);
+                java.util.concurrent.Future<?> future = firebaseFirestoreService.syncDashboardStats(userId.trim(), today.toString(), "day", myDeviceStatsToSync);
                 if (future != null) {
                     try {
                         future.get(3, java.util.concurrent.TimeUnit.SECONDS);
@@ -792,6 +863,7 @@ public class PostureStatsService {
         if (userId != null) {
             String prefix = userId.trim() + "_";
             cloudDocCache.keySet().removeIf(k -> k.startsWith(prefix));
+            recoveredSameDeviceDeltaCache.keySet().removeIf(k -> k.startsWith(prefix));
         }
     }
 

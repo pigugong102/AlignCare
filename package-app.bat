@@ -62,6 +62,14 @@ if errorlevel 1 (
 )
 
 echo [5/5] Cleaning previous release folder and packaging AlignCare.exe...
+if exist "release\AlignCare\data\posture.mv.db" (
+    echo [AlignCare] Backing up latest local database from release\AlignCare\data to data...
+    if not exist "data" mkdir "data"
+    if exist "data\posture.lock.db" del /f /q "data\posture.lock.db" > nul 2>&1
+    if exist "data\posture.trace.db" del /f /q "data\posture.trace.db" > nul 2>&1
+    copy /y "release\AlignCare\data\posture.mv.db" "data\posture.mv.db" > nul
+    if exist "release\AlignCare\data\window-state.properties" copy /y "release\AlignCare\data\window-state.properties" "data\window-state.properties" > nul
+)
 if exist "release\AlignCare" (
     rmdir /s /q "release\AlignCare" > nul 2>&1
     ping 127.0.0.1 -n 2 > nul
@@ -136,6 +144,7 @@ if exist "data" (
     echo [AlignCare] Preserving local database into release\AlignCare\data...
     if not exist "release\AlignCare\data" mkdir "release\AlignCare\data"
     if exist "data\posture.mv.db" copy /y "data\posture.mv.db" "release\AlignCare\data\" > nul
+    if exist "data\window-state.properties" copy /y "data\window-state.properties" "release\AlignCare\data\" > nul
     if exist "release\AlignCare\data\posture.lock.db" del /f /q "release\AlignCare\data\posture.lock.db" > nul 2>&1
     if exist "release\AlignCare\data\posture.trace.db" del /f /q "release\AlignCare\data\posture.trace.db" > nul 2>&1
 )
