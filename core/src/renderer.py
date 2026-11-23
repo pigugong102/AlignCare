@@ -7,15 +7,12 @@ class DualViewRenderer:
     - 단일 CAM 뷰(웹캠 실사 화면) 기본 지원
     - 관절 포인트(스켈레톤 선 및 포인트) On/Off 토글 지원
     - 화면 상단 타이틀 및 HUD 텍스트 오버레이 미표출 (자세 상태 테두리만 유지)
-    - 스마트 오토 센터링 (과도한 크롭 없이 부드러운 가상 팬/최소 오버스캔으로 사용자 중앙 정렬)
+    - 가로 오토 센터링 (줌 인/아웃·세로 이동 없이 고정 배율에서 좌우 팬만 수행)
     """
     def __init__(self):
         self._smooth_cx = None
-        self._smooth_cy = None
-        self._smooth_scale = 1.06
         self._missing_frames = 0
-        self._min_scale = 1.06
-        self._max_scale = 1.28
+        self._fixed_scale = 1.18
 
     def _update_framing(self, w: int, h: int, landmarks_data):
         points = (
@@ -31,42 +28,26 @@ class DualViewRenderer:
             nose_pt = points['pt1']
             neck_pt = points.get('neck_anchor') or points.get('pt2') or nose_pt
             target_cx = 0.65 * float(neck_pt[0]) + 0.35 * float(nose_pt[0])
-            target_cy = 0.80 * (h * 0.5) + 0.20 * float(neck_pt[1])
             self._missing_frames = 0
 
             if was_uninitialized:
                 self._smooth_cx = target_cx
-                self._smooth_cy = target_cy
             else:
                 dx = target_cx - self._smooth_cx
-                dy = target_cy - self._smooth_cy
                 alpha_x = 0.008 if abs(dx) <= 10.0 else 0.06
-                alpha_y = 0.008 if abs(dy) <= 12.0 else 0.04
                 self._smooth_cx += dx * alpha_x
-                self._smooth_cy += dy * alpha_y
         else:
             self._missing_frames += 1
             if was_uninitialized:
                 self._smooth_cx = w * 0.5
-                self._smooth_cy = h * 0.5
             elif self._missing_frames > 45:
                 self._smooth_cx += (w * 0.5 - self._smooth_cx) * 0.04
-                self._smooth_cy += (h * 0.5 - self._smooth_cy) * 0.04
 
-        dist_to_edge_x = max(1.0, min(self._smooth_cx, float(w) - self._smooth_cx))
-        needed_scale = (float(w) * 0.5) / dist_to_edge_x
-        target_scale = max(self._min_scale, min(self._max_scale, needed_scale))
-
-        if was_uninitialized and has_user:
-            self._smooth_scale = target_scale
-        elif abs(target_scale - self._smooth_scale) > 0.005:
-            self._smooth_scale += (target_scale - self._smooth_scale) * 0.04
-
-        scale = self._smooth_scale
+        scale = self._fixed_scale
         crop_w = float(w) / scale
         crop_h = float(h) / scale
         x0 = max(0.0, min(float(w) - crop_w, self._smooth_cx - crop_w * 0.5))
-        y0 = max(0.0, min(float(h) - crop_h, self._smooth_cy - crop_h * 0.5))
+        y0 = (float(h) - crop_h) * 0.5
         return x0, y0, scale
 
     @staticmethod
