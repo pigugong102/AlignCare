@@ -1028,7 +1028,7 @@
                     </div>
 
                     <!-- # 카메라 뷰포트 + 우측 로컬 실시간 자세 상태 패널 -->
-                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
                         <!-- # 카메라 뷰포트 (웹캠 원본 해상도 640x480 4:3 비율 동기화 및 object-cover 적용) -->
                         <div id="videoContainer" style="aspect-ratio: 4 / 3;" class="lg:col-span-8 relative w-full bg-[#0f1117] p-0 rounded-xl overflow-hidden flex items-center justify-center border border-zinc-800 transition-all">
                             <img id="webcamStreamImg" style="object-fit: cover;" class="block w-full h-full object-cover hidden" alt="실시간 카메라 스트림">
@@ -1051,9 +1051,9 @@
                         </div>
 
                         <!-- # 우측 로컬 실시간 상태 패널 (로컬 비전 엔진 메모리 직접 조회, DB/Firebase 토큰 소모 0) -->
-                        <aside id="livePostureSidePanel" class="lg:col-span-4 h-full min-h-0 flex flex-col justify-between gap-3 bg-[#0f1117] border border-zinc-800/80 rounded-xl p-4 overflow-hidden">
+                        <aside id="livePostureSidePanel" class="lg:col-span-4 h-full min-h-0 flex flex-col justify-start gap-2.5 bg-[#0f1117] border border-zinc-800/80 rounded-xl p-3.5 overflow-hidden">
                             <!-- 1. 현재 판정 상태 (고정 높이/2줄 슬롯으로 줄바꿈 시 레이아웃 밀림 방지) -->
-                            <div id="livePanelStatusBox" class="h-[120px] p-3.5 rounded-xl bg-[#13161f] border border-zinc-800/80 flex flex-col justify-between overflow-hidden shrink-0 transition-colors">
+                            <div id="livePanelStatusBox" class="h-[112px] p-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex flex-col justify-between overflow-hidden shrink-0 transition-colors">
                                 <div class="flex items-center justify-between gap-2 shrink-0">
                                     <span class="text-[11px] font-semibold text-zinc-400 whitespace-nowrap">현재 판정 상태</span>
                                     <span id="livePanelStatusBadge" class="w-[68px] text-center inline-flex items-center justify-center text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700/80 whitespace-nowrap shrink-0">대기</span>
@@ -1070,12 +1070,12 @@
                             </div>
 
                             <!-- 2. 부위별 실시간 상태 (거북목 · 라운드숄더 · 허리굽힘 · 어깨뒤틀림 · 센서 각도) -->
-                            <div class="flex-1 min-h-0 flex flex-col justify-between gap-2">
+                            <div class="flex flex-col gap-1.5">
                                 <div class="flex items-center justify-between px-0.5 shrink-0">
                                     <span class="text-[11px] font-semibold text-zinc-400 whitespace-nowrap">부위별 실시간 상태</span>
                                 </div>
-                                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 flex-1 min-h-0 content-between">
-                                    <div id="liveRowTurtleNeck" class="h-[46px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
+                                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1.5 content-start">
+                                    <div id="liveRowTurtleNeck" class="h-[44px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span id="liveDotTurtleNeck" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
                                             <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">거북목</span>
@@ -1086,7 +1086,7 @@
                                         </div>
                                     </div>
 
-                                    <div id="liveRowRoundShoulder" class="h-[46px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
+                                    <div id="liveRowRoundShoulder" class="h-[44px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span id="liveDotRoundShoulder" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
                                             <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">라운드숄더</span>
@@ -1097,7 +1097,7 @@
                                         </div>
                                     </div>
 
-                                    <div id="liveRowTrunkFlexion" class="h-[46px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
+                                    <div id="liveRowTrunkFlexion" class="h-[44px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span id="liveDotTrunkFlexion" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
                                             <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">허리굽힘</span>
@@ -1108,7 +1108,7 @@
                                         </div>
                                     </div>
 
-                                    <div id="liveRowShoulderTilt" class="h-[46px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
+                                    <div id="liveRowShoulderTilt" class="h-[44px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span id="liveDotShoulderTilt" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
                                             <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">어깨뒤틀림</span>
@@ -1119,7 +1119,7 @@
                                         </div>
                                     </div>
 
-                                    <div id="liveRowSensorAngle" class="h-[46px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
+                                    <div id="liveRowSensorAngle" class="h-[44px] px-3 rounded-xl bg-[#13161f] border border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span id="liveDotSensorAngle" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
                                             <span class="text-xs font-semibold text-zinc-200 whitespace-nowrap">센서 각도</span>
@@ -4569,7 +4569,7 @@
             };
             const applyRowTone = (rowEl, dotEl, valEl, stateEl, tone, valueText, stateText) => {
                 const st = rowToneStyles[tone] || rowToneStyles.idle;
-                rowEl.className = `h-[46px] px-3 rounded-xl border flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors ${st.row}`;
+                rowEl.className = `h-[44px] px-3 rounded-xl border flex items-center justify-between gap-2 shrink-0 overflow-hidden transition-colors ${st.row}`;
                 dotEl.className = `w-2 h-2 rounded-full shrink-0 ${st.dot}`;
                 valEl.className = `w-[56px] text-right text-xs font-mono font-semibold tabular-nums shrink-0 ${st.val}`;
                 valEl.innerText = valueText;
@@ -4611,7 +4611,7 @@
             };
             const applyStatusBoxTone = (tone, badgeText, iconHtml, titleText, descText) => {
                 const st = boxToneStyles[tone] || boxToneStyles.idle;
-                box.className = `h-[120px] p-3.5 rounded-xl border flex flex-col justify-between overflow-hidden shrink-0 transition-colors ${st.box}`;
+                box.className = `h-[112px] p-3 rounded-xl border flex flex-col justify-between overflow-hidden shrink-0 transition-colors ${st.box}`;
                 badge.className = `w-[68px] text-center inline-flex items-center justify-center text-[11px] font-semibold px-1.5 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${st.badge}`;
                 badge.innerText = badgeText;
                 icon.className = `w-8 h-8 rounded-lg border flex items-center justify-center text-sm shrink-0 ${st.icon}`;
