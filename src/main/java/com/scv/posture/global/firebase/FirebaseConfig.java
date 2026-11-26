@@ -28,7 +28,7 @@ public class FirebaseConfig {
     @Value("${firebase.enabled:true}")
     private boolean firebaseEnabled;
 
-    @Bean
+    @Bean(destroyMethod = "")
     public Firestore firestore() {
         if (!firebaseEnabled) {
             log.info("[FirebaseConfig] Firebase Cloud integration is explicitly disabled via configuration.");
@@ -36,24 +36,25 @@ public class FirebaseConfig {
         }
 
         try {
-            InputStream serviceAccountStream = resolveServiceAccountStream();
-            if (serviceAccountStream == null) {
-                log.warn("[FirebaseConfig] Firebase 서비스 계정 키 파일('{}')을 찾을 수 없습니다.", configPath);
-                log.info("[FirebaseConfig] Firebase 연동 없이 로컬 데이터베이스(MariaDB / H2) 모드로 안전하게 구동됩니다.");
-                log.info("[FirebaseConfig] Firebase Cloud DB를 사용하려면 프로젝트 루트 또는 resources에 'firebase-service-account.json'을 배치해주세요.");
-                return null;
-            }
-
             if (FirebaseApp.getApps().isEmpty()) {
-                FirebaseOptions.Builder optionsBuilder = FirebaseOptions.builder()
-                        .setCredentials(GoogleCredentials.fromStream(serviceAccountStream));
+                try (InputStream serviceAccountStream = resolveServiceAccountStream()) {
+                    if (serviceAccountStream == null) {
+                        log.warn("[FirebaseConfig] Firebase 서비스 계정 키 파일('{}')을 찾을 수 없습니다.", configPath);
+                        log.info("[FirebaseConfig] Firebase 연동 없이 로컬 데이터베이스(MariaDB / H2) 모드로 안전하게 구동됩니다.");
+                        log.info("[FirebaseConfig] Firebase Cloud DB를 사용하려면 프로젝트 루트 또는 resources에 'firebase-service-account.json'을 배치해주세요.");
+                        return null;
+                    }
 
-                if (projectId != null && !projectId.isBlank()) {
-                    optionsBuilder.setProjectId(projectId.trim());
+                    FirebaseOptions.Builder optionsBuilder = FirebaseOptions.builder()
+                            .setCredentials(GoogleCredentials.fromStream(serviceAccountStream));
+
+                    if (projectId != null && !projectId.isBlank()) {
+                        optionsBuilder.setProjectId(projectId.trim());
+                    }
+
+                    FirebaseApp.initializeApp(optionsBuilder.build());
+                    log.info("[FirebaseConfig] FirebaseApp successfully initialized.");
                 }
-
-                FirebaseApp.initializeApp(optionsBuilder.build());
-                log.info("[FirebaseConfig] FirebaseApp successfully initialized.");
             }
 
             Firestore firestore = FirestoreClient.getFirestore();

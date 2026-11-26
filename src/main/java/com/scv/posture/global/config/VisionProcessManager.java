@@ -59,110 +59,117 @@ public class VisionProcessManager {
     }
 
     public static boolean isStreamPortListening() {
-        try (Socket socket = new Socket("127.0.0.1", 28080)) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new java.net.InetSocketAddress("127.0.0.1", 28080), 200);
             return true;
         } catch (Exception ignored) {
             return false;
         }
     }
 
-    public synchronized boolean startVisionProcess() {
+    public boolean startVisionProcess() {
         return startVisionProcess(null);
     }
 
-    public synchronized boolean startVisionProcess(Integer requestedCameraIndex) {
-        int targetCam = (requestedCameraIndex != null && requestedCameraIndex >= 0)
-                ? requestedCameraIndex
-                : this.activeCameraIndex;
-        this.activeCameraIndex = targetCam;
+    public boolean startVisionProcess(Integer requestedCameraIndex) {
+        synchronized (VisionProcessManager.class) {
+            int targetCam = (requestedCameraIndex != null && requestedCameraIndex >= 0)
+                    ? requestedCameraIndex
+                    : this.activeCameraIndex;
+            this.activeCameraIndex = targetCam;
 
-        // 1. 이미 28080 스트리밍 포트가 열려 있다면 선택된 카메라 인덱스로 즉시 전환 명령 전달
-        if (isStreamPortListening()) {
-            log.info("[VisionProcessManager] Video stream server is already listening on port 28080. Switching to camera #{}.", targetCam);
-            if (requestedCameraIndex != null) {
-                requestRunningStreamCameraSwitch(targetCam);
+            // 1. 이미 28080 스트리밍 포트가 열려 있다면 선택된 카메라 인덱스로 즉시 전환 명령 전달
+            if (isStreamPortListening()) {
+                log.info("[VisionProcessManager] Video stream server is already listening on port 28080. Switching to camera #{}.", targetCam);
+                if (requestedCameraIndex != null) {
+                    requestRunningStreamCameraSwitch(targetCam);
+                }
+                return true;
             }
-            return true;
-        }
 
-        // 2. 이미 백엔드가 관리 중인 비전 프로세스가 살아있다면
-        if (visionProcess != null && visionProcess.isAlive()) {
-            log.info("[VisionProcessManager] Vision process is already running (PID: {}).", visionProcess.pid());
-            if (requestedCameraIndex != null) {
-                new Thread(() -> {
-                    for (int i = 0; i < 15; i++) {
-                        try {
-                            Thread.sleep(300);
-                        } catch (InterruptedException ignored) {}
-                        if (isStreamPortListening()) {
-                            requestRunningStreamCameraSwitch(targetCam);
-                            break;
+            // 2. 이미 백엔드가 관리 중인 비전 프로세스가 살아있다면
+            if (visionProcess != null && visionProcess.isAlive()) {
+                log.info("[VisionProcessManager] Vision process is already running (PID: {}).", visionProcess.pid());
+                if (requestedCameraIndex != null) {
+                    new Thread(() -> {
+                        for (int i = 0; i < 15; i++) {
+                            try {
+                                Thread.sleep(300);
+                            } catch (InterruptedException ie) {
+                                Thread.currentThread().interrupt();
+                                break;
+                            }
+                            if (isStreamPortListening()) {
+                                requestRunningStreamCameraSwitch(targetCam);
+                                break;
+                            }
                         }
-                    }
-                }, "vision-cam-switch-waiter").start();
-            }
-            return true;
-        }
-
-        try {
-            List<String> command = resolveVisionCommand(serverPort, targetCam);
-            if (command == null || command.isEmpty()) {
-                log.warn("[VisionProcessManager] No Python or scv-core executable found. Cannot start vision process.");
-                return false;
+                    }, "vision-cam-switch-waiter").start();
+                }
+                return true;
             }
 
-            log.info("[VisionProcessManager] Starting vision AI engine (camera #{}) with command: {}", targetCam, command);
-            ProcessBuilder pb = new ProcessBuilder(command);
+            try {
+                List<String> command = resolveVisionCommand(serverPort, targetCam);
+                if (command == null || command.isEmpty()) {
+                    log.warn("[VisionProcessManager] No Python or scv-core executable found. Cannot start vision process.");
+                    return false;
+                }
 
-            // 작업 디렉토리 설정 (core 폴더가 존재하면 core/ 내부로 설정)
-            File coreDir = resolveCoreDirectory();
-            if (coreDir != null && coreDir.isDirectory()) {
-                pb.directory(coreDir);
-            }
+                log.info("[VisionProcessManager] Starting vision AI engine (camera #{}) with command: {}", targetCam, command);
+                ProcessBuilder pb = new ProcessBuilder(command);
 
-            pb.redirectErrorStream(true);
-            pb.redirectOutput(ProcessBuilder.Redirect.DISCARD); // 콘솔 버퍼 블로킹 방지
+                // 작업 디렉토리 설정 (core 폴더가 존재하면 core/ 내부로 설정)
+                File coreDir = resolveCoreDirectory();
+                if (coreDir != null && coreDir.isDirectory()) {
+                    pb.directory(coreDir);
+                }
 
-            visionProcess = pb.start();
-            log.info("[VisionProcessManager] Vision AI process started (PID: {}) on port {}, camera #{}",
-                    visionProcess.pid(), serverPort, targetCam);
+                pb.redirectErrorStream(true);
+                pb.redirectOutput(ProcessBuilder.Redirect.DISCARD); // 콘솔 버퍼 블로킹 방지
 
-            // 만약 scv-core.exe 단독 실행파일이 DLL 누락 등으로 시작 직후(1.2초 이내) 비정상 종료된 경우 Python 스크립트 폴백 시도
-            if (command.get(0).toLowerCase().endsWith("scv-core.exe")) {
-                if (visionProcess.waitFor(1200, TimeUnit.MILLISECONDS) && !visionProcess.isAlive()) {
-                    int crashCode = visionProcess.exitValue();
-                    log.warn("[VisionProcessManager] scv-core.exe exited immediately (code={}). Attempting Python script fallback...", crashCode);
-                    List<String> pyFallbackCmd = resolvePythonVisionCommand(serverPort, targetCam);
-                    if (pyFallbackCmd != null && !pyFallbackCmd.isEmpty()) {
-                        ProcessBuilder pyPb = new ProcessBuilder(pyFallbackCmd);
-                        if (coreDir != null && coreDir.isDirectory()) {
-                            pyPb.directory(coreDir);
+                visionProcess = pb.start();
+                log.info("[VisionProcessManager] Vision AI process started (PID: {}) on port {}, camera #{}",
+                        visionProcess.pid(), serverPort, targetCam);
+
+                // 만약 scv-core.exe 단독 실행파일이 DLL 누락 등으로 시작 직후(1.2초 이내) 비정상 종료된 경우 Python 스크립트 폴백 시도
+                if (command.get(0).toLowerCase().endsWith("scv-core.exe")) {
+                    if (visionProcess.waitFor(1200, TimeUnit.MILLISECONDS) && !visionProcess.isAlive()) {
+                        int crashCode = visionProcess.exitValue();
+                        log.warn("[VisionProcessManager] scv-core.exe exited immediately (code={}). Attempting Python script fallback...", crashCode);
+                        List<String> pyFallbackCmd = resolvePythonVisionCommand(serverPort, targetCam);
+                        if (pyFallbackCmd != null && !pyFallbackCmd.isEmpty()) {
+                            ProcessBuilder pyPb = new ProcessBuilder(pyFallbackCmd);
+                            if (coreDir != null && coreDir.isDirectory()) {
+                                pyPb.directory(coreDir);
+                            }
+                            pyPb.redirectErrorStream(true);
+                            pyPb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+                            visionProcess = pyPb.start();
+                            log.info("[VisionProcessManager] Fallback Python Vision AI process started (PID: {}): {}",
+                                    visionProcess.pid(), pyFallbackCmd);
                         }
-                        pyPb.redirectErrorStream(true);
-                        pyPb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-                        visionProcess = pyPb.start();
-                        log.info("[VisionProcessManager] Fallback Python Vision AI process started (PID: {}): {}",
-                                visionProcess.pid(), pyFallbackCmd);
                     }
                 }
+
+                // 프로세스 비정상 종료 모니터링
+                visionProcess.onExit().thenAccept(proc -> {
+                    int exitCode = proc.exitValue();
+                    log.info("[VisionProcessManager] Vision AI process terminated with exit code: {}", exitCode);
+                });
+
+                return true;
+            } catch (Exception e) {
+                log.warn("[VisionProcessManager] Failed to start vision process: {}", e.getMessage());
+                return false;
             }
-
-            // 프로세스 비정상 종료 모니터링
-            visionProcess.onExit().thenAccept(proc -> {
-                int exitCode = proc.exitValue();
-                log.info("[VisionProcessManager] Vision AI process terminated with exit code: {}", exitCode);
-            });
-
-            return true;
-        } catch (Exception e) {
-            log.warn("[VisionProcessManager] Failed to start vision process: {}", e.getMessage());
-            return false;
         }
     }
 
     private void requestRunningStreamCameraSwitch(int cameraIndex) {
+        HttpURLConnection conn = null;
         try {
-            HttpURLConnection conn = (HttpURLConnection) URI.create("http://127.0.0.1:28080/api/control").toURL().openConnection();
+            conn = (HttpURLConnection) URI.create("http://127.0.0.1:28080/api/control").toURL().openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(1000);
             conn.setReadTimeout(2000);
@@ -173,9 +180,12 @@ public class VisionProcessManager {
                 os.write(json.getBytes(StandardCharsets.UTF_8));
             }
             conn.getResponseCode();
-            conn.disconnect();
         } catch (Exception e) {
             log.debug("[VisionProcessManager] Could not switch camera on active stream: {}", e.getMessage());
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
         }
     }
 
@@ -185,18 +195,22 @@ public class VisionProcessManager {
     public String getAvailableCamerasJson() {
         // 1. 스트리밍 서버(28080)가 이미 실행 중이면 즉시 HTTP 조회
         if (isStreamPortListening()) {
+            HttpURLConnection conn = null;
             try {
-                HttpURLConnection conn = (HttpURLConnection) URI.create("http://127.0.0.1:28080/api/cameras").toURL().openConnection();
+                conn = (HttpURLConnection) URI.create("http://127.0.0.1:28080/api/cameras").toURL().openConnection();
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(800);
                 conn.setReadTimeout(2000);
                 if (conn.getResponseCode() == 200) {
-                    byte[] bytes = conn.getInputStream().readAllBytes();
-                    conn.disconnect();
-                    return new String(bytes, StandardCharsets.UTF_8);
+                    try (java.io.InputStream is = conn.getInputStream()) {
+                        return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+                    }
                 }
-                conn.disconnect();
             } catch (Exception ignored) {
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
             }
         }
 
@@ -219,7 +233,10 @@ public class VisionProcessManager {
                 pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
 
                 Process p = pb.start();
-                p.waitFor(15000, TimeUnit.MILLISECONDS);
+                boolean finished = p.waitFor(15000, TimeUnit.MILLISECONDS);
+                if (!finished) {
+                    p.destroyForcibly();
+                }
 
                 if (tempOut.isFile() && tempOut.length() > 0) {
                     String json = Files.readString(tempOut.toPath(), StandardCharsets.UTF_8).trim();
@@ -248,17 +265,31 @@ public class VisionProcessManager {
     }
 
     private String detectWindowsCamerasViaPowerShell() {
+        Process p = null;
         try {
             String psScript = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
                     + "$cams = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | "
                     + "Where-Object { ($_.PNPClass -eq 'Camera' -or $_.PNPClass -eq 'Image') -and $_.Status -eq 'OK' }); "
                     + "$idx = 0; $list = foreach ($c in $cams) { @{ index = $idx; name = [string]$c.Name }; $idx++ }; "
                     + "@{ cameras = @($list) } | ConvertTo-Json -Compress";
-            Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", psScript)
+            p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", psScript)
                     .redirectErrorStream(true)
                     .start();
-            byte[] outBytes = p.getInputStream().readAllBytes();
-            if (p.waitFor(6000, TimeUnit.MILLISECONDS) && outBytes.length > 0) {
+            final Process procRef = p;
+            java.util.concurrent.CompletableFuture<byte[]> reader = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try (java.io.InputStream is = procRef.getInputStream()) {
+                    return is.readAllBytes();
+                } catch (Exception e) {
+                    return new byte[0];
+                }
+            });
+            boolean finished = p.waitFor(6000, TimeUnit.MILLISECONDS);
+            if (!finished) {
+                p.destroyForcibly();
+                return null;
+            }
+            byte[] outBytes = reader.get(1500, TimeUnit.MILLISECONDS);
+            if (outBytes != null && outBytes.length > 0) {
                 String out = new String(outBytes, StandardCharsets.UTF_8).trim();
                 int idx = out.indexOf("{\"cameras\"");
                 if (idx >= 0) {
@@ -266,6 +297,9 @@ public class VisionProcessManager {
                 }
             }
         } catch (Exception e) {
+            if (p != null && p.isAlive()) {
+                p.destroyForcibly();
+            }
             log.debug("[VisionProcessManager] PowerShell PnP camera fallback failed: {}", e.getMessage());
         }
         return null;
@@ -294,10 +328,11 @@ public class VisionProcessManager {
             try {
                 String os = System.getProperty("os.name", "").toLowerCase();
                 if (os.contains("win")) {
-                    new ProcessBuilder("taskkill", "/f", "/im", "scv-core.exe")
+                    Process tk = new ProcessBuilder("taskkill", "/f", "/im", "scv-core.exe")
                             .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                             .redirectError(ProcessBuilder.Redirect.DISCARD)
                             .start();
+                    tk.waitFor(1500, TimeUnit.MILLISECONDS);
                     cleanupPort(28080);
                 }
             } catch (Exception ignored) {}
@@ -586,7 +621,7 @@ public class VisionProcessManager {
                 }
 
                 // 일반 시스템 Python 또는 콘다 환경 검증: 가벼운 import 검증 (타임아웃 10초)
-                Process checkLibs = new ProcessBuilder(candidate, "-c", "import mediapipe, cv2, flask; sys.exit(0)")
+                Process checkLibs = new ProcessBuilder(candidate, "-c", "import sys, mediapipe, cv2, flask; sys.exit(0)")
                         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                         .redirectError(ProcessBuilder.Redirect.DISCARD)
                         .start();

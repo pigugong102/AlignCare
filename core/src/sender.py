@@ -1,3 +1,4 @@
+import math
 import time
 import threading
 import requests
@@ -116,15 +117,26 @@ class PostureLogSender:
                 if mapped:
                     posture_types_str = ",".join(mapped)
 
+        safe_sensor_angle = 0.0
+        if sensor_angle is not None:
+            try:
+                val = float(sensor_angle)
+                if math.isfinite(val):
+                    safe_sensor_angle = round(max(-180.0, min(180.0, val)), 2)
+            except (ValueError, TypeError):
+                safe_sensor_angle = 0.0
+
+        clean_user_id = str(self.user_id).strip() if (self.user_id is not None and str(self.user_id).strip()) else None
+
         payload = {
             "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
             "visionAngle": round(vision_angle, 2),
-            "sensorAngle": round(float(sensor_angle), 2) if sensor_angle is not None else 0.0,
+            "sensorAngle": safe_sensor_angle,
             "postureStatus": posture_status,
             "postureTypes": posture_types_str,
             "vibrationTriggered": vibration_triggered,
             "vibrationLevel": vibration_level,
-            "userId": str(self.user_id).strip() if (self.user_id and str(self.user_id).strip()) else "user1"
+            "userId": clean_user_id
         }
 
         with self.lock:
@@ -156,7 +168,7 @@ class PostureLogSender:
         self._running = False
         self._wake_event.set()
         if self.worker_thread is not None and self.worker_thread.is_alive():
-            self.worker_thread.join(timeout=0.3)
+            self.worker_thread.join(timeout=1.0)
         try:
             self._session.close()
         except Exception:

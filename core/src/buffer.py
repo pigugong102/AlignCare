@@ -153,22 +153,34 @@ class PostureStateBuffer:
 
     def __init__(self, config: Optional[PostureConfig] = None, buffer_duration: float = 3.0):
         self.config: PostureConfig = config if config is not None else PostureConfig(buffer_duration=buffer_duration)
-        self.buffer_duration: float = self.config.buffer_duration
+        if config is None:
+            self.config.set_buffer_duration(buffer_duration)
         
         # 각 지표별 시작 시각, 누적 시간, 상태 버퍼 ('NORMAL' 초기화)
         self.timers: Dict[str, Optional[float]] = {m: None for m in self.METRICS}
         self.elapsed: Dict[str, float] = {m: 0.0 for m in self.METRICS}
         self.states: Dict[str, str] = {m: 'NORMAL' for m in self.METRICS}
-        # BAD 상태에서 화면 밖(UNDETECTED)으로 나갔다 돌아왔을 때 WARNING으로 강등되지 않도록 보존하는 플래그
-        self.was_bad_before_undetected: bool = False
+        # BAD 상태에서 화면 밖(UNDETECTED)으로 나갔다 돌아왔을 때 WARNING으로 강등되지 않도록 지표별로 보존하는 맵
+        self._was_bad_before_undetected: Dict[str, bool] = {m: False for m in self.METRICS}
         # 몸통까지 완전히 사라진 시점 타임스탬프 및 5초 경과 자리비움(Away) 확정 플래그
         self.body_absent_since: Optional[float] = None
         self.is_user_away: bool = False
 
+    @property
+    def buffer_duration(self) -> float:
+        return self.config.buffer_duration
+
+    @buffer_duration.setter
+    def buffer_duration(self, seconds: float) -> None:
+        self.config.set_buffer_duration(seconds)
+
+    @property
+    def was_bad_before_undetected(self) -> bool:
+        return any(self._was_bad_before_undetected.values())
+
     def set_buffer_duration(self, seconds: float) -> None:
         """버퍼 지속 시간 설정 (1.0 ~ 60.0초)"""
         self.config.set_buffer_duration(seconds)
-        self.buffer_duration = self.config.buffer_duration
 
     def reset(self) -> None:
         """모든 지표의 타이머 및 상태를 초기 정상 상태('NORMAL')로 완전 리셋"""
@@ -176,7 +188,7 @@ class PostureStateBuffer:
             self.timers[m] = None
             self.elapsed[m] = 0.0
             self.states[m] = 'NORMAL'
-        self.was_bad_before_undetected = False
+            self._was_bad_before_undetected[m] = False
         self.body_absent_since = None
         self.is_user_away = False
 
@@ -191,8 +203,9 @@ class PostureStateBuffer:
         """
         now = time.time() if curr_time is None else curr_time
 
-        if any(self.states[m] == 'BAD' for m in self.METRICS):
-            self.was_bad_before_undetected = True
+        for m in self.METRICS:
+            if self.states[m] == 'BAD':
+                self._was_bad_before_undetected[m] = True
 
         if is_body_present:
             # 몸통(어깨)이 여전히 카메라에 잡혀 있으면 자리비움이 아님 -> 자리비움 타이머 리셋 및 BAD 유지
@@ -209,7 +222,7 @@ class PostureStateBuffer:
                     self.timers[m] = None
                     self.elapsed[m] = 0.0
                     self.states[m] = 'NORMAL'
-                self.was_bad_before_undetected = False
+                    self._was_bad_before_undetected[m] = False
                 self.is_user_away = True
                 return True
 
@@ -256,16 +269,12 @@ class PostureStateBuffer:
         results: Dict[str, Dict[str, Union[str, float]]] = {}
         duration_threshold = self.buffer_duration
 
-        # 화면 복귀 시 모든 지표가 정상이면 이전 BAD 보존 플래그 해제
-        if len(active_set) == 0:
-            self.was_bad_before_undetected = False
-
         for metric in self.METRICS:
             is_active = metric in active_set
 
             if is_active:
                 # 불량 자세 감지됨
-                if self.states[metric] == 'BAD' or self.was_bad_before_undetected:
+                if self.states[metric] == 'BAD' or self._was_bad_before_undetected.get(metric, False):
                     # 이전에 이미 BAD 상태였다가 화면 밖으로 나갔다 돌아왔는데 여전히 불량 자세인 경우 -> 즉시 BAD 유지
                     if self.timers[metric] is None:
                         self.elapsed[metric] = max(self.elapsed[metric], duration_threshold)
@@ -292,16 +301,14 @@ class PostureStateBuffer:
                 self.elapsed[metric] = 0.0
                 self.states[metric] = 'NORMAL'
 
+            self._was_bad_before_undetected[metric] = False
+
             results[metric] = {
                 'state': self.states[metric],
                 'elapsed': round(self.elapsed[metric], 2),
                 'display_name': self.DISPLAY_NAMES.get(metric, metric),
                 'code': self.CODE_NAMES.get(metric, metric)
             }
-
-        # 복귀 첫 프레임에서 활성 불량 지표들을 BAD로 복원 완료했으면 플래그 정리
-        if self.was_bad_before_undetected and len(active_set) > 0:
-            self.was_bad_before_undetected = False
 
         # 구 키 하위 호환 매핑
         results['screen_close'] = results['trunk_flexion']

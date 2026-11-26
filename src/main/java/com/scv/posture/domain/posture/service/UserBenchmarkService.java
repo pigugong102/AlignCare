@@ -33,9 +33,12 @@ public class UserBenchmarkService {
             this.timestamp = timestamp;
         }
     }
-    private final Map<String, CachedBenchmark> benchmarkCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, CachedBenchmark> benchmarkCache = new java.util.concurrent.ConcurrentHashMap<>();
 
-    @Transactional(readOnly = true)
+    public static void clearBenchmarkCache() {
+        benchmarkCache.clear();
+    }
+
     public UserBenchmarkResponseDto getBenchmarkStats(String period, String userId) {
         String normalizedPeriod = (period == null || period.isBlank()) ? "day" : period.trim().toLowerCase();
         if (!List.of("day", "week", "month").contains(normalizedPeriod)) {
@@ -43,7 +46,8 @@ public class UserBenchmarkService {
         }
         String currentUserId = (userId != null && !userId.isBlank()) ? userId.trim() : authService.getActiveUserId();
 
-        String cacheKey = currentUserId + "_" + normalizedPeriod;
+        String todayStr = LocalDate.now().toString();
+        String cacheKey = currentUserId + "_" + normalizedPeriod + "_" + todayStr;
         long now = System.currentTimeMillis();
         CachedBenchmark cached = benchmarkCache.get(cacheKey);
         if (cached != null && (now - cached.timestamp) < 180_000L) { // 3분 캐시
@@ -81,7 +85,6 @@ public class UserBenchmarkService {
 
         // 2. 각 사용자별 통계 집계 (로컬 연산 + 클라우드 요약 결합)
         List<UserTempStats> tempStatsList = new ArrayList<>();
-        String todayStr = LocalDate.now().toString();
 
         for (Map.Entry<String, String> entry : userNames.entrySet()) {
             String uid = entry.getKey();
@@ -156,7 +159,7 @@ public class UserBenchmarkService {
         for (int i = 0; i < totalUsers; i++) {
             UserTempStats st = tempStatsList.get(i);
             int rank = i + 1;
-            double percentile = Math.max(1.0, Math.round((rank * 100.0 / totalUsers) * 10.0) / 10.0);
+            double percentile = Math.max(0.1, Math.round((rank * 100.0 / totalUsers) * 10.0) / 10.0);
             String percentileText = String.format("상위 %.1f%%", percentile);
 
             if (st.userId.equalsIgnoreCase(currentUserId)) {
@@ -208,7 +211,7 @@ public class UserBenchmarkService {
         }
 
         double rateDiff = Math.round((myStatsObj.goodPostureRate - avgRate) * 10.0) / 10.0;
-        double topPercentile = Math.round((myRank * 100.0 / totalUsers) * 10.0) / 10.0;
+        double topPercentile = Math.max(0.1, Math.round((myRank * 100.0 / totalUsers) * 10.0) / 10.0);
         String myGrade = calculateGrade(myStatsObj.goodPostureRate);
 
         // 6. 레이더 차트 5대 지표 점수 (0 ~ 100점)
@@ -308,10 +311,11 @@ public class UserBenchmarkService {
 
     private Map<String, Double> computeRadarScores(double goodRate, Map<String, Double> badParts, long seconds) {
         Map<String, Double> map = new LinkedHashMap<>();
-        double tNeck = badParts.getOrDefault("turtleNeck", 0.0);
-        double trunk = badParts.getOrDefault("trunkFlexion", 0.0);
-        double shoulder = badParts.getOrDefault("roundShoulder", 0.0)
-                + (badParts.getOrDefault("leftShoulder", 0.0) + badParts.getOrDefault("rightShoulder", 0.0)) * 0.5;
+        double overallBadRatio = Math.max(0.0, Math.min(1.0, (100.0 - goodRate) / 100.0));
+        double tNeck = badParts.getOrDefault("turtleNeck", 0.0) * overallBadRatio;
+        double trunk = badParts.getOrDefault("trunkFlexion", 0.0) * overallBadRatio;
+        double shoulder = (badParts.getOrDefault("roundShoulder", 0.0)
+                + (badParts.getOrDefault("leftShoulder", 0.0) + badParts.getOrDefault("rightShoulder", 0.0)) * 0.5) * overallBadRatio;
 
         // 1. 바른 자세 유지율 (0 ~ 100)
         map.put("goodRate", Math.round(Math.min(100.0, Math.max(0.0, goodRate)) * 10.0) / 10.0);
@@ -364,7 +368,7 @@ public class UserBenchmarkService {
     public static String maskName(String name) {
         if (name == null || name.isBlank()) return "***";
         String s = name.trim();
-        if (s.contains("코호트") || s.contains("표준") || s.contains("평균")) {
+        if (s.contains("코호트") || s.contains("표준") || s.contains("평균") || s.contains("우수 회원")) {
             return s;
         }
         if (s.length() <= 1) return s + "*";
@@ -374,7 +378,7 @@ public class UserBenchmarkService {
 
     private String generateCoachingMessage(String name, int rank, int total, double rateDiff, String weakness, String grade) {
         StringBuilder sb = new StringBuilder();
-        double pct = Math.max(1.0, Math.round((rank * 100.0 / total) * 10.0) / 10.0);
+        double pct = Math.max(0.1, Math.round((rank * 100.0 / total) * 10.0) / 10.0);
         sb.append(maskName(name)).append(" 님은 전체 누적 측정 기준 ");
         sb.append("현재 상위 ").append(String.format("%.1f", pct)).append("%(").append(grade).append("등급)에 위치해 있습니다. ");
 

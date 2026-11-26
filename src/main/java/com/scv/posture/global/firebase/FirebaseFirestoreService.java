@@ -99,9 +99,26 @@ public class FirebaseFirestoreService {
         return status;
     }
 
+    private boolean isValidDocId(String docId) {
+        return docId != null && !docId.isBlank() && !docId.contains("/");
+    }
+
+    private boolean isValidUserDoc(Map<String, Object> data) {
+        if (data == null) return false;
+        return hasNonBlankField(data, "email")
+                || hasNonBlankField(data, "name")
+                || hasNonBlankField(data, "password")
+                || hasNonBlankField(data, "firebaseUid");
+    }
+
+    private boolean hasNonBlankField(Map<String, Object> data, String key) {
+        Object val = data.get(key);
+        return val != null && !val.toString().isBlank();
+    }
+
     // # 사용자 프로필 Firestore 비동기 동기화
     public void syncUser(User user) {
-        if (!isFirebaseEnabled() || user == null) return;
+        if (!isFirebaseEnabled() || user == null || !isValidDocId(user.getUserId())) return;
 
         asyncExecutor.submit(() -> {
             try {
@@ -126,10 +143,14 @@ public class FirebaseFirestoreService {
         try {
             String target = userIdOrEmail.trim();
 
-            // 1. Document ID(userId)로 직접 조회 (대소문자 정확히 일치)
-            DocumentSnapshot doc = firestore.collection("users").document(target).get().get();
-            if (doc.exists() && doc.getData() != null) {
-                return Optional.of(doc.getData());
+            // 1. Document ID(userId)로 직접 조회 (대소문자 정확히 일치, '/' 포함 경로 거부)
+            if (isValidDocId(target)) {
+                DocumentSnapshot doc = firestore.collection("users").document(target).get().get();
+                if (doc.exists() && isValidUserDoc(doc.getData())) {
+                    Map<String, Object> result = new HashMap<>(doc.getData());
+                    result.putIfAbsent("userId", doc.getId());
+                    return Optional.of(result);
+                }
             }
 
             // 2. email 필드로 쿼리 조회 (대소문자 정확히 일치)
@@ -137,8 +158,13 @@ public class FirebaseFirestoreService {
                     .whereEqualTo("email", target)
                     .limit(1)
                     .get().get();
-            if (!query.isEmpty() && query.getDocuments().get(0).getData() != null) {
-                return Optional.of(query.getDocuments().get(0).getData());
+            if (!query.isEmpty()) {
+                QueryDocumentSnapshot doc = query.getDocuments().get(0);
+                if (isValidUserDoc(doc.getData())) {
+                    Map<String, Object> result = new HashMap<>(doc.getData());
+                    result.putIfAbsent("userId", doc.getId());
+                    return Optional.of(result);
+                }
             }
         } catch (Exception e) {
             checkQuotaException(e);
@@ -178,7 +204,7 @@ public class FirebaseFirestoreService {
 
     // # Firestore 문서 삭제 (계정 ID 변경 시 이전 문서 정리 등)
     public void deleteDocument(String collectionName, String docId) {
-        if (!isFirebaseEnabled() || docId == null || docId.isBlank()) return;
+        if (!isFirebaseEnabled() || !isValidDocId(docId)) return;
         asyncExecutor.submit(() -> {
             try {
                 firestore.collection(collectionName).document(docId).delete().get();
@@ -192,7 +218,7 @@ public class FirebaseFirestoreService {
 
     // # 사용자 설정 Firestore 비동기 동기화
     public void syncUserConfig(UserConfig config) {
-        if (!isFirebaseEnabled() || config == null) return;
+        if (!isFirebaseEnabled() || config == null || !isValidDocId(config.getUserId())) return;
 
         asyncExecutor.submit(() -> {
             try {
@@ -210,7 +236,7 @@ public class FirebaseFirestoreService {
 
     // # Firestore에서 사용자 설정 조회 (다른 기기 로그인 시 설정 동기화 지원)
     public Optional<Map<String, Object>> findUserConfig(String userId) {
-        if (!isFirebaseEnabled() || userId == null || userId.isBlank()) {
+        if (!isFirebaseEnabled() || !isValidDocId(userId)) {
             return Optional.empty();
         }
         try {
@@ -290,11 +316,12 @@ public class FirebaseFirestoreService {
 
     // # Firestore에서 특정 사용자의 일별 요약 통계 조회
     public Optional<Map<String, Object>> findDashboardStats(String userId, String dateStr) {
-        if (!isFirebaseEnabled() || userId == null || userId.isBlank() || dateStr == null || dateStr.isBlank()) {
+        if (!isFirebaseEnabled() || !isValidDocId(userId) || !isValidDocId(dateStr)) {
             return Optional.empty();
         }
         try {
             String docId = userId.trim() + "_" + dateStr.trim();
+            if (!isValidDocId(docId)) return Optional.empty();
             DocumentSnapshot doc = firestore.collection("dashboard_stats").document(docId).get().get();
             if (doc.exists() && doc.getData() != null) {
                 return Optional.of(doc.getData());
@@ -306,10 +333,43 @@ public class FirebaseFirestoreService {
         return Optional.empty();
     }
 
+    // # Firestore에서 특정 기간 범위의 일별 요약 통계 문서 비동기 삭제 (기간 삭제/최근 삭제 연동)
+    public void deleteDashboardStatsByDateRange(String userId, LocalDate startDate, LocalDate endDate) {
+        if (!isFirebaseEnabled() || !isValidDocId(userId) || startDate == null || endDate == null) {
+            return;
+        }
+        String uid = userId.trim();
+        asyncExecutor.submit(() -> {
+            try {
+                QuerySnapshot snapshot = firestore.collection("dashboard_stats")
+                        .whereEqualTo("userId", uid)
+                        .get()
+                        .get();
+                int deleted = 0;
+                for (QueryDocumentSnapshot doc : snapshot.getDocuments()) {
+                    Object dateObj = doc.get("date");
+                    if (dateObj == null) continue;
+                    try {
+                        LocalDate d = LocalDate.parse(dateObj.toString().trim());
+                        if (!d.isBefore(startDate) && !d.isAfter(endDate)) {
+                            doc.getReference().delete().get();
+                            deleted++;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                log.debug("[FirebaseFirestoreService] Deleted {} dashboard_stats docs in range for user '{}'", deleted, uid);
+            } catch (Exception e) {
+                checkQuotaException(e);
+                log.warn("[FirebaseFirestoreService] Failed to delete dashboard_stats range for '{}': {}", uid, e.getMessage());
+            }
+        });
+    }
+
     // # Firestore에서 특정 기간 범위의 일별 요약 통계 목록 조회 (최근 7일, 이번달 등)
     public List<Map<String, Object>> fetchDashboardStatsRange(String userId, LocalDate startDate, LocalDate endDate) {
-        if (!isFirebaseEnabled() || userId == null || userId.isBlank() || startDate == null || endDate == null) {
-            return Collections.emptyList();
+        if (!isFirebaseEnabled() || !isValidDocId(userId) || startDate == null || endDate == null) {
+            return new ArrayList<>();
         }
         try {
             long days = java.time.temporal.ChronoUnit.DAYS.between(startDate, endDate);
@@ -319,23 +379,19 @@ public class FirebaseFirestoreService {
                         .whereEqualTo("userId", userId.trim())
                         .get().get();
                 if (snapshot.isEmpty()) {
-                    return Collections.emptyList();
+                    return new ArrayList<>();
                 }
                 List<Map<String, Object>> result = new ArrayList<>();
                 for (QueryDocumentSnapshot doc : snapshot.getDocuments()) {
                     Map<String, Object> data = doc.getData();
-                    String dateStr = (String) data.get("date");
-                    if (dateStr != null) {
-                        try {
-                            LocalDate d = LocalDate.parse(dateStr);
-                            if (!d.isBefore(startDate) && !d.isAfter(endDate)) {
-                                result.add(data);
-                            }
-                        } catch (Exception e) {
+                    Object dateObj = data.get("date");
+                    if (dateObj == null) continue;
+                    try {
+                        LocalDate d = LocalDate.parse(dateObj.toString().trim());
+                        if (!d.isBefore(startDate) && !d.isAfter(endDate)) {
                             result.add(data);
                         }
-                    } else {
-                        result.add(data);
+                    } catch (Exception ignored) {
                     }
                 }
                 return result;
@@ -350,14 +406,17 @@ public class FirebaseFirestoreService {
                     if (doc.exists() && doc.getData() != null) {
                         result.add(doc.getData());
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    checkQuotaException(e);
+                    log.debug("[FirebaseFirestoreService] Failed to fetch dashboard_stats doc '{}': {}", docId, e.getMessage());
+                }
                 cur = cur.plusDays(1);
             }
             return result;
         } catch (Exception e) {
             checkQuotaException(e);
             log.warn("[FirebaseFirestoreService] Failed to query dashboard_stats range for '{}': {}", userId, e.getMessage());
-            return Collections.emptyList();
+            return new ArrayList<>();
         }
     }
 
@@ -407,19 +466,25 @@ public class FirebaseFirestoreService {
 
     // # 대시보드 일별 통계 요약 Firestore 비동기 적재 (기존 클라우드 문서 보호 및 다중 기기 독립 병합 지원)
     public java.util.concurrent.Future<?> syncDashboardStats(String userId, String targetDateStr, String period, PostureStatsResponseDto stats, boolean allowDowngrade) {
-        if (!isFirebaseEnabled() || userId == null || stats == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
+        if (!isFirebaseEnabled() || !isValidDocId(userId) || stats == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
 
         return asyncExecutor.submit(() -> {
             try {
+                String cleanUserId = userId.trim();
                 String dateStr = (targetDateStr != null && !targetDateStr.isBlank()) ? targetDateStr.trim() : LocalDate.now().toString();
-                String docId = userId + "_" + dateStr;
+                String docId = cleanUserId + "_" + dateStr;
+                if (!isValidDocId(docId)) return;
                 String myDeviceId = getDeviceId();
 
-                // 1. 기존 클라우드 문서 읽기
-                DocumentSnapshot existingDoc = null;
+                // 1. 기존 클라우드 문서 읽기 (읽기 실패 시 빈 맵으로 덮어쓰지 않도록 즉시 중단)
+                DocumentSnapshot existingDoc;
                 try {
                     existingDoc = firestore.collection("dashboard_stats").document(docId).get().get();
-                } catch (Exception ignored) {}
+                } catch (Exception readEx) {
+                    checkQuotaException(readEx);
+                    log.warn("[FirebaseFirestoreService] Aborting syncDashboardStats for '{}' due to read failure: {}", docId, readEx.getMessage());
+                    return;
+                }
 
                 // 2. 기존 devices 맵 복원 (다중 기기 측정 분리 보존)
                 Map<String, Object> devicesMap = new HashMap<>();
@@ -595,15 +660,15 @@ public class FirebaseFirestoreService {
                                 long hB = asLong(hMap.get("badCount"), 0L);
                                 Double hGr = hMap.get("goodRate") != null ? asDouble(hMap.get("goodRate"), 0.0) : null;
                                 Double hBr = hMap.get("badRate") != null ? asDouble(hMap.get("badRate"), 0.0) : null;
-                                if (hG == 0L && hGr != null && hGr > 0.0) {
-                                    if (hB > 0L && hGr < 100.0) {
-                                        hG = Math.max(1L, Math.round(hB * hGr / (100.0 - hGr)));
-                                    } else {
-                                        hG = Math.max(1L, Math.round(hGr));
-                                        if (hB == 0L && hBr != null && hBr > 0.0) {
-                                            hB = Math.round(hBr);
-                                        }
+                                if (hG == 0L && hB == 0L) {
+                                    double gr = hGr != null ? hGr : 0.0;
+                                    double br = hBr != null ? hBr : 0.0;
+                                    if (gr > 0.0 || br > 0.0) {
+                                        hG = Math.round(gr);
+                                        hB = Math.round(br);
                                     }
+                                } else if (hG == 0L && hGr != null && hGr > 0.0 && hGr < 100.0 && hB > 0L) {
+                                    hG = Math.max(1L, Math.round(hB * hGr / (100.0 - hGr)));
                                 }
                                 hourlyGood[h] += hG;
                                 hourlyBad[h] += hB;
@@ -656,7 +721,7 @@ public class FirebaseFirestoreService {
                 double eveningRate = eV > 0 ? Math.round((eG * 100.0 / eV) * 10.0) / 10.0 : 0.0;
 
                 Map<String, Object> map = new HashMap<>();
-                map.put("userId", userId);
+                map.put("userId", cleanUserId);
                 map.put("period", period != null ? period : "day");
                 map.put("date", dateStr);
                 map.put("deviceId", myDeviceId);
@@ -685,17 +750,20 @@ public class FirebaseFirestoreService {
                         .set(map, SetOptions.merge())
                         .get();
 
-                // 6. 오늘 날짜인 경우 users 컬렉션에도 최신 통계 요약 즉시 반영
+                // 6. 오늘 날짜인 경우 users 컬렉션에 실제 사용자 문서가 존재할 때만 최신 통계 요약 반영 (좀비 문서 생성 방지)
                 if (LocalDate.now().toString().equals(dateStr)) {
-                    Map<String, Object> userSummary = new HashMap<>();
-                    userSummary.put("lastActiveAt", LocalDateTime.now().toString());
-                    userSummary.put("todayGoodPostureRate", rootRate);
-                    userSummary.put("todayMeasurementTime", rootFormattedTime);
+                    DocumentSnapshot userSnap = firestore.collection("users").document(cleanUserId).get().get();
+                    if (userSnap.exists()) {
+                        Map<String, Object> userSummary = new HashMap<>();
+                        userSummary.put("lastActiveAt", LocalDateTime.now().toString());
+                        userSummary.put("todayGoodPostureRate", rootRate);
+                        userSummary.put("todayMeasurementTime", rootFormattedTime);
 
-                    firestore.collection("users")
-                            .document(userId)
-                            .set(userSummary, SetOptions.merge())
-                            .get();
+                        firestore.collection("users")
+                                .document(cleanUserId)
+                                .set(userSummary, SetOptions.merge())
+                                .get();
+                    }
                 }
 
                 log.debug("[FirebaseFirestoreService] Synced multi-device dashboard_stats for '{}' (device: {}) to Firestore.", docId, myDeviceId);

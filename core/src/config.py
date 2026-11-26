@@ -28,16 +28,6 @@ DEFAULT_BUFFER_DURATION = 3.0   # 불량 자세 지속 시 경고 확정 시간 
 
 from src.buffer import PostureConfig, PostureStateBuffer
 
-# 실시간 자세 점수 산출(PostureScorer) 기본 설정 (100점 만점 기준 감점 배점 확립)
-SCORE_SMOOTHING_ALPHA = 0.25  # 점수 EMA 계수 (0.2 ~ 0.3 권장, 반응성 유지)
-SCORE_WEIGHT_TURTLE_NECK = 30.0         # 거북목: 최대 -30점
-SCORE_WEIGHT_ROUND_SHOULDER = 30.0      # 라운드숄더: 최대 -30점
-SCORE_WEIGHT_TRUNK_FLEXION = 20.0       # 허리 굽힘 / 상체 숙임: 최대 -20점
-SCORE_WEIGHT_SCREEN_CLOSE = SCORE_WEIGHT_TRUNK_FLEXION  # 기존 명칭 하위 호환
-SCORE_WEIGHT_SHOULDER_ASYMMETRY = 20.0  # 어깨 비대칭: 최대 -20점
-
-from src.scorer import PostureScorer
-
 # 영점 캘리브레이션 시퀀스 및 안정성 검증 설정
 READY_DURATION = 1.5   # 준비 카운트다운 (1.5초)
 CALIB_DURATION = 5.0   # 영점 수집 지속 시간 (5.0초)

@@ -134,7 +134,7 @@ class PostureCrossVerifier:
             if self._last_eval_time is None:
                 elapsed = 0.0
             else:
-                elapsed = max(0.0, now - self._last_eval_time)
+                elapsed = min(max(0.0, now - self._last_eval_time), 0.5)
         else:
             elapsed = max(0.0, float(dt))
         self._last_eval_time = now
@@ -183,6 +183,9 @@ class PostureCrossVerifier:
             else:
                 self.current_state = self.STATE_NORMAL
                 self.confirmed_posture = self.POSTURE_NORMAL
+                if self.is_vibrating:
+                    self.is_vibrating = False
+                    self.sensor.send_motor_command(False)
 
         penalty = self.PENALTY_MAP.get(raw_posture, 0)
 

@@ -7,6 +7,7 @@ import com.scv.posture.domain.user.repository.UserConfigRepository;
 import com.scv.posture.global.firebase.FirebaseFirestoreService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,13 +23,19 @@ public class UserConfigService {
     private final FirebaseFirestoreService firebaseFirestoreService;
     private static final String DEFAULT_USER_ID = "user1";
 
-    // # 사용자 설정 조회 (클라우드 우선 확인 후 없으면 기본값 생성)
-    @Transactional
+    // # 사용자 설정 조회 (클라우드 우선 확인 후 없으면 기본값 생성, 동시 삽입 경합 시 재조회)
     public UserConfigResponseDto getUserConfig(String userId) {
-        String targetUserId = (userId != null && !userId.isBlank()) ? userId : DEFAULT_USER_ID;
+        String targetUserId = (userId != null && !userId.isBlank()) ? userId.trim() : DEFAULT_USER_ID;
 
         UserConfig config = userConfigRepository.findByUserId(targetUserId)
-                .orElseGet(() -> fetchAndSaveConfigFromCloudOrDefault(targetUserId));
+                .orElseGet(() -> {
+                    try {
+                        return fetchAndSaveConfigFromCloudOrDefault(targetUserId);
+                    } catch (DataIntegrityViolationException e) {
+                        log.debug("[UserConfigService] Concurrent UserConfig creation detected for '{}', retrying lookup.", targetUserId);
+                        return userConfigRepository.findByUserId(targetUserId).orElseThrow(() -> e);
+                    }
+                });
 
         return UserConfigResponseDto.from(config);
     }
@@ -102,7 +109,7 @@ public class UserConfigService {
     // # 사용자 설정 수정
     @Transactional
     public UserConfigResponseDto updateUserConfig(String userId, UserConfigRequestDto requestDto) {
-        String targetUserId = (userId != null && !userId.isBlank()) ? userId : DEFAULT_USER_ID;
+        String targetUserId = (userId != null && !userId.isBlank()) ? userId.trim() : DEFAULT_USER_ID;
 
         UserConfig config = userConfigRepository.findByUserId(targetUserId)
                 .orElseGet(() -> {

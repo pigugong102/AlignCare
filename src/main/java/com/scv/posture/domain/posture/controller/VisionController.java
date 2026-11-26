@@ -8,9 +8,11 @@ import com.scv.posture.global.config.VisionProcessManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.Socket;
@@ -134,14 +136,18 @@ public class VisionController {
             for (int i = 0; i < 12; i++) {
                 try {
                     Thread.sleep(200);
-                } catch (InterruptedException ignored) {}
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
                 if (VisionProcessManager.isStreamPortListening()) {
                     break;
                 }
             }
         }
+        HttpURLConnection conn = null;
         try {
-            HttpURLConnection conn = (HttpURLConnection) URI.create("http://127.0.0.1:28080/api/control").toURL().openConnection();
+            conn = (HttpURLConnection) URI.create("http://127.0.0.1:28080/api/control").toURL().openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(800);
             conn.setReadTimeout(1500);
@@ -153,13 +159,17 @@ public class VisionController {
             }
             int code = conn.getResponseCode();
             if (code == 200) {
-                String resp = new String(conn.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-                conn.disconnect();
-                return ResponseEntity.ok(resp);
+                try (InputStream is = conn.getInputStream()) {
+                    String resp = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+                    return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(resp);
+                }
             }
-            conn.disconnect();
         } catch (Exception ignored) {
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
         }
-        return ResponseEntity.ok("{\"success\":false}");
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body("{\"success\":false}");
     }
 }

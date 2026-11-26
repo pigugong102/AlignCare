@@ -52,12 +52,24 @@ if not defined JDK_BIN (
 if exist "build\custom-runtime" rmdir /s /q "build\custom-runtime" > nul 2>&1
 "%JDK_BIN%\jlink.exe" --add-modules java.base,java.logging,java.desktop,java.instrument,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.unsupported,jdk.crypto.mscapi,jdk.crypto.cryptoki,jdk.management,jdk.management.agent,jdk.charsets,jdk.localedata,jdk.zipfs --strip-debug --no-header-files --no-man-pages --strip-native-commands --compress zip-9 --output "build\custom-runtime"
 if errorlevel 1 (
+    if exist "build\custom-runtime" rmdir /s /q "build\custom-runtime" > nul 2>&1
+    "%JDK_BIN%\jlink.exe" --add-modules java.base,java.logging,java.desktop,java.instrument,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.unsupported,jdk.crypto.mscapi,jdk.crypto.cryptoki,jdk.management,jdk.management.agent,jdk.charsets,jdk.localedata,jdk.zipfs --strip-debug --no-header-files --no-man-pages --strip-native-commands --compress=2 --output "build\custom-runtime"
+)
+if errorlevel 1 (
     echo [ERROR] jlink lightweight JRE creation failed.
-    pause
+    if not "%1"=="--no-pause" pause
     exit /b 1
 )
 
 echo [5/5] Cleaning previous release folder and packaging AlignCare.exe...
+if exist "release\AlignCare\data\posture.mv.db" (
+    echo [AlignCare] Backing up latest local database from release\AlignCare\data to data...
+    if not exist "data" mkdir "data"
+    if exist "data\posture.lock.db" del /f /q "data\posture.lock.db" > nul 2>&1
+    if exist "data\posture.trace.db" del /f /q "data\posture.trace.db" > nul 2>&1
+    copy /y "release\AlignCare\data\posture.mv.db" "data\posture.mv.db" > nul
+    if exist "release\AlignCare\data\window-state.properties" copy /y "release\AlignCare\data\window-state.properties" "data\window-state.properties" > nul
+)
 if exist "release\AlignCare" (
     rmdir /s /q "release\AlignCare" > nul 2>&1
     ping 127.0.0.1 -n 2 > nul
@@ -82,8 +94,10 @@ if not exist "core\dist\scv-core\scv-core.exe" (
     set "NEED_CORE_BUILD=1"
 ) else if not exist "core\dist\scv-core\_internal\ffi-8.dll" (
     set "NEED_CORE_BUILD=1"
+) else if not exist "core\dist\scv-core\_internal\models\pose_landmarker_full.task" (
+    set "NEED_CORE_BUILD=1"
 ) else (
-    powershell -NoProfile -Command "$exe = (Get-Item 'core\dist\scv-core\scv-core.exe').LastWriteTime; $src = Get-ChildItem 'core\main.py','core\src\*.py' | Where-Object { $_.LastWriteTime -gt $exe }; if ($src) { exit 1 } else { exit 0 }"
+    powershell -NoProfile -Command "$exe = (Get-Item 'core\dist\scv-core\scv-core.exe').LastWriteTime; $src = Get-ChildItem 'core\main.py','core\src\*.py','core\models\*.task' | Where-Object { $_.LastWriteTime -gt $exe }; if ($src) { exit 1 } else { exit 0 }"
     if errorlevel 1 set "NEED_CORE_BUILD=1"
 )
 
@@ -91,7 +105,13 @@ if "%NEED_CORE_BUILD%"=="1" (
     echo [AlignCare] Building standalone scv-core.exe for portable multi-PC deployment...
     pushd core
     if exist "..\.venv\Scripts\python.exe" (
-        "..\.venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --disable-windowed-traceback --log-level ERROR --name "scv-core" --paths "." --hidden-import src.config --hidden-import src.tracker --hidden-import src.analyzer --hidden-import src.renderer --hidden-import src.sender --hidden-import src.streamer --hidden-import src.buffer --hidden-import src.scorer --hidden-import src.filter --hidden-import src.posture_cross_verifier --hidden-import src.sensor_interface --hidden-import requests --exclude-module matplotlib --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask main.py
+        "..\.venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --disable-windowed-traceback --log-level ERROR --name "scv-core" --paths "." --add-data "models;models" --hidden-import src.config --hidden-import src.tracker --hidden-import src.analyzer --hidden-import src.renderer --hidden-import src.sender --hidden-import src.streamer --hidden-import src.buffer --hidden-import src.scorer --hidden-import src.filter --hidden-import src.posture_cross_verifier --hidden-import src.sensor_interface --hidden-import requests --exclude-module matplotlib --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask main.py
+        if errorlevel 1 (
+            echo [ERROR] PyInstaller build for scv-core.exe failed.
+            popd
+            if not "%1"=="--no-pause" pause
+            exit /b 1
+        )
     )
     popd
 )
@@ -108,6 +128,10 @@ if exist "core\dist\scv-core\scv-core.exe" (
     echo [AlignCare] Bundling core python scripts into release\AlignCare\core...
     if not exist "release\AlignCare\core" mkdir "release\AlignCare\core"
     xcopy /e /i /y "core\src" "release\AlignCare\core\src\" > nul
+    if exist "core\models" (
+        if not exist "release\AlignCare\core\models" mkdir "release\AlignCare\core\models"
+        xcopy /e /i /y "core\models" "release\AlignCare\core\models\" > nul
+    )
     copy /y "core\main.py" "release\AlignCare\core\" > nul
 )
 
@@ -120,6 +144,7 @@ if exist "data" (
     echo [AlignCare] Preserving local database into release\AlignCare\data...
     if not exist "release\AlignCare\data" mkdir "release\AlignCare\data"
     if exist "data\posture.mv.db" copy /y "data\posture.mv.db" "release\AlignCare\data\" > nul
+    if exist "data\window-state.properties" copy /y "data\window-state.properties" "release\AlignCare\data\" > nul
     if exist "release\AlignCare\data\posture.lock.db" del /f /q "release\AlignCare\data\posture.lock.db" > nul 2>&1
     if exist "release\AlignCare\data\posture.trace.db" del /f /q "release\AlignCare\data\posture.trace.db" > nul 2>&1
 )

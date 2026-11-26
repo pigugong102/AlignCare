@@ -17,19 +17,21 @@ public class AppSystemTray {
     private static TrayIcon trayIcon;
     private static SystemTray systemTray;
     private static volatile boolean isInitialized = false;
-    private static HWND cachedAppHwnd = null;
+    private static volatile HWND cachedAppHwnd = null;
 
     private static volatile long lastWindowSearchTime = 0;
 
     private static volatile boolean savedWasMaximized = false;
-    private static volatile int savedX = -1;
-    private static volatile int savedY = -1;
+    private static volatile int savedX = Integer.MIN_VALUE;
+    private static volatile int savedY = Integer.MIN_VALUE;
     private static volatile int savedWidth = 1280;
     private static volatile int savedHeight = 840;
     private static volatile WinUser.WINDOWPLACEMENT savedPlacement = null;
     private static volatile boolean trayNotificationShown = false;
     private static volatile int currentServerPort = 18080;
     private static volatile Runnable shutdownSyncCallback = null;
+    private static final java.util.concurrent.atomic.AtomicBoolean shutdownSyncDone = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final java.util.concurrent.atomic.AtomicBoolean exitTriggered = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     // # 불량 자세 백그라운드 윈도우 우하단 알림 및 음성 알림 상태 관리
     private static volatile boolean clientWindowHiddenOrUnfocused = false;
@@ -41,6 +43,19 @@ public class AppSystemTray {
     private static volatile boolean reAlertEnabled = true;
     private static volatile int reAlertIntervalSec = 20; // 불량 자세 유지 시 재알림 주기 (5~300초)
     private static volatile boolean trayNotificationEnabled = true;
+    private static volatile String appTheme = "dark";
+
+    public static void setAppTheme(String theme) {
+        String normalized = "light".equalsIgnoreCase(theme) ? "light" : "dark";
+        appTheme = normalized;
+        DesktopToastBanner.setLightTheme("light".equals(normalized));
+        persistWindowStateToFile(savedWasMaximized, savedX, savedY, savedWidth, savedHeight);
+        log.debug("[AppSystemTray] App theme updated to: {}", appTheme);
+    }
+
+    public static String getAppTheme() {
+        return appTheme;
+    }
 
     public static void setTrayNotificationEnabled(boolean enabled) {
         trayNotificationEnabled = enabled;
@@ -72,6 +87,9 @@ public class AppSystemTray {
                 false,
                 4500
         );
+        if (shown) {
+            return true;
+        }
         Thread fallbackThread = new Thread(() -> {
             try {
                 if (!isInitialized) {
@@ -80,7 +98,7 @@ public class AppSystemTray {
                 if (trayIcon != null) {
                     trayIcon.displayMessage(
                             "AlignCare 알림 테스트",
-                            "우측 하단 팝업 알림(트레이 배너)이 정상적으로 작동하고 있습니다.",
+                            "우측 하단 팝업 알림(트레이 배너)이\n정상적으로 작동하고 있습니다.",
                             TrayIcon.MessageType.INFO
                     );
                 }
@@ -90,7 +108,7 @@ public class AppSystemTray {
         }, "tray-test-fallback");
         fallbackThread.setDaemon(true);
         fallbackThread.start();
-        return shown;
+        return false;
     }
 
     @jakarta.annotation.PostConstruct
@@ -184,8 +202,8 @@ public class AppSystemTray {
             } catch (Exception ignored) {}
         }
 
-        // 2. 창이 최소화되어 있거나 다른 창에 가려진(백그라운드/비활성) 상태일 때만 윈도우 우측 하단 시스템 알림 표출
-        if (trayNotificationEnabled && isWindowMinimizedOrCovered()) {
+        // 2. 윈도우 창 포커스 여부와 무관하게 설정 활성화 시 우측 하단 시스템 팝업 알림 표출
+        if (trayNotificationEnabled) {
             String title = isFirstBadTransition ? "AlignCare 자세 교정 알림" : "AlignCare 자세 교정 재알림";
             String body = isFirstBadTransition
                     ? "[" + korLabel + "] 불량 자세가 감지되었습니다.\n바른 자세로 교정해주세요!"
@@ -245,10 +263,28 @@ public class AppSystemTray {
 
     public static void setShutdownSyncCallback(Runnable callback) {
         shutdownSyncCallback = callback;
+        shutdownSyncDone.set(false);
     }
 
     public static Runnable getShutdownSyncCallback() {
         return shutdownSyncCallback;
+    }
+
+    public static void runShutdownSyncOnce() {
+        if (shutdownSyncDone.compareAndSet(false, true)) {
+            Runnable cb = shutdownSyncCallback;
+            if (cb != null) {
+                cb.run();
+            }
+        }
+    }
+
+    public static boolean hasSavedWindowPosition() {
+        return savedX != Integer.MIN_VALUE
+                && savedY != Integer.MIN_VALUE
+                && savedX > -16000
+                && savedY > -16000
+                && !(savedX == -1 && savedY == -1);
     }
 
     public static void setCurrentServerPort(int port) {
@@ -288,13 +324,16 @@ public class AppSystemTray {
     }
 
     public static HWND getCachedAppHwnd() {
-        if (cachedAppHwnd != null && User32.INSTANCE.IsWindow(cachedAppHwnd)) {
-            return cachedAppHwnd;
+        if (cachedAppHwnd != null) {
+            if (User32.INSTANCE.IsWindow(cachedAppHwnd)) {
+                return cachedAppHwnd;
+            }
+            cachedAppHwnd = null;
         }
 
         long now = System.currentTimeMillis();
         if (now - lastWindowSearchTime < 300) {
-            return cachedAppHwnd;
+            return null;
         }
         lastWindowSearchTime = now;
 
@@ -337,9 +376,8 @@ public class AppSystemTray {
 
             trayIcon = new TrayIcon(iconImage, "AlignCare - 스마트 자세 교정 시스템 (실행 중)", popup);
             trayIcon.setImageAutoSize(true);
-            
-            // 더블클릭 및 단일클릭(마우스 좌클릭) 모두 창 복원 지원
-            trayIcon.addActionListener(e -> restoreAppWindow());
+
+            // 마우스 좌클릭/더블클릭 중복 호출 방지를 위해 단일 mouseReleased 리스너만 등록
             trayIcon.addMouseListener(new java.awt.event.MouseAdapter() {
                 @Override
                 public void mouseReleased(java.awt.event.MouseEvent e) {
@@ -403,7 +441,7 @@ public class AppSystemTray {
         }
     }
 
-    private static void persistWindowStateToFile(boolean isMax, int x, int y, int w, int h) {
+    private static synchronized void persistWindowStateToFile(boolean isMax, int x, int y, int w, int h) {
         try {
             java.io.File dataDir = new java.io.File("data");
             if (!dataDir.exists()) dataDir.mkdirs();
@@ -414,6 +452,7 @@ public class AppSystemTray {
             props.setProperty("y", String.valueOf(y));
             props.setProperty("width", String.valueOf(w));
             props.setProperty("height", String.valueOf(h));
+            props.setProperty("theme", appTheme);
             try (java.io.FileOutputStream fos = new java.io.FileOutputStream(file)) {
                 props.store(fos, "AlignCare Window State");
             }
@@ -429,25 +468,27 @@ public class AppSystemTray {
                     props.load(fis);
                 }
                 savedWasMaximized = Boolean.parseBoolean(props.getProperty("maximized", "false"));
-                savedX = Integer.parseInt(props.getProperty("x", "-1"));
-                savedY = Integer.parseInt(props.getProperty("y", "-1"));
+                savedX = Integer.parseInt(props.getProperty("x", String.valueOf(Integer.MIN_VALUE)));
+                savedY = Integer.parseInt(props.getProperty("y", String.valueOf(Integer.MIN_VALUE)));
                 savedWidth = Integer.parseInt(props.getProperty("width", "1280"));
                 savedHeight = Integer.parseInt(props.getProperty("height", "840"));
-                log.info("[AppSystemTray] Loaded window state from file: maximized={}, x={}, y={}, size={}x{}",
-                        savedWasMaximized, savedX, savedY, savedWidth, savedHeight);
+                appTheme = "light".equalsIgnoreCase(props.getProperty("theme", "dark")) ? "light" : "dark";
+                DesktopToastBanner.setLightTheme("light".equals(appTheme));
+                log.info("[AppSystemTray] Loaded window state from file: maximized={}, x={}, y={}, size={}x{}, theme={}",
+                        savedWasMaximized, savedX, savedY, savedWidth, savedHeight, appTheme);
             }
         } catch (Exception ignored) {}
     }
 
     public static boolean hideAppWindow() {
         try {
-            com.scv.posture.global.common.RootController.onWindowMinimized();
             HWND hwnd = (cachedAppHwnd != null && User32.INSTANCE.IsWindow(cachedAppHwnd)) ? cachedAppHwnd : findAppWindowHwnd();
             if (hwnd != null) {
                 cachedAppHwnd = hwnd;
                 // [이전 창 크기 기억] 숨기기 직전의 크기, 좌표 및 최대화 여부를 완벽히 저장
                 saveCurrentWindowState(hwnd);
                 User32.INSTANCE.ShowWindow(hwnd, WinUser.SW_HIDE);
+                com.scv.posture.global.common.RootController.onWindowMinimized();
                 log.info("[AppSystemTray] App window hidden to system tray.");
                 if (!trayNotificationShown) {
                     trayNotificationShown = true;
@@ -477,14 +518,14 @@ public class AppSystemTray {
 
     public static boolean restoreAppWindow() {
         try {
-            com.scv.posture.global.common.RootController.onWindowRestored();
             HWND hwnd = (cachedAppHwnd != null && User32.INSTANCE.IsWindow(cachedAppHwnd)) ? cachedAppHwnd : findAppWindowHwnd();
             if (hwnd != null) {
                 cachedAppHwnd = hwnd;
+                com.scv.posture.global.common.RootController.onWindowRestored();
 
                 // [번쩍임 방지 및 자연스러운 복원]
                 // 1. 창이 아직 숨겨진 상태에서 위치/크기를 먼저 설정 (화면에 보이기 전 조용히 세팅하여 크기변경 번쩍임 완전 제거)
-                if (!savedWasMaximized && savedWidth > 200 && savedHeight > 200 && savedX >= -100 && savedY >= -100) {
+                if (!savedWasMaximized && savedWidth > 200 && savedHeight > 200 && hasSavedWindowPosition()) {
                     User32.INSTANCE.SetWindowPos(
                             hwnd,
                             null,
@@ -522,6 +563,7 @@ public class AppSystemTray {
                 log.info("[AppSystemTray] Window not found, launching new window with remembered state...");
                 cachedAppHwnd = null;
                 AppWindowLauncher.launchStandaloneWindow("http://localhost:" + currentServerPort);
+                com.scv.posture.global.common.RootController.onWindowRestored();
                 return true;
             }
         } catch (Exception e) {
@@ -531,31 +573,37 @@ public class AppSystemTray {
     }
 
     public static void exitApplication() {
+        if (!exitTriggered.compareAndSet(false, true)) {
+            return;
+        }
         log.info("[AppSystemTray] User requested complete exit from tray.");
-        try {
-            if (shutdownSyncCallback != null) {
-                shutdownSyncCallback.run();
-            }
-        } catch (Exception e) {
-            log.warn("[AppSystemTray] Shutdown sync callback failed: {}", e.getMessage());
-        }
-        if (cachedAppHwnd != null && User32.INSTANCE.IsWindow(cachedAppHwnd)) {
-            saveCurrentWindowState(cachedAppHwnd);
-        }
-        DesktopToastBanner.dismiss();
-        if (trayIcon != null && systemTray != null) {
+        Thread exitThread = new Thread(() -> {
             try {
-                systemTray.remove(trayIcon);
-            } catch (Exception ignored) {}
-        }
-        VisionProcessManager.stopVisionProcess();
-        AppWindowLauncher.terminateBrowserProcess();
-        System.exit(0);
+                runShutdownSyncOnce();
+            } catch (Exception e) {
+                log.warn("[AppSystemTray] Shutdown sync callback failed: {}", e.getMessage());
+            }
+            if (cachedAppHwnd != null && User32.INSTANCE.IsWindow(cachedAppHwnd)) {
+                saveCurrentWindowState(cachedAppHwnd);
+            }
+            DesktopToastBanner.dismiss();
+            if (trayIcon != null && systemTray != null) {
+                try {
+                    systemTray.remove(trayIcon);
+                } catch (Exception ignored) {}
+            }
+            VisionProcessManager.stopVisionProcess();
+            AppWindowLauncher.terminateBrowserProcess();
+            System.exit(0);
+        }, "tray-exit-thread");
+        exitThread.start();
     }
 
     public static HWND findAppWindowHwnd() {
-        HWND[] visibleCandidate = new HWND[1];
-        HWND[] hiddenCandidate = new HWND[1];
+        HWND[] visibleTitleCandidate = new HWND[1];
+        HWND[] visiblePidCandidate = new HWND[1];
+        HWND[] hiddenTitleCandidate = new HWND[1];
+        HWND[] hiddenPidCandidate = new HWND[1];
         try {
             long browserPid = AppWindowLauncher.appProcess != null ? AppWindowLauncher.appProcess.pid() : 0;
             User32.INSTANCE.EnumWindows((hwnd, data) -> {
@@ -578,12 +626,14 @@ public class AppSystemTray {
                 if (classMatch && (titleMatch || pidMatch)) {
                     boolean visible = User32.INSTANCE.IsWindowVisible(hwnd);
                     if (visible && titleMatch) {
-                        visibleCandidate[0] = hwnd;
+                        visibleTitleCandidate[0] = hwnd;
                         return false; // 완벽히 일치하는 보이는 창 발견!
-                    } else if (visible && visibleCandidate[0] == null) {
-                        visibleCandidate[0] = hwnd;
-                    } else if (hiddenCandidate[0] == null) {
-                        hiddenCandidate[0] = hwnd;
+                    } else if (!visible && titleMatch && hiddenTitleCandidate[0] == null) {
+                        hiddenTitleCandidate[0] = hwnd;
+                    } else if (visible && pidMatch && visiblePidCandidate[0] == null) {
+                        visiblePidCandidate[0] = hwnd;
+                    } else if (pidMatch && hiddenPidCandidate[0] == null) {
+                        hiddenPidCandidate[0] = hwnd;
                     }
                 }
                 return true;
@@ -591,7 +641,10 @@ public class AppSystemTray {
         } catch (Exception e) {
             log.warn("[AppSystemTray] Error enumerating windows: {}", e.getMessage());
         }
-        return visibleCandidate[0] != null ? visibleCandidate[0] : hiddenCandidate[0];
+        if (visibleTitleCandidate[0] != null) return visibleTitleCandidate[0];
+        if (hiddenTitleCandidate[0] != null) return hiddenTitleCandidate[0];
+        if (visiblePidCandidate[0] != null) return visiblePidCandidate[0];
+        return hiddenPidCandidate[0];
     }
 
     private static Image createTrayIconImage() {

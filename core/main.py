@@ -229,6 +229,7 @@ def parse_args():
     parser.add_argument("--no-sender", action="store_true", help="백엔드 API 로그 전송 비활성화")
     parser.add_argument("--no-stream", action="store_true", help="Flask MJPEG 스트리밍 비활성화")
     parser.add_argument("--headless", action="store_true", help="OpenCV 자체 창(imshow) 비활성화 (HTML 웹 스트리밍 전용)")
+    parser.add_argument("--self-test", action="store_true", help="PoseLandmarker 다중 포즈 및 트래커 초기화 자가 검증 후 종료")
     return parser.parse_args()
 
 
@@ -247,6 +248,23 @@ def open_camera_device(cam_index: int):
 
 def main():
     args = parse_args()
+    if args.self_test:
+        import numpy as np
+        test_tracker = HybridTracker()
+        test_tracker.process(np.zeros((480, 640, 3), dtype=np.uint8))
+        res = {
+            "ok": True,
+            "multiPose": bool(test_tracker.use_multi_pose),
+            "modelLoaded": test_tracker.pose_landmarker is not None,
+        }
+        test_tracker.close()
+        try:
+            if sys.stdout is not None:
+                print(json.dumps(res, ensure_ascii=False))
+        except Exception:
+            pass
+        sys.exit(0)
+
     tracker = HybridTracker()
     analyzer = PostureAnalyzer()
     renderer = DualViewRenderer()
@@ -257,7 +275,8 @@ def main():
     state = {
         "show_landmarks": True,
         "camera_index": max(0, int(args.camera)),
-        "pending_camera_index": None
+        "pending_camera_index": None,
+        "camera_opened": False
     }
     
     # 1. Spring Boot 백엔드(/api/posture/log) 1초 주기 로그 전송 워커
@@ -266,25 +285,38 @@ def main():
         sender = PostureLogSender(base_url=f"http://127.0.0.1:{args.port}", interval=1.0, user_id=args.user_id)
     
     def get_engine_state():
-        return {
-            "showLandmarks": state["show_landmarks"],
-            "cameraIndex": state["camera_index"],
-            "calibState": analyzer.calib_state,
-            "isCalibrated": (analyzer.calib_state == 'DONE'),
-            "calibFailed": bool(analyzer.last_calib_failed),
-            "calibMotionStd": round(float(analyzer.last_calib_motion_std), 1),
-            "sensitivity": analyzer.config.sensitivity,
-            "bufferDuration": analyzer.config.buffer_duration,
-            "vibrationLevel": sender.default_vibration_level if sender else 3,
-            "visionProtruded": analyzer.latest_vision_protruded,
-            "visionAngle": round(analyzer.latest_vision_angle, 1),
-            "crossVerifiedPosture": analyzer.latest_cross_verified_posture,
-            "rawDetectedIssues": list(analyzer.latest_raw_detected),
-            "detailedIssues": list(analyzer.latest_detailed_confirmed),
-            "confirmedIssues": analyzer.buffer.get_confirmed_bad_issues(),
-            "isUserAway": bool(analyzer.buffer.is_user_away),
-            "isUndetected": bool(getattr(analyzer, "latest_is_undetected", False))
-        }
+        with cam_switch_lock:
+            show_lm = state["show_landmarks"]
+            cam_idx = state["camera_index"]
+        with analyzer._lock:
+            return {
+                "showLandmarks": show_lm,
+                "cameraIndex": cam_idx,
+                "calibState": analyzer.calib_state,
+                "isCalibrated": (analyzer.calib_state == 'DONE'),
+                "calibFailed": bool(analyzer.last_calib_failed),
+                "calibMotionStd": round(float(analyzer.last_calib_motion_std), 1),
+                "sensitivity": analyzer.config.sensitivity,
+                "bufferDuration": analyzer.config.buffer_duration,
+                "vibrationLevel": sender.default_vibration_level if sender else 3,
+                "visionProtruded": analyzer.latest_vision_protruded,
+                "visionAngle": round(analyzer.latest_vision_angle, 1),
+                "crossVerifiedPosture": analyzer.latest_cross_verified_posture,
+                "rawDetectedIssues": list(analyzer.latest_raw_detected),
+                "detailedIssues": list(analyzer.latest_detailed_confirmed),
+                "confirmedIssues": analyzer.buffer.get_confirmed_bad_issues(),
+                "isUserAway": bool(analyzer.buffer.is_user_away),
+                "isUndetected": bool(getattr(analyzer, "latest_is_undetected", False)),
+                "isFacingSide": bool(analyzer.is_facing_side),
+                "liveMetrics": dict(analyzer.latest_metrics) if analyzer.latest_metrics else None,
+                "bufferStatus": dict(analyzer.latest_buffer_status) if analyzer.latest_buffer_status else None,
+                "warningIssues": analyzer.buffer.get_warning_issues()
+            }
+
+    def get_cameras_snapshot():
+        with cam_switch_lock:
+            active_idx = state["camera_index"] if state["camera_opened"] else None
+        return enumerate_cameras(active_idx)
 
     def handle_web_control(data: dict):
         action = data.get("action", "")
@@ -293,20 +325,29 @@ def main():
             analyzer.request_calibration()
         elif action in ("confirm_calibration", "finish_calibration"):
             analyzer.confirm_calibration()
-            if analyzer.calib_state == 'DONE':
-                tracker.lock_calibrated_user(analyzer.base_neck_anchor, analyzer.base_sh_dist)
+            with analyzer._lock:
+                is_done = (analyzer.calib_state == 'DONE')
+                neck_anchor = analyzer.base_neck_anchor
+                sh_dist = analyzer.base_sh_dist
+            if is_done:
+                tracker.lock_calibrated_user(neck_anchor, sh_dist)
         elif action == "reset_calibration":
             tracker.reset_person_lock()
             analyzer.reset_calibration()
         elif action == "toggle_landmarks":
-            if "showLandmarks" in data and data["showLandmarks"] is not None:
-                state["show_landmarks"] = bool(data["showLandmarks"])
-            else:
-                state["show_landmarks"] = not state["show_landmarks"]
-            print(f"[관절 포인트] {'ON (표시)' if state['show_landmarks'] else 'OFF (숨김)'} (웹 제어)")
+            with cam_switch_lock:
+                if "showLandmarks" in data and data["showLandmarks"] is not None:
+                    state["show_landmarks"] = bool(data["showLandmarks"])
+                else:
+                    state["show_landmarks"] = not state["show_landmarks"]
+                curr_show = state["show_landmarks"]
+            print(f"[관절 포인트] {'ON (표시)' if curr_show else 'OFF (숨김)'} (웹 제어)")
         elif action == "set_config":
             if "sensitivity" in data and data["sensitivity"]:
-                analyzer.set_sensitivity(str(data["sensitivity"]).lower())
+                try:
+                    analyzer.set_sensitivity(str(data["sensitivity"]).lower())
+                except ValueError:
+                    pass
             if "pitchThreshold" in data and data["pitchThreshold"] is not None:
                 analyzer.update_external_sensor(None, data["pitchThreshold"])
             if "bufferDuration" in data and data["bufferDuration"] is not None:
@@ -326,7 +367,7 @@ def main():
             else:
                 analyzer.update_external_sensor(
                     data.get("sensorPitch"),
-                    data.get("pitchThreshold", 9.0)
+                    data.get("pitchThreshold")
                 )
         elif action == "sensor_clear":
             analyzer.clear_external_sensor()
@@ -336,6 +377,8 @@ def main():
                 with cam_switch_lock:
                     if target_cam != state["camera_index"]:
                         state["pending_camera_index"] = target_cam
+                    else:
+                        state["pending_camera_index"] = None
                 print(f"[SCV-CORE] 카메라 전환 요청 수신 -> 인덱스 #{target_cam}")
             except (ValueError, TypeError):
                 pass
@@ -348,11 +391,13 @@ def main():
             port=args.stream_port,
             control_handler=handle_web_control,
             state_provider=get_engine_state,
-            cameras_provider=lambda: enumerate_cameras(state["camera_index"])
+            cameras_provider=get_cameras_snapshot
         )
         streamer.start()
 
     cap = open_camera_device(state["camera_index"])
+    with cam_switch_lock:
+        state["camera_opened"] = bool(cap is not None and cap.isOpened())
     
     print("=" * 68)
     print(" [SCV-CORE] 실시간 자세 교정 모니터링 엔진 시작")
@@ -375,23 +420,41 @@ def main():
                     state["pending_camera_index"] = None
 
             if switch_target is not None:
-                print(f"[SCV-CORE] 카메라 #{state['camera_index']} -> #{switch_target} 전환 중...")
+                with cam_switch_lock:
+                    prev_cam = state["camera_index"]
+                    state["camera_opened"] = False
+                print(f"[SCV-CORE] 카메라 #{prev_cam} -> #{switch_target} 전환 중...")
                 try:
                     if cap is not None:
                         cap.release()
                 except Exception:
                     pass
                 time.sleep(0.15)
-                state["camera_index"] = switch_target
-                cap = open_camera_device(state["camera_index"])
+                new_cap = open_camera_device(switch_target)
+                with cam_switch_lock:
+                    state["camera_index"] = switch_target
+                    state["camera_opened"] = bool(new_cap is not None and new_cap.isOpened())
+                cap = new_cap
                 tracker.reset_person_lock()
+                analyzer.reset_calibration()
                 consecutive_failures = 0
                 continue
 
             if cap is None or not cap.isOpened():
-                print(f"[SCV-CORE] 카메라 #{state['camera_index']}가 열려있지 않습니다. 재연결 시도 중...")
+                with cam_switch_lock:
+                    state["camera_opened"] = False
+                    curr_cam_idx = state["camera_index"]
+                print(f"[SCV-CORE] 카메라 #{curr_cam_idx}가 열려있지 않습니다. 재연결 시도 중...")
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    cap = None
                 time.sleep(1.0)
-                cap = open_camera_device(state["camera_index"])
+                cap = open_camera_device(curr_cam_idx)
+                with cam_switch_lock:
+                    state["camera_opened"] = bool(cap is not None and cap.isOpened())
                 continue
 
             try:
@@ -423,22 +486,34 @@ def main():
                 # 2. Analyzer 연산 (3초 시간 버퍼 판정 및 100점 스코어러 연동)
                 issues, metrics, is_facing_side, status_texts, status_color = analyzer.evaluate(landmarks_data)
 
+                with analyzer._lock:
+                    curr_calib_state = analyzer.calib_state
+                    curr_neck_anchor = analyzer.base_neck_anchor
+                    curr_sh_dist = analyzer.base_sh_dist
+                    curr_pitch_threshold = analyzer.back_pitch_threshold
+                    is_ext_active = analyzer.is_external_sensor_active()
+                    active_sensor_angle = analyzer.external_sensor_pitch if is_ext_active else 0.0
+                    detailed_issues_snapshot = list(analyzer.latest_detailed_confirmed)
+
                 # 영점 완료(DONE) 진입 시 측정 대상자의 위치 및 어깨 스케일을 Tracker에 고정하여 타인 난입에 의한 관절 점프 방지
-                if analyzer.calib_state == 'DONE' and prev_calib_state != 'DONE':
-                    tracker.lock_calibrated_user(analyzer.base_neck_anchor, analyzer.base_sh_dist)
-                elif analyzer.calib_state != 'DONE' and prev_calib_state == 'DONE':
+                if curr_calib_state == 'DONE' and prev_calib_state != 'DONE':
+                    tracker.lock_calibrated_user(curr_neck_anchor, curr_sh_dist)
+                elif curr_calib_state != 'DONE' and prev_calib_state == 'DONE':
                     tracker.reset_person_lock()
-                prev_calib_state = analyzer.calib_state
+                prev_calib_state = curr_calib_state
+
+                with cam_switch_lock:
+                    show_lm = state["show_landmarks"]
                 
-                # 3. Renderer 렌더링 (단일 CAM 뷰 + 관절 포인트 On/Off + 실시간 각도 HUD)
+                # 3. Renderer 렌더링 (단일 CAM 뷰 + 관절 포인트 On/Off, 화면 텍스트/HUD 미표출)
                 output_frame = renderer.render(
                     frame=frame,
                     view_mode=view_mode,
                     landmarks_data=landmarks_data,
                     status_texts=status_texts,
                     status_color=status_color,
-                    show_landmarks=state["show_landmarks"],
-                    pitch_threshold=analyzer.back_pitch_threshold
+                    show_landmarks=show_lm,
+                    pitch_threshold=curr_pitch_threshold
                 )
                 
                 # 4. 앱(HTML <img>) 스트리밍 프레임 갱신 (포트 28080)
@@ -447,20 +522,14 @@ def main():
 
                 # 5. Spring Boot 백엔드로 1초 주기 판정 로그 전송 (포트 18080, 캘리브레이션 완료 시에만 적재)
                 if sender is not None:
-                    is_ext_active = analyzer.is_external_sensor_active()
-                    active_sensor_angle = (
-                        analyzer.external_sensor_pitch
-                        if is_ext_active
-                        else 0.0
-                    )
                     sender.send_posture_evaluation(
                         landmarks_data,
                         issues,
                         metrics,
                         is_facing_side,
-                        is_calibrated=(analyzer.calib_state == 'DONE'),
+                        is_calibrated=(curr_calib_state == 'DONE'),
                         sensor_angle=active_sensor_angle,
-                        detailed_issues=analyzer.latest_detailed_confirmed,
+                        detailed_issues=detailed_issues_snapshot,
                         sensor_connected=is_ext_active
                     )
 
