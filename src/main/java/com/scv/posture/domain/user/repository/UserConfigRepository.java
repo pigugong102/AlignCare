@@ -14,4 +14,7 @@ public interface UserConfigRepository extends JpaRepository<UserConfig, Long> {
 
     // # userId 존재 여부 확인
     boolean existsByUserId(String userId);
+
+    // # userId로 사용자 설정 삭제
+    void deleteByUserId(String userId);
 }

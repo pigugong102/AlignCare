@@ -5,7 +5,9 @@ import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ResponseBody;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @Controller
@@ -274,14 +276,17 @@ public class RootController {
         ));
     }
 
-    // # 음성 알림 파일 탐색 API (외부 sounds/ 폴더 및 static/sounds/ 폴더 자동 탐색)
+    // # 음성 알림 파일 탐색 API (외부 sounds/ 폴더 및 static/sounds/ 폴더 자동 탐색, AI 보이스/기타 지원)
     @org.springframework.web.bind.annotation.GetMapping("/api/sounds/resolve")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> resolveSoundFile(
-            @org.springframework.web.bind.annotation.RequestParam(value = "type", required = false, defaultValue = "TURTLE_NECK") String type) {
+            @org.springframework.web.bind.annotation.RequestParam(value = "type", required = false, defaultValue = "TURTLE_NECK") String type,
+            @org.springframework.web.bind.annotation.RequestParam(value = "voiceType", required = false, defaultValue = "ai_female") String voiceType) {
         String normalized = (type == null) ? "TURTLE_NECK" : type.trim().toUpperCase();
         String specificPrefix;
-        if (normalized.contains("BENT") || normalized.contains("TRUNK") || normalized.contains("FLEXION")) {
+        if (normalized.contains("TEST")) {
+            specificPrefix = "test";
+        } else if (normalized.contains("BENT") || normalized.contains("TRUNK") || normalized.contains("FLEXION")) {
             specificPrefix = "bent_back";
         } else if (normalized.contains("ROUND")) {
             specificPrefix = "round_shoulder";
@@ -291,24 +296,37 @@ public class RootController {
             specificPrefix = "turtle_neck";
         }
 
-        // 우선순위: 1) 부위별 파일(turtle_neck.mp3/m4a 등) -> 2) 공통 기본 파일(alert.mp3/m4a/wav)
-        String[] candidates = new String[] {
-                specificPrefix + ".mp3",
-                specificPrefix + ".m4a",
-                specificPrefix + ".wav",
-                specificPrefix + ".ogg",
-                "alert.mp3",
-                "alert.m4a",
-                "alert.wav",
-                "alert.ogg"
-        };
+        String folder = "";
+        if ("ai_female".equalsIgnoreCase(voiceType)) {
+            folder = "ai_female/";
+        } else if ("ai_male".equalsIgnoreCase(voiceType)) {
+            folder = "ai_male/";
+        }
 
-        for (String name : candidates) {
-            if (findSoundResource(name) != null) {
+        // 우선순위: 1) 해당 보이스 폴더 내 부위별 파일 -> 2) 해당 보이스 폴더 내 alert -> 3) 기본 루트 파일
+        List<String> candidates = new ArrayList<>();
+        if (!folder.isEmpty()) {
+            candidates.add(folder + specificPrefix + ".mp3");
+            candidates.add(folder + specificPrefix + ".m4a");
+            candidates.add(folder + specificPrefix + ".wav");
+            candidates.add(folder + "alert.mp3");
+            candidates.add(folder + "alert.m4a");
+        }
+        candidates.add(specificPrefix + ".mp3");
+        candidates.add(specificPrefix + ".m4a");
+        candidates.add(specificPrefix + ".wav");
+        candidates.add(specificPrefix + ".ogg");
+        candidates.add("alert.mp3");
+        candidates.add("alert.m4a");
+        candidates.add("alert.wav");
+        candidates.add("alert.ogg");
+
+        for (String path : candidates) {
+            if (findSoundResource(path) != null) {
                 Map<String, Object> found = new LinkedHashMap<>();
                 found.put("available", true);
-                found.put("filename", name);
-                found.put("url", "/api/sounds/file/" + name);
+                found.put("filename", path);
+                found.put("url", "/api/sounds/file/" + path);
                 return ResponseEntity.ok(found);
             }
         }
@@ -318,15 +336,17 @@ public class RootController {
         return ResponseEntity.ok(empty);
     }
 
-    // # 음성 알림 오디오 스트리밍 제공 API
-    @org.springframework.web.bind.annotation.GetMapping("/api/sounds/file/{filename:.+}")
+    // # 음성 알림 오디오 스트리밍 제공 API (단일 파일 및 서브 디렉토리 파일 지원)
+    @org.springframework.web.bind.annotation.GetMapping(value = {"/api/sounds/file/{filename:.+}", "/api/sounds/file/{dir}/{filename:.+}"})
     @ResponseBody
     public ResponseEntity<org.springframework.core.io.Resource> serveSoundFile(
+            @org.springframework.web.bind.annotation.PathVariable(value = "dir", required = false) String dir,
             @org.springframework.web.bind.annotation.PathVariable("filename") String filename) {
-        if (filename == null || filename.contains("..") || filename.contains("/") || filename.contains("\\")) {
+        String relativePath = (dir != null && !dir.isBlank()) ? (dir + "/" + filename) : filename;
+        if (relativePath.contains("..") || relativePath.contains("\\")) {
             return ResponseEntity.badRequest().build();
         }
-        org.springframework.core.io.Resource resource = findSoundResource(filename);
+        org.springframework.core.io.Resource resource = findSoundResource(relativePath);
         if (resource == null || !resource.exists()) {
             return ResponseEntity.notFound().build();
         }

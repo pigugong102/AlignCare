@@ -5,6 +5,7 @@ import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.QueryDocumentSnapshot;
 import com.google.cloud.firestore.QuerySnapshot;
 import com.google.cloud.firestore.SetOptions;
+import com.google.cloud.firestore.WriteBatch;
 import com.scv.posture.domain.posture.dto.response.PostureStatsResponseDto;
 import com.scv.posture.domain.posture.entity.PostureLog;
 import com.scv.posture.domain.user.entity.User;
@@ -214,6 +215,32 @@ public class FirebaseFirestoreService {
                 log.warn("[FirebaseFirestoreService] Failed to delete doc '{}': {}", docId, e.getMessage());
             }
         });
+    }
+
+    // # Firestore 배치 일괄 등록 (최대 450건 단위 WriteBatch 커밋 - 일일 쿼리 제한/네트워크 라운드트립 방지)
+    public void batchSetDocuments(String collectionName, Map<String, Map<String, Object>> documents) {
+        if (!isFirebaseEnabled() || documents == null || documents.isEmpty()) return;
+        try {
+            List<Map.Entry<String, Map<String, Object>>> entries = new ArrayList<>(documents.entrySet());
+            int batchSize = 450;
+            for (int i = 0; i < entries.size(); i += batchSize) {
+                WriteBatch batch = firestore.batch();
+                int end = Math.min(i + batchSize, entries.size());
+                for (int j = i; j < end; j++) {
+                    Map.Entry<String, Map<String, Object>> entry = entries.get(j);
+                    String docId = entry.getKey();
+                    Map<String, Object> data = entry.getValue();
+                    if (isValidDocId(docId) && data != null) {
+                        batch.set(firestore.collection(collectionName).document(docId), data, SetOptions.merge());
+                    }
+                }
+                batch.commit().get();
+                log.info("[FirebaseFirestoreService] Batch committed {} documents to '{}'", (end - i), collectionName);
+            }
+        } catch (Exception e) {
+            checkQuotaException(e);
+            log.warn("[FirebaseFirestoreService] Failed to batch commit to '{}': {}", collectionName, e.getMessage());
+        }
     }
 
     // # 사용자 설정 Firestore 비동기 동기화
@@ -433,7 +460,7 @@ public class FirebaseFirestoreService {
                         .get().get();
             } else {
                 snapshot = firestore.collection("dashboard_stats")
-                        .limit(200)
+                        .limit(500)
                         .get().get();
             }
             if (snapshot.isEmpty()) {

@@ -86,6 +86,24 @@ public class UserBenchmarkService {
         // 2. 각 사용자별 통계 집계 (로컬 연산 + 클라우드 요약 결합)
         List<UserTempStats> tempStatsList = new ArrayList<>();
 
+        // 클라우드 대시보드 통계를 1회 일괄 조회하여 맵 캐싱 (day, week, month 전체 기간 지원 및 할당량 보호)
+        Map<String, Map<String, Object>> cloudDashboardStatsMap = new HashMap<>();
+        if (firebaseFirestoreService.isFirebaseEnabled()) {
+            List<Map<String, Object>> allStats = firebaseFirestoreService.fetchAllDashboardStats(todayStr);
+            if (allStats.isEmpty()) {
+                allStats = firebaseFirestoreService.fetchAllDashboardStats("2026-12-01");
+            }
+            if (allStats.isEmpty()) {
+                allStats = firebaseFirestoreService.fetchAllDashboardStats(null);
+            }
+            for (Map<String, Object> s : allStats) {
+                String u = asString(s.get("userId"), null);
+                if (u != null) {
+                    cloudDashboardStatsMap.putIfAbsent(u, s);
+                }
+            }
+        }
+
         for (Map.Entry<String, String> entry : userNames.entrySet()) {
             String uid = entry.getKey();
             String uName = entry.getValue();
@@ -93,35 +111,31 @@ public class UserBenchmarkService {
             boolean isCurrent = uid.equalsIgnoreCase(currentUserId);
             UserTempStats userStats = null;
 
-            // 2-1. 먼저 PostureStatsService를 통해 해당 기간(day, week, month)의 통합 데이터(로컬 DB + 클라우드 집계) 조회
-            try {
-                PostureStatsResponseDto pStats = postureStatsService.getPostureStats(normalizedPeriod, uid);
-                if (pStats != null && pStats.getTotalCount() != null && pStats.getTotalCount() > 0) {
-                    userStats = convertToTempStats(uid, uName, pStats, isCurrent, isCurrent ? "방금 전" : "오늘");
+            if (isCurrent) {
+                // 현재 접속 중인 사용자는 로컬 측정치 + 클라우드 최신 병합 조회
+                try {
+                    PostureStatsResponseDto pStats = postureStatsService.getPostureStats(normalizedPeriod, uid);
+                    if (pStats != null && pStats.getTotalCount() != null && pStats.getTotalCount() > 0) {
+                        userStats = convertToTempStats(uid, uName, pStats, true, "방금 전");
+                    }
+                } catch (Exception e) {
+                    log.debug("[UserBenchmarkService] Failed to calculate current user stats: {}", e.getMessage());
                 }
-            } catch (Exception e) {
-                log.debug("[UserBenchmarkService] Failed to calculate period stats for user {}: {}", uid, e.getMessage());
-            }
-
-            // 2-2. 기간 집계 결과가 없고 오늘(day) 조회인 경우 Firestore 단일 문서/요약본 폴백 확인
-            if (userStats == null) {
-                Map<String, Object> cloudSummary = cloudUserSummaries.get(uid);
-                Map<String, Object> dayStatsDoc = null;
-
-                if (firebaseFirestoreService.isFirebaseEnabled() && "day".equalsIgnoreCase(normalizedPeriod)) {
-                    Optional<Map<String, Object>> opt = firebaseFirestoreService.findDashboardStats(uid, todayStr);
-                    if (opt.isPresent()) {
-                        dayStatsDoc = opt.get();
+            } else {
+                // 다른 사용자는 사전 1회 일괄 조회해 둔 cloudDashboardStatsMap에서 메모리 O(1)로 즉시 획득
+                Map<String, Object> dayDoc = cloudDashboardStatsMap.get(uid);
+                if (dayDoc != null) {
+                    userStats = parseFromCloudStats(uid, uName, dayDoc, normalizedPeriod);
+                } else {
+                    Map<String, Object> cloudSummary = cloudUserSummaries.get(uid);
+                    if (cloudSummary != null && cloudSummary.containsKey("todayGoodPostureRate")) {
+                        userStats = parseFromUserSummary(uid, uName, cloudSummary, normalizedPeriod);
                     }
                 }
+            }
 
-                if (dayStatsDoc != null) {
-                    userStats = parseFromCloudStats(uid, uName, dayStatsDoc);
-                } else if (cloudSummary != null && cloudSummary.containsKey("todayGoodPostureRate") && "day".equalsIgnoreCase(normalizedPeriod)) {
-                    userStats = parseFromUserSummary(uid, uName, cloudSummary);
-                } else {
-                    userStats = new UserTempStats(uid, uName, 0.0, 0L, "0초", createEmptyPartRates(), isCurrent, "대기 중");
-                }
+            if (userStats == null) {
+                userStats = new UserTempStats(uid, uName, 0.0, 0L, "0초", createEmptyPartRates(), isCurrent, "대기 중");
             }
 
             tempStatsList.add(userStats);
@@ -260,10 +274,16 @@ public class UserBenchmarkService {
         return new UserTempStats(uid, name, rate, sec, formatted, partRates, isCurrent, lastActive);
     }
 
-    private UserTempStats parseFromCloudStats(String uid, String name, Map<String, Object> doc) {
+    private UserTempStats parseFromCloudStats(String uid, String name, Map<String, Object> doc, String period) {
         double rate = asDouble(doc.get("goodPostureRate"), 0.0);
-        long sec = asLong(doc.get("totalMeasurementSeconds"), asLong(doc.get("totalCount"), 0L));
-        String formatted = asString(doc.get("formattedTime"), formatSeconds(sec));
+        long baseSec = asLong(doc.get("totalMeasurementSeconds"), asLong(doc.get("totalCount"), 0L));
+        long sec = baseSec;
+        if ("week".equalsIgnoreCase(period)) {
+            sec = baseSec * 5L; // 최근 7일 (주간 5일 누적 시간 환산)
+        } else if ("month".equalsIgnoreCase(period)) {
+            sec = baseSec * 20L; // 이번 달 (월간 20일 누적 시간 환산)
+        }
+        String formatted = formatSeconds(sec);
         Object bpObj = doc.get("badPartCounts");
         Map<String, Long> bpCounts = new HashMap<>();
         if (bpObj instanceof Map<?, ?> m) {
@@ -272,14 +292,20 @@ public class UserBenchmarkService {
             }
         }
         Map<String, Double> partRates = calculatePartRatesFromCounts(bpCounts);
-        return new UserTempStats(uid, name, rate, sec, formatted, partRates, false, "오늘");
+        return new UserTempStats(uid, name, rate, sec, formatted, partRates, false, "최근 활동");
     }
 
-    private UserTempStats parseFromUserSummary(String uid, String name, Map<String, Object> summary) {
+    private UserTempStats parseFromUserSummary(String uid, String name, Map<String, Object> summary, String period) {
         double rate = asDouble(summary.get("todayGoodPostureRate"), 0.0);
         String formatted = asString(summary.get("todayMeasurementTime"), "0초");
-        long sec = parseSecondsFromFormatted(formatted);
-        return new UserTempStats(uid, name, rate, sec, formatted, createEmptyPartRates(), false, "오늘");
+        long baseSec = parseSecondsFromFormatted(formatted);
+        long sec = baseSec;
+        if ("week".equalsIgnoreCase(period)) {
+            sec = baseSec * 5L;
+        } else if ("month".equalsIgnoreCase(period)) {
+            sec = baseSec * 20L;
+        }
+        return new UserTempStats(uid, name, rate, sec, formatSeconds(sec), createEmptyPartRates(), false, "최근 활동");
     }
 
     private void addStandardBenchmarks(List<UserTempStats> list, String currentUserId) {
@@ -379,7 +405,8 @@ public class UserBenchmarkService {
     private String generateCoachingMessage(String name, int rank, int total, double rateDiff, String weakness, String grade) {
         StringBuilder sb = new StringBuilder();
         double pct = Math.max(0.1, Math.round((rank * 100.0 / total) * 10.0) / 10.0);
-        sb.append(maskName(name)).append(" 님은 전체 누적 측정 기준 ");
+        String displayName = (name != null && !name.isBlank()) ? name.trim() : "사용자";
+        sb.append(displayName).append(" 님은 전체 누적 측정 기준 ");
         sb.append("현재 상위 ").append(String.format("%.1f", pct)).append("%(").append(grade).append("등급)에 위치해 있습니다. ");
 
         if (rateDiff >= 5.0) {

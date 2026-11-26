@@ -109,7 +109,16 @@ public class AuthService {
     @Transactional
     public AuthResponseDto register(RegisterRequestDto dto) {
         String input = dto.getEmail().trim();
-        if (!input.contains("@") && (input.contains("/") || input.length() > 50)) {
+        // 한글 포함 여부 검증 (아이디 및 이메일에 한글 불가)
+        if (input.matches(".*[ㄱ-ㅎㅏ-ㅣ가-힣].*")) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "아이디에는 한글을 사용할 수 없습니다. (영문 및 숫자 사용 권장)");
+        }
+        if (!input.contains("@")) {
+            if (!input.matches("^[a-zA-Z0-9_.-]{3,50}$")) {
+                throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "아이디는 3~50자의 영문, 숫자, 특수문자(-, _, .)만 사용 가능합니다.");
+            }
+        }
+        if (input.contains("/") || input.length() > 50) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "아이디 형식이 올바르지 않습니다 (50자 이하, '/' 불가).");
         }
         if (userRepository.existsByEmail(input) || userRepository.existsByUserId(input)) {
@@ -391,8 +400,11 @@ public class AuthService {
         String oldUserId = (targetUserId != null && !targetUserId.isBlank()) ? targetUserId.trim() : getActiveUserId();
         String newUserId = dto.getNewUserId().trim();
 
-        if (newUserId.contains("/") || newUserId.length() > 50) {
-            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "아이디는 50자 이하이며 '/' 문자를 포함할 수 없습니다.");
+        if (newUserId.matches(".*[ㄱ-ㅎㅏ-ㅣ가-힣].*")) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "아이디에는 한글을 사용할 수 없습니다. (영문 및 숫자 사용 권장)");
+        }
+        if (!newUserId.matches("^[a-zA-Z0-9_.-]{3,50}$")) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE, "아이디는 3~50자의 영문, 숫자, 특수문자(-, _, .)만 사용 가능합니다.");
         }
 
         if (oldUserId.equals(newUserId)) {
@@ -481,6 +493,45 @@ public class AuthService {
         User saved = userRepository.save(user);
         firebaseFirestoreService.syncUser(saved);
         log.info("[AuthService] Password updated successfully for user: {}", uid);
+    }
+
+    // # 4. 회원 탈퇴 (로컬 DB 및 Firestore 일괄 영구 삭제)
+    @Transactional
+    public void deleteAccount(String targetUserId, String password) {
+        String uid = (targetUserId != null && !targetUserId.isBlank()) ? targetUserId.trim() : getActiveUserId();
+        User user = userRepository.findByUserId(uid)
+                .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "사용자를 찾을 수 없습니다: " + uid));
+
+        if (password != null && !password.isBlank() && user.getPassword() != null && !user.getPassword().isBlank()) {
+            String inputHashed = hashPassword(password);
+            if (!user.getPassword().equals(inputHashed)) {
+                throw new CustomException(ErrorCode.INVALID_PASSWORD, "비밀번호가 일치하지 않아 회원탈퇴를 진행할 수 없습니다.");
+            }
+        }
+
+        // 1. 해당 사용자의 자세 측정 로그 벌크 영구 삭제
+        postureLogRepository.deleteByUserIdBulk(uid);
+
+        // 2. 해당 사용자의 설정 정보 삭제
+        userConfigRepository.deleteByUserId(uid);
+
+        // 3. 사용자 계정 삭제
+        userRepository.delete(user);
+
+        // 4. Firebase Firestore 클라우드 동기화 문서 삭제
+        firebaseFirestoreService.deleteDocument("users", uid);
+        firebaseFirestoreService.deleteDocument("user_configs", uid);
+
+        // 5. 캐시 초기화
+        postureStatsService.clearStatsCache(uid);
+        UserBenchmarkService.clearBenchmarkCache();
+
+        // 6. 활성 사용자 초기화
+        if (uid.equals(getActiveUserId())) {
+            setActiveUserId("user1");
+        }
+
+        log.info("[AuthService] Account deleted successfully: {}", uid);
     }
 
     // # 헬퍼: 이메일 기반 고유 userId 생성

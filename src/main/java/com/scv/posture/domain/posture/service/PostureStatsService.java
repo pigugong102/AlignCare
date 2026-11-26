@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -80,33 +81,52 @@ public class PostureStatsService {
 
         LocalDateTime startTime;
         LocalDateTime endTime;
+        YearMonth targetYm = null;
+        LocalDate targetSpecificDate = null;
+        if (normalizedPeriod.matches("^\\d{4}-\\d{2}-\\d{2}$")) {
+            try {
+                targetSpecificDate = LocalDate.parse(normalizedPeriod);
+            } catch (Exception ignored) {}
+        } else if (normalizedPeriod.matches("^\\d{4}-\\d{2}$")) {
+            try {
+                targetYm = YearMonth.parse(normalizedPeriod);
+            } catch (Exception ignored) {}
+        }
 
-        switch (normalizedPeriod) {
-            case "day":
-                startTime = LocalDate.now().atStartOfDay();
-                endTime = LocalDate.now().atTime(LocalTime.MAX);
-                break;
-            case "week":
-                startTime = LocalDate.now().minusDays(6).atStartOfDay();
-                endTime = LocalDate.now().atTime(LocalTime.MAX);
-                break;
-            case "month":
-                startTime = LocalDate.now().withDayOfMonth(1).atStartOfDay();
-                endTime = LocalDate.now().atTime(LocalTime.MAX);
-                break;
-            default:
-                throw new CustomException(ErrorCode.INVALID_PERIOD_TYPE,
-                        "통계 조회 기간은 'day', 'week', 'month' 중 하나여야 합니다. (입력값: " + period + ")");
+        if (targetSpecificDate != null) {
+            startTime = targetSpecificDate.atStartOfDay();
+            endTime = targetSpecificDate.atTime(LocalTime.MAX);
+        } else if (targetYm != null) {
+            startTime = targetYm.atDay(1).atStartOfDay();
+            endTime = targetYm.atEndOfMonth().atTime(LocalTime.MAX);
+        } else {
+            switch (normalizedPeriod) {
+                case "day":
+                    startTime = LocalDate.now().atStartOfDay();
+                    endTime = LocalDate.now().atTime(LocalTime.MAX);
+                    break;
+                case "week":
+                    startTime = LocalDate.now().minusDays(6).atStartOfDay();
+                    endTime = LocalDate.now().atTime(LocalTime.MAX);
+                    break;
+                case "month":
+                    startTime = LocalDate.now().withDayOfMonth(1).atStartOfDay();
+                    endTime = LocalDate.now().atTime(LocalTime.MAX);
+                    break;
+                default:
+                    throw new CustomException(ErrorCode.INVALID_PERIOD_TYPE,
+                            "통계 조회 기간은 'day', 'week', 'month', 'YYYY-MM-DD' 또는 'YYYY-MM' 형식이어야 합니다. (입력값: " + period + ")");
+            }
         }
 
         PostureStatsResponseDto localStats = calculateLocalStats(normalizedPeriod, targetUserId, startTime, endTime);
 
-        if ("day".equalsIgnoreCase(normalizedPeriod)) {
+        if ("day".equalsIgnoreCase(normalizedPeriod) || targetSpecificDate != null) {
             PostureStatsResponseDto response = localStats;
 
             if (firebaseFirestoreService.isFirebaseEnabled()) {
-                String todayStr = LocalDate.now().toString();
-                String cacheKey = targetUserId + "_day_" + todayStr;
+                String queryDateStr = (targetSpecificDate != null) ? targetSpecificDate.toString() : LocalDate.now().toString();
+                String cacheKey = targetUserId + "_day_" + queryDateStr;
                 long nowMs = System.currentTimeMillis();
                 CachedCloudStats cached = cloudDocCache.get(cacheKey);
                 Map<String, Object> cloudData = null;
@@ -115,7 +135,7 @@ public class PostureStatsService {
                     cloudData = cached.rawData;
                 } else {
                     try {
-                        Optional<Map<String, Object>> opt = firebaseFirestoreService.findDashboardStats(targetUserId, todayStr);
+                        Optional<Map<String, Object>> opt = firebaseFirestoreService.findDashboardStats(targetUserId, queryDateStr);
                         if (opt.isPresent()) {
                             cloudData = opt.get();
                             cloudDocCache.put(cacheKey, new CachedCloudStats(cloudData, nowMs));
@@ -136,27 +156,36 @@ public class PostureStatsService {
                 }
             }
 
-            // Firebase Cloud Firestore에 일별 요약 통계 동기화 (내 로컬 측정치 + 세션 복구 차분만 3분 쿨다운으로 적재)
-            if (localStats.getTotalCount() > 0L && firebaseFirestoreService.isFirebaseEnabled()) {
+            // Firebase Cloud Firestore에 일별 요약 통계 동기화 (오늘 날짜인 경우에만 동기화)
+            boolean isToday = targetSpecificDate == null || targetSpecificDate.equals(LocalDate.now());
+            if (isToday && localStats.getTotalCount() > 0L && firebaseFirestoreService.isFirebaseEnabled()) {
                 long nowMs = System.currentTimeMillis();
                 Long lastStatsSync = lastDashboardStatsSyncMap.get(targetUserId);
                 if (lastStatsSync == null || (nowMs - lastStatsSync) >= 180_000L) {
                     lastDashboardStatsSyncMap.put(targetUserId, nowMs);
                     String todayStr = LocalDate.now().toString();
                     PostureStatsResponseDto myDeviceStatsToSync = combineWithRecoveredSameDeviceDelta(targetUserId, todayStr, localStats);
-                    firebaseFirestoreService.syncDashboardStats(targetUserId, normalizedPeriod, myDeviceStatsToSync);
+                    firebaseFirestoreService.syncDashboardStats(targetUserId, "day", myDeviceStatsToSync);
                 }
             }
 
             return response;
 
-        } else if ("week".equalsIgnoreCase(normalizedPeriod) || "month".equalsIgnoreCase(normalizedPeriod)) {
+        } else if ("week".equalsIgnoreCase(normalizedPeriod) || "month".equalsIgnoreCase(normalizedPeriod) || targetYm != null) {
             if (firebaseFirestoreService.isFirebaseEnabled()) {
                 try {
-                    LocalDate sDate = "week".equalsIgnoreCase(normalizedPeriod)
-                            ? LocalDate.now().minusDays(6)
-                            : LocalDate.now().withDayOfMonth(1);
-                    LocalDate eDate = LocalDate.now();
+                    LocalDate sDate;
+                    LocalDate eDate;
+                    if (targetYm != null) {
+                        sDate = targetYm.atDay(1);
+                        eDate = targetYm.equals(YearMonth.now()) ? LocalDate.now() : targetYm.atEndOfMonth();
+                    } else if ("week".equalsIgnoreCase(normalizedPeriod)) {
+                        sDate = LocalDate.now().minusDays(6);
+                        eDate = LocalDate.now();
+                    } else {
+                        sDate = LocalDate.now().withDayOfMonth(1);
+                        eDate = LocalDate.now();
+                    }
                     List<Map<String, Object>> dailyList = new ArrayList<>(
                             firebaseFirestoreService.fetchDashboardStatsRange(targetUserId, sDate, eDate)
                     );
@@ -166,21 +195,23 @@ public class PostureStatsService {
                         mergeUnsyncedPastLocalStats(dailyList, targetUserId, sDate, eDate);
                     }
 
-                    // 오늘 날짜의 최신 병합 데이터(다른 기기 + 로컬)를 dailyList의 오늘 날짜에 반영하여 주간/월간 통계에도 실시간 측정치 즉시 연동
-                    PostureStatsResponseDto todayCombined = getPostureStats("day", targetUserId);
-                    if (todayCombined != null && todayCombined.getTotalCount() != null && todayCombined.getTotalCount() > 0L) {
-                        String todayStr = LocalDate.now().toString();
-                        Map<String, Object> todayMap = convertDayDtoToMap(todayCombined, todayStr);
-                        boolean found = false;
-                        for (int i = 0; i < dailyList.size(); i++) {
-                            if (todayStr.equals(asString(dailyList.get(i).get("date"), ""))) {
-                                dailyList.set(i, todayMap);
-                                found = true;
-                                break;
+                    // 오늘 날짜가 조회 기간 내에 포함되어 있는 경우에만 오늘 최신 병합 데이터 반영
+                    if (!LocalDate.now().isBefore(sDate) && !LocalDate.now().isAfter(eDate)) {
+                        PostureStatsResponseDto todayCombined = getPostureStats("day", targetUserId);
+                        if (todayCombined != null && todayCombined.getTotalCount() != null && todayCombined.getTotalCount() > 0L) {
+                            String todayStr = LocalDate.now().toString();
+                            Map<String, Object> todayMap = convertDayDtoToMap(todayCombined, todayStr);
+                            boolean found = false;
+                            for (int i = 0; i < dailyList.size(); i++) {
+                                if (todayStr.equals(asString(dailyList.get(i).get("date"), ""))) {
+                                    dailyList.set(i, todayMap);
+                                    found = true;
+                                    break;
+                                }
                             }
-                        }
-                        if (!found) {
-                            dailyList.add(todayMap);
+                            if (!found) {
+                                dailyList.add(todayMap);
+                            }
                         }
                     }
 
@@ -1032,14 +1063,16 @@ public class PostureStatsService {
             else hourlyStats.get(key)[1]++;
         }
 
-        if ("day".equalsIgnoreCase(normalizedPeriod)) {
-            // 오늘 00시부터 23시까지 24시간 전체 (00시 ~ 23시)
-            LocalDate today = LocalDate.now();
+        if ("day".equalsIgnoreCase(normalizedPeriod) || normalizedPeriod.matches("^\\d{4}-\\d{2}-\\d{2}$")) {
+            // 해당 일자의 00시부터 23시까지 24시간 전체 (00시 ~ 23시)
+            LocalDate targetDate = normalizedPeriod.matches("^\\d{4}-\\d{2}-\\d{2}$")
+                    ? LocalDate.parse(normalizedPeriod)
+                    : (startTime != null ? startTime.toLocalDate() : LocalDate.now());
 
             for (int h = 0; h < 24; h++) {
                 String label = String.format("%02d시", h);
-                String detailTime = String.format("%d월 %d일 %02d시", today.getMonthValue(), today.getDayOfMonth(), h);
-                String key = String.format("%s-%02d", today.format(DateTimeFormatter.ofPattern("yyyyMMdd")), h);
+                String detailTime = String.format("%d월 %d일 %02d시", targetDate.getMonthValue(), targetDate.getDayOfMonth(), h);
+                String key = String.format("%s-%02d", targetDate.format(DateTimeFormatter.ofPattern("yyyyMMdd")), h);
                 int[] stats = hourlyStats.get(key);
 
                 if (stats != null && (stats[0] + stats[1]) > 0) {
@@ -1136,17 +1169,17 @@ public class PostureStatsService {
                 }
             }
 
-        } else if ("month".equalsIgnoreCase(normalizedPeriod)) {
-            // 이번달 (1일 ~ 말일 날짜 단위 표기 및 일평균 포인트 산출)
-            LocalDate today = LocalDate.now();
-            int totalDays = today.lengthOfMonth();
+        } else if ("month".equalsIgnoreCase(normalizedPeriod) || normalizedPeriod.matches("^\\d{4}-\\d{2}$")) {
+            // 월간 (1일 ~ 말일 날짜 단위 표기 및 일평균 포인트 산출)
+            YearMonth targetMonth = normalizedPeriod.matches("^\\d{4}-\\d{2}$") ? YearMonth.parse(normalizedPeriod) : YearMonth.from(startTime);
+            int totalDays = targetMonth.lengthOfMonth();
 
             for (int d = 1; d <= totalDays; d++) {
                 // 해당 일자 하루 전체의 통계 집계 (일평균 파란색 선용)
                 long dayGoodTotal = 0;
                 long dayBadTotal = 0;
                 for (int h = 0; h < 24; h++) {
-                    String key = String.format("%04d%02d%02d-%02d", today.getYear(), today.getMonthValue(), d, h);
+                    String key = String.format("%04d%02d%02d-%02d", targetMonth.getYear(), targetMonth.getMonthValue(), d, h);
                     int[] stats = hourlyStats.get(key);
                     if (stats != null) {
                         dayGoodTotal += stats[0];
@@ -1164,8 +1197,8 @@ public class PostureStatsService {
                 for (int h = 0; h < 24; h++) {
                     String label = (isMajorDate && h == 12) ? String.format("%d일", d) : "";
                     String detailTime = String.format("%d월 %d일 %02d시",
-                            today.getMonthValue(), d, h);
-                    String key = String.format("%04d%02d%02d-%02d", today.getYear(), today.getMonthValue(), d, h);
+                            targetMonth.getMonthValue(), d, h);
+                    String key = String.format("%04d%02d%02d-%02d", targetMonth.getYear(), targetMonth.getMonthValue(), d, h);
                     int[] stats = hourlyStats.get(key);
 
                     // h == 12 (정오)에만 해당 날짜의 일평균 바른 자세율(dailyAvgRate)을 부여 (미측정일은 null)
@@ -1540,11 +1573,12 @@ public class PostureStatsService {
                             .build());
                 }
             }
-        } else if ("month".equalsIgnoreCase(period)) {
-            int totalDays = today.lengthOfMonth();
+        } else if ("month".equalsIgnoreCase(period) || period.matches("^\\d{4}-\\d{2}$")) {
+            YearMonth targetMonth = period.matches("^\\d{4}-\\d{2}$") ? YearMonth.parse(period) : YearMonth.from(startTime);
+            int totalDays = targetMonth.lengthOfMonth();
 
             for (int d = 1; d <= totalDays; d++) {
-                String dKey = String.format("%04d-%02d-%02d", today.getYear(), today.getMonthValue(), d);
+                String dKey = String.format("%04d-%02d-%02d", targetMonth.getYear(), targetMonth.getMonthValue(), d);
                 Map<String, Object> dData = dateMap.get(dKey);
 
                 Double dayAvg = null;
@@ -1577,7 +1611,7 @@ public class PostureStatsService {
 
                 for (int h = 0; h < 24; h++) {
                     String label = (isMajorDate && h == 12) ? String.format("%d일", d) : "";
-                    String detailTime = String.format("%d월 %d일 %02d시", today.getMonthValue(), d, h);
+                    String detailTime = String.format("%d월 %d일 %02d시", targetMonth.getMonthValue(), d, h);
                     Double dailyAvg = (h == 12) ? dayAvg : null;
 
                     Double gr = null;

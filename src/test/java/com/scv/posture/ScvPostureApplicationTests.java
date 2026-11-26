@@ -17,8 +17,10 @@ import com.scv.posture.domain.posture.service.PostureLogService;
 import com.scv.posture.domain.posture.service.PostureStatsService;
 import com.scv.posture.domain.user.dto.response.UserConfigResponseDto;
 import com.scv.posture.domain.user.entity.User;
+import com.scv.posture.domain.user.repository.UserConfigRepository;
 import com.scv.posture.domain.user.repository.UserRepository;
 import com.scv.posture.domain.user.service.UserConfigService;
+import com.scv.posture.global.exception.CustomException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +43,9 @@ class ScvPostureApplicationTests {
 
     @Autowired
     private UserConfigService userConfigService;
+
+    @Autowired
+    private UserConfigRepository userConfigRepository;
 
     @Autowired
     private AuthService authService;
@@ -244,5 +249,24 @@ class ScvPostureApplicationTests {
 
         // 구 아이디는 더 이상 조회되지 않음 확인
         assertTrue(userRepository.findByUserId(origUid).isEmpty());
+
+        // 4. 회원 탈퇴 검증
+        authService.deleteAccount(newUid, "newPass456");
+        assertTrue(userRepository.findByUserId(newUid).isEmpty(), "탈퇴 후 유저 정보가 삭제되어야 합니다.");
+        assertTrue(userConfigRepository.findByUserId(newUid).isEmpty(), "탈퇴 후 유저 설정이 삭제되어야 합니다.");
+    }
+
+    @Test
+    @DisplayName("회원가입 시 아이디에 한글 포함 시 차단 검증")
+    void testKoreanUserIdRejected() {
+        RegisterRequestDto regKorean = RegisterRequestDto.builder()
+                .name("테스터")
+                .email("홍길동123")
+                .password("pass1234")
+                .build();
+
+        assertThrows(CustomException.class, () -> {
+            authService.register(regKorean);
+        }, "아이디에 한글이 포함된 경우 회원가입이 거절되어야 합니다.");
     }
 }

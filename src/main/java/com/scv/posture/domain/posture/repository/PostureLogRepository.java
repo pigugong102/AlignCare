@@ -37,6 +37,11 @@ public interface PostureLogRepository extends JpaRepository<PostureLog, Long> {
     @Query("UPDATE PostureLog p SET p.userId = :newUserId WHERE p.userId = :oldUserId")
     int updateUserIdBulk(@Param("oldUserId") String oldUserId, @Param("newUserId") String newUserId);
 
+    // # [사용자 탈퇴] 특정 사용자의 모든 자세 측정 로그 벌크 영구 삭제
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("DELETE FROM PostureLog p WHERE p.userId = :userId")
+    int deleteByUserIdBulk(@Param("userId") String userId);
+
     // # [전체 / 호환용] 특정 기간 자세 측정 로그 벌크 삭제
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("DELETE FROM PostureLog p WHERE p.timestamp >= :start AND p.timestamp <= :end")
