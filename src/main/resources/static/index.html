@@ -1180,9 +1180,15 @@
                     <div class="flex items-center gap-2 flex-wrap sm:flex-nowrap">
                         <!-- 오늘 버튼 (빠른 오늘 대시보드 조회) -->
                         <div class="inline-flex p-0.5 bg-[#0f1117] rounded-lg border border-zinc-800 text-xs font-medium">
-                            <button type="button" onclick="selectTodayDashboard()" id="btnDashboardToday" class="px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 bg-blue-600 text-white shadow-sm">
-                                <i class="fa-solid fa-clock-rotate-left text-[11px]"></i>
+                            <button type="button" onclick="selectTodayDashboard()" id="btnDashboardToday" class="px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center justify-center bg-blue-600 text-white shadow-sm">
                                 <span>오늘</span>
+                            </button>
+                        </div>
+
+                        <!-- 최근 7일 버튼 -->
+                        <div class="inline-flex p-0.5 bg-[#0f1117] rounded-lg border border-zinc-800 text-xs font-medium">
+                            <button type="button" onclick="selectWeekDashboard()" id="btnDashboardWeek" class="px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40">
+                                <span>최근 7일</span>
                             </button>
                         </div>
 
@@ -1491,17 +1497,35 @@
                         <span>사용자 통계 및 상대 비교</span>
                     </h2>
 
-                    <div class="flex items-center gap-2">
-                        <!-- # 기간 선택 (오늘, 최근 7일, 이번달) -->
-                        <div class="flex items-center bg-[#0a0c12] p-1 rounded-xl border border-zinc-800 text-xs select-none">
-                            <button type="button" onclick="switchBenchmarkPeriod('day')" id="btnBenchmarkPeriodDay" class="px-3 py-1.5 rounded-lg font-semibold transition-all bg-blue-600 text-white shadow-sm">
-                                오늘
+                    <div class="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                        <!-- 오늘 버튼 -->
+                        <div class="inline-flex p-0.5 bg-[#0f1117] rounded-lg border border-zinc-800 text-xs font-medium">
+                            <button type="button" onclick="switchBenchmarkPeriod('day')" id="btnBenchmarkPeriodDay" class="px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center justify-center bg-blue-600 text-white shadow-sm">
+                                <span>오늘</span>
                             </button>
-                            <button type="button" onclick="switchBenchmarkPeriod('week')" id="btnBenchmarkPeriodWeek" class="px-3 py-1.5 rounded-lg font-semibold transition-all text-zinc-400 hover:text-zinc-200">
-                                최근 7일
+                        </div>
+
+                        <!-- 최근 7일 버튼 -->
+                        <div class="inline-flex p-0.5 bg-[#0f1117] rounded-lg border border-zinc-800 text-xs font-medium">
+                            <button type="button" onclick="switchBenchmarkPeriod('week')" id="btnBenchmarkPeriodWeek" class="px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40">
+                                <span>최근 7일</span>
                             </button>
-                            <button type="button" onclick="switchBenchmarkPeriod('month')" id="btnBenchmarkPeriodMonth" class="px-3 py-1.5 rounded-lg font-semibold transition-all text-zinc-400 hover:text-zinc-200">
-                                이번달
+                        </div>
+
+                        <!-- 달력 월 선택기 (월 단위 이동) -->
+                        <div id="benchmarkCalendarBox" class="flex items-center bg-[#0f1117] rounded-lg border border-zinc-800 p-0.5 text-xs select-none">
+                            <button type="button" onclick="navigateBenchmarkMonth(-1)" class="p-1.5 hover:text-white text-zinc-400 hover:bg-zinc-800/60 rounded-md transition-all active:scale-95" title="이전 달">
+                                <i class="fa-solid fa-chevron-left text-[11px]"></i>
+                            </button>
+                            
+                            <label for="benchmarkMonthInput" onclick="onBenchmarkCalendarClick(event)" class="flex items-center gap-1.5 px-3 py-1 cursor-pointer text-zinc-200 hover:text-blue-400 transition-colors">
+                                <i class="fa-regular fa-calendar-days text-blue-400 text-xs"></i>
+                                <span id="benchmarkMonthLabel" class="font-semibold tabular-nums text-xs">2026년 11월</span>
+                                <input type="month" id="benchmarkMonthInput" onchange="onBenchmarkMonthChange(this.value)" class="sr-only" />
+                            </label>
+
+                            <button type="button" onclick="navigateBenchmarkMonth(1)" id="btnBenchmarkNextMonth" class="p-1.5 hover:text-white text-zinc-400 hover:bg-zinc-800/60 rounded-md transition-all active:scale-95" title="다음 달">
+                                <i class="fa-solid fa-chevron-right text-[11px]"></i>
                             </button>
                         </div>
 
@@ -2577,6 +2601,10 @@
         let postureChartInstance = null;
         let trendLineChartInstance = null;
         let benchmarkRadarChartInstance = null;
+        let currentBenchmarkMonth = (() => {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        })();
         let currentBenchmarkPeriod = 'day';
         let isBenchmarkLoading = false;
         let currentTrendPoints = [];
@@ -2727,6 +2755,7 @@
                 }, 60);
             } else if (tab === 'benchmark') {
                 stopDashboardPolling();
+                updateBenchmarkMonthUI();
                 loadBenchmarkStats();
                 setTimeout(() => {
                     if (typeof benchmarkRadarChartInstance !== 'undefined' && benchmarkRadarChartInstance) {
@@ -4947,23 +4976,24 @@
             if (typeof updateTrendChart === 'function') updateTrendChart(reqPeriod, data);
         }
 
-        // # 통계 데이터 조회 (달력으로 월 선택 시 1회 불러와 로컬스토리지에 저장 후 재사용)
+        // # 통계 데이터 조회 (달력으로 월/기간 선택 시 1회 불러와 로컬스토리지에 저장 후 재사용)
         async function loadStats(forceRefresh = false) {
             if (currentPeriod === 'delete') return;
             const reqSeq = ++statsRequestSeq;
             const isToday = (currentPeriod === 'day');
-            const reqPeriod = isToday ? 'day' : currentDashboardMonth;
+            const isWeek = (currentPeriod === 'week');
+            const reqPeriod = isToday ? 'day' : (isWeek ? 'week' : currentDashboardMonth);
             const targetUid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
-            const cacheKey = `aligncare_dash_month_${targetUid}_${reqPeriod}`;
+            const cacheKey = `aligncare_dash_v4_${targetUid}_${reqPeriod}`;
 
-            // 1. 이미 저장된 데이터가 있고 오늘이 아닌 과거 월이며 강제 새로고침이 아니면 캐시에서 즉시 렌더링 (0초 즉시 표시, Firebase 요청 0건)
+            // 1. 이미 저장된 데이터가 있고 오늘이 아닌 과거/고정 기간이며 강제 새로고침이 아니면 캐시에서 즉시 렌더링 (0초 즉시 표시, Firebase 요청 0건)
             if (!forceRefresh && !isToday) {
                 try {
                     const saved = localStorage.getItem(cacheKey);
                     if (saved) {
                         const parsed = JSON.parse(saved);
                         if (parsed && (parsed.totalCount != null || parsed.goodPostureRate != null)) {
-                            if (reqSeq === statsRequestSeq && (currentPeriod !== 'delete' && (currentPeriod === 'day' ? isToday : currentDashboardMonth === reqPeriod))) {
+                            if (reqSeq === statsRequestSeq && (currentPeriod !== 'delete' && (isToday ? currentPeriod === 'day' : (isWeek ? currentPeriod === 'week' : currentDashboardMonth === reqPeriod)))) {
                                 renderDashboardData(parsed, reqPeriod);
                             }
                             return;
@@ -4978,18 +5008,18 @@
                 if (!res.ok) throw new Error('통계 데이터를 불러오지 못했습니다.');
                 const data = await res.json();
 
-                // 과거 월인 경우 불변 데이터이므로 로컬 스토리지에 캐시
+                // 과거/고정 기간인 경우 로컬 스토리지에 캐시
                 if (!isToday) {
                     try {
                         localStorage.setItem(cacheKey, JSON.stringify(data));
                     } catch (e) {}
                 }
 
-                if (reqSeq !== statsRequestSeq || (currentPeriod !== 'delete' && (currentPeriod === 'day' ? !isToday : currentDashboardMonth !== reqPeriod))) return;
+                if (reqSeq !== statsRequestSeq || (currentPeriod !== 'delete' && (isToday ? currentPeriod !== 'day' : (isWeek ? currentPeriod !== 'week' : currentDashboardMonth !== reqPeriod)))) return;
 
                 renderDashboardData(data, reqPeriod);
             } catch (err) {
-                if (reqSeq === statsRequestSeq && (currentPeriod !== 'delete' && (currentPeriod === 'day' ? isToday : currentDashboardMonth === reqPeriod))) {
+                if (reqSeq === statsRequestSeq && (currentPeriod !== 'delete' && (isToday ? currentPeriod === 'day' : (isWeek ? currentPeriod === 'week' : currentDashboardMonth === reqPeriod)))) {
                     renderLocalStatsFallback();
                 }
             } finally {
@@ -5441,6 +5471,10 @@
                 if (titleEl) titleEl.innerText = '오늘 시간대별 자세 유지율 및 불량 자세 빈도';
                 if (subEl) subEl.innerText = '오늘 24시간 시간대별 자세 유지 패턴 및 변화 추이입니다.';
                 if (btnDailyAvg) btnDailyAvg.classList.add('hidden');
+            } else if (currentPeriod === 'week') {
+                if (titleEl) titleEl.innerText = '최근 7일 시간대별 자세 유지율 및 불량 자세 빈도';
+                if (subEl) subEl.innerText = '최근 7일간의 시간대별 자세 유지 패턴 및 변화 추이입니다.';
+                if (btnDailyAvg) btnDailyAvg.classList.remove('hidden');
             } else {
                 const [cYear, cMonth] = currentDashboardMonth.split('-').map(Number);
                 const monthLabel = `${cYear}년 ${cMonth}월`;
@@ -5843,6 +5877,22 @@
             }
         }
 
+        // # 최근 7일 버튼 클릭 시 주간 통계 조회
+        function selectWeekDashboard() {
+            currentPeriod = 'week';
+            updateDashboardMonthUI();
+
+            const statsView = document.getElementById('dashboardStatsView');
+            const deleteView = document.getElementById('dashboardDeleteView');
+            const deleteBtn = document.getElementById('period-delete');
+            if (deleteBtn) deleteBtn.className = 'px-3.5 py-1.5 rounded-md hover:text-white transition-all flex items-center gap-1.5';
+            if (deleteView) deleteView.classList.add('hidden');
+            if (statsView) statsView.classList.remove('hidden');
+
+            stopDashboardPolling();
+            loadStats(false);
+        }
+
         // # 달력 월 선택기 이전/다음 달 이동 (-1달 / +1달)
         function navigateDashboardMonth(delta) {
             const parts = currentDashboardMonth.split('-');
@@ -5892,7 +5942,7 @@
             loadStats(false);
         }
 
-        // # 달력 UI 갱신 (라벨, input value, 오늘 버튼 활성화 스타일, 다음 달 버튼 비활성화 제어)
+        // # 달력 UI 갱신 (라벨, input value, 오늘/최근 7일 버튼 활성화 스타일, 다음 달 버튼 비활성화 제어)
         function updateDashboardMonthUI() {
             const parts = currentDashboardMonth.split('-');
             const y = parseInt(parts[0], 10);
@@ -5908,18 +5958,29 @@
             }
 
             const isToday = (currentPeriod === 'day');
+            const isWeek = (currentPeriod === 'week');
+
             const todayBtn = document.getElementById('btnDashboardToday');
             if (todayBtn) {
                 if (isToday && currentPeriod !== 'delete') {
-                    todayBtn.className = 'px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 bg-blue-600 text-white shadow-sm';
+                    todayBtn.className = 'px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center justify-center bg-blue-600 text-white shadow-sm';
                 } else {
-                    todayBtn.className = 'px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40';
+                    todayBtn.className = 'px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40';
+                }
+            }
+
+            const weekBtn = document.getElementById('btnDashboardWeek');
+            if (weekBtn) {
+                if (isWeek && currentPeriod !== 'delete') {
+                    weekBtn.className = 'px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center justify-center bg-blue-600 text-white shadow-sm';
+                } else {
+                    weekBtn.className = 'px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40';
                 }
             }
 
             const calBox = document.getElementById('dashboardCalendarBox');
             if (calBox) {
-                if (!isToday && currentPeriod !== 'delete') {
+                if (!isToday && !isWeek && currentPeriod !== 'delete') {
                     calBox.className = 'flex items-center bg-[#0f1117] rounded-lg border border-blue-500/50 p-0.5 text-xs select-none text-blue-400 shadow-sm';
                 } else {
                     calBox.className = 'flex items-center bg-[#0f1117] rounded-lg border border-zinc-800 p-0.5 text-xs select-none text-zinc-200';
@@ -5972,18 +6033,105 @@
 
         function switchBenchmarkPeriod(period) {
             currentBenchmarkPeriod = period;
-            const periods = ['day', 'week', 'month'];
-            periods.forEach(p => {
-                const btn = document.getElementById(`btnBenchmarkPeriod${capitalize(p)}`);
-                if (btn) {
-                    if (p === period) {
-                        btn.className = 'px-3 py-1.5 rounded-lg font-semibold transition-all bg-blue-600 text-white shadow-sm';
-                    } else {
-                        btn.className = 'px-3 py-1.5 rounded-lg font-semibold transition-all text-zinc-400 hover:text-zinc-200';
-                    }
-                }
-            });
+            updateBenchmarkMonthUI();
             loadBenchmarkStats(false);
+        }
+
+        // # 벤치마크 달력 월 선택기 이전/다음 달 이동 (-1달 / +1달)
+        function navigateBenchmarkMonth(delta) {
+            const parts = currentBenchmarkMonth.split('-');
+            const y = parseInt(parts[0], 10);
+            const m = parseInt(parts[1], 10);
+            const targetDate = new Date(y, m - 1 + delta, 1);
+
+            const now = new Date();
+            const currentYm = new Date(now.getFullYear(), now.getMonth(), 1);
+            if (targetDate > currentYm) {
+                return; // 미래 달은 이동 불가
+            }
+            const newYm = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}`;
+            setBenchmarkMonth(newYm);
+        }
+
+        // # 벤치마크 input[type="month"] 달력 월 선택 시 이벤트
+        function onBenchmarkMonthChange(val) {
+            if (!val) return;
+            const now = new Date();
+            const thisMonthYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            if (val > thisMonthYm) val = thisMonthYm;
+            setBenchmarkMonth(val);
+        }
+
+        // # 벤치마크 달력 라벨 클릭 시: 해당 월 통계 즉시 로드
+        function onBenchmarkCalendarClick(event) {
+            if (currentBenchmarkPeriod !== currentBenchmarkMonth) {
+                setBenchmarkMonth(currentBenchmarkMonth);
+            }
+        }
+
+        // # 벤치마크 대상 월 설정 및 통계 조회
+        function setBenchmarkMonth(ym) {
+            currentBenchmarkMonth = ym;
+            currentBenchmarkPeriod = ym;
+            updateBenchmarkMonthUI();
+            loadBenchmarkStats(false);
+        }
+
+        // # 벤치마크 UI 갱신 (라벨, input value, 오늘/최근 7일 버튼 활성화 스타일, 다음 달 버튼 제어)
+        function updateBenchmarkMonthUI() {
+            const parts = currentBenchmarkMonth.split('-');
+            const y = parseInt(parts[0], 10);
+            const m = parseInt(parts[1], 10);
+            const labelEl = document.getElementById('benchmarkMonthLabel');
+            if (labelEl) labelEl.innerText = `${y}년 ${m}월`;
+            const inputEl = document.getElementById('benchmarkMonthInput');
+            const now = new Date();
+            const thisMonthYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            if (inputEl) {
+                inputEl.value = currentBenchmarkMonth;
+                inputEl.max = thisMonthYm;
+            }
+
+            const isToday = (currentBenchmarkPeriod === 'day');
+            const isWeek = (currentBenchmarkPeriod === 'week');
+
+            const todayBtn = document.getElementById('btnBenchmarkPeriodDay');
+            if (todayBtn) {
+                if (isToday) {
+                    todayBtn.className = 'px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center justify-center bg-blue-600 text-white shadow-sm';
+                } else {
+                    todayBtn.className = 'px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40';
+                }
+            }
+
+            const weekBtn = document.getElementById('btnBenchmarkPeriodWeek');
+            if (weekBtn) {
+                if (isWeek) {
+                    weekBtn.className = 'px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center justify-center bg-blue-600 text-white shadow-sm';
+                } else {
+                    weekBtn.className = 'px-3.5 py-1.5 rounded-md font-semibold transition-all flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40';
+                }
+            }
+
+            const calBox = document.getElementById('benchmarkCalendarBox');
+            if (calBox) {
+                if (!isToday && !isWeek) {
+                    calBox.className = 'flex items-center bg-[#0f1117] rounded-lg border border-blue-500/50 p-0.5 text-xs select-none text-blue-400 shadow-sm';
+                } else {
+                    calBox.className = 'flex items-center bg-[#0f1117] rounded-lg border border-zinc-800 p-0.5 text-xs select-none text-zinc-200';
+                }
+            }
+
+            const nextBtn = document.getElementById('btnBenchmarkNextMonth');
+            if (nextBtn) {
+                if (currentBenchmarkMonth >= thisMonthYm) {
+                    nextBtn.classList.add('opacity-30', 'cursor-not-allowed');
+                    nextBtn.disabled = true;
+                } else {
+                    nextBtn.classList.remove('opacity-30', 'cursor-not-allowed');
+                    nextBtn.disabled = false;
+                }
+            }
         }
 
         const benchmarkDataCache = {};
@@ -8759,6 +8907,7 @@
             }
             initTheme();
             updateDashboardMonthUI();
+            updateBenchmarkMonthUI();
             initCloseActionPref();
             detectEnvironment();
             await initAuth();

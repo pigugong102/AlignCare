@@ -41,7 +41,8 @@ public class UserBenchmarkService {
 
     public UserBenchmarkResponseDto getBenchmarkStats(String period, String userId) {
         String normalizedPeriod = (period == null || period.isBlank()) ? "day" : period.trim().toLowerCase();
-        if (!List.of("day", "week", "month").contains(normalizedPeriod)) {
+        boolean isMonthFormat = normalizedPeriod.matches("^\\d{4}-\\d{2}$");
+        if (!List.of("day", "week", "month").contains(normalizedPeriod) && !isMonthFormat) {
             normalizedPeriod = "day";
         }
         String currentUserId = (userId != null && !userId.isBlank()) ? userId.trim() : authService.getActiveUserId();
@@ -280,8 +281,8 @@ public class UserBenchmarkService {
         long sec = baseSec;
         if ("week".equalsIgnoreCase(period)) {
             sec = baseSec * 5L; // 최근 7일 (주간 5일 누적 시간 환산)
-        } else if ("month".equalsIgnoreCase(period)) {
-            sec = baseSec * 20L; // 이번 달 (월간 20일 누적 시간 환산)
+        } else if ("month".equalsIgnoreCase(period) || period.matches("^\\d{4}-\\d{2}$")) {
+            sec = baseSec * 20L; // 이번 달 / 특정 월 (월간 20일 누적 시간 환산)
         }
         String formatted = formatSeconds(sec);
         Object bpObj = doc.get("badPartCounts");
@@ -302,7 +303,7 @@ public class UserBenchmarkService {
         long sec = baseSec;
         if ("week".equalsIgnoreCase(period)) {
             sec = baseSec * 5L;
-        } else if ("month".equalsIgnoreCase(period)) {
+        } else if ("month".equalsIgnoreCase(period) || period.matches("^\\d{4}-\\d{2}$")) {
             sec = baseSec * 20L;
         }
         return new UserTempStats(uid, name, rate, sec, formatSeconds(sec), createEmptyPartRates(), false, "최근 활동");
