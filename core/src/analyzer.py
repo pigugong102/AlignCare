@@ -336,7 +336,7 @@ class PostureAnalyzer:
                     'sh_tilt': float(raw['curr_sh_tilt']),
                     'sh_tilt_signed': float(raw.get('curr_sh_tilt_signed', raw['curr_sh_tilt'])),
                     'nose_x': float(raw['nose_x']),
-                    'nose_y': float(pt1[1]),
+                    'nose_y': float(raw.get('nose_y', pt1[1])),
                     'sh_x': float(raw.get('neck_anchor_x', neck_anchor_pt[0])),
                     'sh_y': float(raw['neck_anchor_y'])
                 })

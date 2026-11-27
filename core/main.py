@@ -212,7 +212,7 @@ warnings.filterwarnings('ignore')
 import argparse
 import time
 import cv2
-from src.config import CAM_WIDTH, CAM_HEIGHT, CAM_FPS
+from src.config import CAM_WIDTH, CAM_HEIGHT, CAM_FPS, CAM_FOURCC
 from src.tracker import HybridTracker
 from src.analyzer import PostureAnalyzer
 from src.renderer import DualViewRenderer
@@ -225,6 +225,9 @@ def parse_args():
     parser.add_argument("--port", type=int, default=18080, help="Spring Boot 백엔드 서버 포트 (기본값: 18080)")
     parser.add_argument("--stream-port", type=int, default=28080, help="Flask MJPEG 스트리밍 서버 포트 (기본값: 28080)")
     parser.add_argument("--camera", type=int, default=0, help="초기 연결할 카메라 디바이스 인덱스 (기본값: 0)")
+    parser.add_argument("--width", type=int, default=CAM_WIDTH, help=f"카메라 가로 해상도 (기본값: {CAM_WIDTH}, QHD: 2560)")
+    parser.add_argument("--height", type=int, default=CAM_HEIGHT, help=f"카메라 세로 해상도 (기본값: {CAM_HEIGHT}, QHD: 1440)")
+    parser.add_argument("--fps", type=int, default=CAM_FPS, help=f"목표 FPS (기본값: {CAM_FPS})")
     parser.add_argument("--user-id", type=str, default=None, help="측정 대상 사용자 식별자 (미지정 시 활성 세션 자동 연동)")
     parser.add_argument("--no-sender", action="store_true", help="백엔드 API 로그 전송 비활성화")
     parser.add_argument("--no-stream", action="store_true", help="Flask MJPEG 스트리밍 비활성화")
@@ -233,17 +236,72 @@ def parse_args():
     return parser.parse_args()
 
 
-def open_camera_device(cam_index: int):
-    cap = cv2.VideoCapture(cam_index, cv2.CAP_DSHOW) if sys.platform.startswith('win') else cv2.VideoCapture(cam_index)
-    if cap is None or not cap.isOpened():
-        if cap is not None:
+def _decode_fourcc_str(cap) -> str:
+    try:
+        fc = int(cap.get(cv2.CAP_PROP_FOURCC))
+        chars = [chr((fc >> (8 * i)) & 0xFF) for i in range(4)]
+        s = "".join(chars).strip("\x00 ")
+        if len(s) == 4 and s.isprintable() and s.isalnum():
+            return s
+    except Exception:
+        pass
+    return CAM_FOURCC or "MJPG"
+
+
+def open_camera_device(cam_index: int, width: int = CAM_WIDTH, height: int = CAM_HEIGHT, fps: int = CAM_FPS):
+    req_w = max(320, int(width))
+    req_h = max(240, int(height))
+    req_fps = max(15, int(fps))
+    fourcc_code = cv2.VideoWriter_fourcc(*(CAM_FOURCC or "MJPG"))
+
+    if sys.platform.startswith('win'):
+        # USB 3.0 고해상도(FHD/QHD)에서 CAP_MSMF + MJPG 조합이 30fps 유지 및 빠른 초기화에 유리
+        candidates = [
+            ("MSMF", cv2.CAP_MSMF, False),
+            ("DSHOW", cv2.CAP_DSHOW, True),
+            ("AUTO", cv2.CAP_ANY, False),
+        ]
+    else:
+        candidates = [("AUTO", cv2.CAP_ANY, False)]
+
+    for backend_name, backend_flag, set_fourcc_after in candidates:
+        cap = cv2.VideoCapture(cam_index) if backend_flag == cv2.CAP_ANY else cv2.VideoCapture(cam_index, backend_flag)
+        if cap is None or not cap.isOpened():
+            if cap is not None:
+                cap.release()
+            continue
+
+        if not set_fourcc_after:
+            cap.set(cv2.CAP_PROP_FOURCC, fourcc_code)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, req_w)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, req_h)
+        cap.set(cv2.CAP_PROP_FPS, req_fps)
+        if set_fourcc_after:
+            cap.set(cv2.CAP_PROP_FOURCC, fourcc_code)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+        actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        actual_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+        if actual_w <= 0 or actual_h <= 0:
             cap.release()
-        cap = cv2.VideoCapture(cam_index)
-    if cap is not None and cap.isOpened():
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAM_WIDTH)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAM_HEIGHT)
-        cap.set(cv2.CAP_PROP_FPS, CAM_FPS)
-    return cap
+            continue
+
+        return cap, {
+            "width": actual_w,
+            "height": actual_h,
+            "fps": round(actual_fps, 1) if actual_fps > 0 else float(req_fps),
+            "backend": backend_name,
+            "fourcc": _decode_fourcc_str(cap),
+        }
+
+    return None, {
+        "width": req_w,
+        "height": req_h,
+        "fps": float(req_fps),
+        "backend": "NONE",
+        "fourcc": CAM_FOURCC or "MJPG",
+    }
 
 
 def main():
@@ -251,11 +309,13 @@ def main():
     if args.self_test:
         import numpy as np
         test_tracker = HybridTracker()
-        test_tracker.process(np.zeros((480, 640, 3), dtype=np.uint8))
+        test_tracker.process(np.zeros((args.height, args.width, 3), dtype=np.uint8))
         res = {
             "ok": True,
             "multiPose": bool(test_tracker.use_multi_pose),
             "modelLoaded": test_tracker.pose_landmarker is not None,
+            "width": args.width,
+            "height": args.height,
         }
         test_tracker.close()
         try:
@@ -276,7 +336,12 @@ def main():
         "show_landmarks": True,
         "camera_index": max(0, int(args.camera)),
         "pending_camera_index": None,
-        "camera_opened": False
+        "camera_opened": False,
+        "camera_width": int(args.width),
+        "camera_height": int(args.height),
+        "camera_fps": float(args.fps),
+        "camera_backend": "NONE",
+        "camera_fourcc": CAM_FOURCC or "MJPG",
     }
     
     # 1. Spring Boot 백엔드(/api/posture/log) 1초 주기 로그 전송 워커
@@ -288,10 +353,20 @@ def main():
         with cam_switch_lock:
             show_lm = state["show_landmarks"]
             cam_idx = state["camera_index"]
+            cam_w = state["camera_width"]
+            cam_h = state["camera_height"]
+            cam_fps = state["camera_fps"]
+            cam_backend = state["camera_backend"]
+            cam_fourcc = state["camera_fourcc"]
         with analyzer._lock:
             return {
                 "showLandmarks": show_lm,
                 "cameraIndex": cam_idx,
+                "cameraWidth": cam_w,
+                "cameraHeight": cam_h,
+                "cameraFps": round(float(cam_fps), 1),
+                "cameraBackend": cam_backend,
+                "cameraFourcc": cam_fourcc,
                 "calibState": analyzer.calib_state,
                 "isCalibrated": (analyzer.calib_state == 'DONE'),
                 "calibFailed": bool(analyzer.last_calib_failed),
@@ -395,13 +470,22 @@ def main():
         )
         streamer.start()
 
-    cap = open_camera_device(state["camera_index"])
-    with cam_switch_lock:
-        state["camera_opened"] = bool(cap is not None and cap.isOpened())
+    def _apply_cam_meta(meta: dict, opened: bool):
+        with cam_switch_lock:
+            state["camera_opened"] = opened
+            if meta:
+                state["camera_width"] = int(meta.get("width", args.width))
+                state["camera_height"] = int(meta.get("height", args.height))
+                state["camera_fps"] = float(meta.get("fps", args.fps))
+                state["camera_backend"] = str(meta.get("backend", "NONE"))
+                state["camera_fourcc"] = str(meta.get("fourcc", CAM_FOURCC or "MJPG"))
+
+    cap, cam_meta = open_camera_device(state["camera_index"], args.width, args.height, args.fps)
+    _apply_cam_meta(cam_meta, bool(cap is not None and cap.isOpened()))
     
     print("=" * 68)
     print(" [SCV-CORE] 실시간 자세 교정 모니터링 엔진 시작")
-    print(f" - 선택 카메라  : #{state['camera_index']}")
+    print(f" - 선택 카메라  : #{state['camera_index']} ({cam_meta['width']}x{cam_meta['height']}@{cam_meta['fps']:.0f}fps, {cam_meta['backend']}/{cam_meta['fourcc']})")
     print(f" - 데이터 백엔드: http://127.0.0.1:{args.port}/api/posture/log")
     print(f" - 웹캠 스트리밍: http://localhost:{args.stream_port}/video_feed")
     print("=" * 68)
@@ -409,6 +493,8 @@ def main():
     consecutive_failures = 0
     max_consecutive_failures = 60  # 약 2초간 프레임 수신 실패 시 재연결
     prev_calib_state = analyzer.calib_state
+    fps_win_start = time.perf_counter()
+    fps_win_frames = 0
 
     try:
         while True:
@@ -430,14 +516,17 @@ def main():
                 except Exception:
                     pass
                 time.sleep(0.15)
-                new_cap = open_camera_device(switch_target)
+                new_cap, cam_meta = open_camera_device(switch_target, args.width, args.height, args.fps)
                 with cam_switch_lock:
                     state["camera_index"] = switch_target
-                    state["camera_opened"] = bool(new_cap is not None and new_cap.isOpened())
+                _apply_cam_meta(cam_meta, bool(new_cap is not None and new_cap.isOpened()))
+                print(f"[SCV-CORE] 카메라 #{switch_target} 연결 ({cam_meta['width']}x{cam_meta['height']}@{cam_meta['fps']:.0f}fps, {cam_meta['backend']}/{cam_meta['fourcc']})")
                 cap = new_cap
                 tracker.reset_person_lock()
                 analyzer.reset_calibration()
                 consecutive_failures = 0
+                fps_win_start = time.perf_counter()
+                fps_win_frames = 0
                 continue
 
             if cap is None or not cap.isOpened():
@@ -452,9 +541,8 @@ def main():
                         pass
                     cap = None
                 time.sleep(1.0)
-                cap = open_camera_device(curr_cam_idx)
-                with cam_switch_lock:
-                    state["camera_opened"] = bool(cap is not None and cap.isOpened())
+                cap, cam_meta = open_camera_device(curr_cam_idx, args.width, args.height, args.fps)
+                _apply_cam_meta(cam_meta, bool(cap is not None and cap.isOpened()))
                 continue
 
             try:
@@ -470,12 +558,24 @@ def main():
                     print(f"[SCV-CORE] 카메라 #{state['camera_index']} 프레임 수신 실패가 지속되었습니다 ({consecutive_failures}회). 카메라 재시작 시도 중...")
                     cap.release()
                     time.sleep(0.5)
-                    cap = open_camera_device(state["camera_index"])
+                    cap, cam_meta = open_camera_device(state["camera_index"], args.width, args.height, args.fps)
+                    _apply_cam_meta(cam_meta, bool(cap is not None and cap.isOpened()))
                     consecutive_failures = 0
                 time.sleep(0.03)
                 continue
 
             consecutive_failures = 0
+            fps_win_frames += 1
+            now_perf = time.perf_counter()
+            if (now_perf - fps_win_start) >= 0.5:
+                measured_fps = fps_win_frames / (now_perf - fps_win_start)
+                fh, fw = frame.shape[:2]
+                with cam_switch_lock:
+                    state["camera_width"] = int(fw)
+                    state["camera_height"] = int(fh)
+                    state["camera_fps"] = round(float(measured_fps), 1)
+                fps_win_start = now_perf
+                fps_win_frames = 0
 
             try:
                 frame = cv2.flip(frame, 1)
@@ -545,8 +645,8 @@ def main():
                 if key == ord('q'):
                     break
             else:
-                # headless 모드일 때 CPU 과열 방지 미세 딜레이
-                time.sleep(0.01)
+                # headless 모드일 때 CPU 과열 방지 미세 딜레이 (고화질 30fps 유지)
+                time.sleep(0.001)
 
     except KeyboardInterrupt:
         print("\n[SCV-CORE] 사용자에 의해 종료 요청됨.")

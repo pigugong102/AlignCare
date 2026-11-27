@@ -78,6 +78,7 @@ from src.config import (
     ONE_EURO_MIN_CUTOFF,
     ONE_EURO_BETA,
     ONE_EURO_D_CUTOFF,
+    TRACKER_INFER_MAX_WIDTH,
 )
 
 class HybridTracker:
@@ -456,21 +457,24 @@ class HybridTracker:
 
         return False
 
-    def _mask_intruder_half_planes(self, frame_rgb, primary_ref_x: float, ref_sh: float, intruder_faces):
+    def _mask_intruder_half_planes(self, frame_rgb, primary_ref_x: float, ref_sh: float, intruder_faces, coord_w: int = None):
         h, w, _ = frame_rgb.shape
+        sx = (float(w) / float(coord_w)) if (coord_w and coord_w > 0) else 1.0
+        scaled_ref_x = float(primary_ref_x) * sx
+        scaled_ref_sh = float(ref_sh) * sx
         masked = frame_rgb.copy()
         for intr in intruder_faces:
-            intr_x = float(intr['nose'][0])
-            intr_fw = max(20.0, float(intr['width']))
-            mid_x = (primary_ref_x + intr_x) * 0.5
-            if intr_x > primary_ref_x:
-                cut_x = int(min(intr_x - intr_fw * 0.35, max(mid_x, primary_ref_x + ref_sh * 0.55)))
-                cut_x = max(int(primary_ref_x + ref_sh * 0.45), min(w, cut_x))
+            intr_x = float(intr['nose'][0]) * sx
+            intr_fw = max(20.0 * sx, float(intr['width']) * sx)
+            mid_x = (scaled_ref_x + intr_x) * 0.5
+            if intr_x > scaled_ref_x:
+                cut_x = int(min(intr_x - intr_fw * 0.35, max(mid_x, scaled_ref_x + scaled_ref_sh * 0.55)))
+                cut_x = max(int(scaled_ref_x + scaled_ref_sh * 0.45), min(w, cut_x))
                 if cut_x < w:
                     masked[:, cut_x:w] = 0
-            elif intr_x < primary_ref_x:
-                cut_x = int(max(intr_x + intr_fw * 0.35, min(mid_x, primary_ref_x - ref_sh * 0.55)))
-                cut_x = max(0, min(int(primary_ref_x - ref_sh * 0.45), cut_x))
+            elif intr_x < scaled_ref_x:
+                cut_x = int(max(intr_x + intr_fw * 0.35, min(mid_x, scaled_ref_x - scaled_ref_sh * 0.55)))
+                cut_x = max(0, min(int(scaled_ref_x - scaled_ref_sh * 0.45), cut_x))
                 if cut_x > 0:
                     masked[:, 0:cut_x] = 0
         return np.ascontiguousarray(masked)
@@ -636,7 +640,7 @@ class HybridTracker:
             curr_time < self._bg_disturb_until_right,
         )
 
-    def _soften_disturbed_outer_bg(self, frame_rgb, left_disturbed: bool, right_disturbed: bool):
+    def _soften_disturbed_outer_bg(self, frame_rgb, left_disturbed: bool, right_disturbed: bool, coord_w: int = None):
         """배경 움직임이 감지된 쪽 어깨 바깥 영역만 강하게 흐려 CNN 에지 간섭 완화"""
         if (
             not (left_disturbed or right_disturbed)
@@ -647,9 +651,10 @@ class HybridTracker:
             return frame_rgb
 
         h, w, _ = frame_rgb.shape
-        lx = min(float(self.prev_pt11[0]), float(self.prev_pt12[0]))
-        rx = max(float(self.prev_pt11[0]), float(self.prev_pt12[0]))
-        sh_w = max(20.0, float(self.prev_sh_dist))
+        sx = (float(w) / float(coord_w)) if (coord_w and coord_w > 0) else 1.0
+        lx = min(float(self.prev_pt11[0]), float(self.prev_pt12[0])) * sx
+        rx = max(float(self.prev_pt11[0]), float(self.prev_pt12[0])) * sx
+        sh_w = max(20.0 * sx, float(self.prev_sh_dist) * sx)
         softened = None
 
         def _blur_band(src, x0, x1):
@@ -766,18 +771,30 @@ class HybridTracker:
             return self._process_locked(frame)
 
     def _process_locked(self, frame):
-        h, w, _ = frame.shape
+        orig_h, orig_w, _ = frame.shape
         curr_time = time.monotonic()
 
+        # 고해상도(FHD/QHD) 입력 시 AI 추론용 프레임을 적정 폭(기본 960px)으로 리사이즈하여 30fps 유지
+        if orig_w > TRACKER_INFER_MAX_WIDTH and TRACKER_INFER_MAX_WIDTH > 0:
+            infer_w = int(TRACKER_INFER_MAX_WIDTH)
+            infer_h = max(1, int(round(orig_h * (float(infer_w) / float(orig_w)))))
+            infer_bgr = cv2.resize(frame, (infer_w, infer_h), interpolation=cv2.INTER_AREA)
+        else:
+            infer_bgr = frame
+
+        # 내부 추적·필터·임계치 연산은 기존 640px 정규화 좌표계(w, h)를 유지해 해상도와 무관하게 일관 동작
+        w = 640
+        h = max(1, int(round(640.0 * float(orig_h) / float(orig_w)))) if orig_w > 0 else 480
+
         # MediaPipe 추론 최적화
-        frame.flags.writeable = False
-        frame_rgb = np.ascontiguousarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        infer_bgr.flags.writeable = False
+        frame_rgb = np.ascontiguousarray(cv2.cvtColor(infer_bgr, cv2.COLOR_BGR2RGB))
 
         results_face = self.face_mesh.process(frame_rgb)
         faces = self._extract_faces(results_face, w, h)
         primary_face, intruder_faces = self._split_primary_and_intruder_faces(faces, w, h)
         primary_ref_x, ref_sh = self._get_primary_reference(primary_face)
-        left_disturbed, right_disturbed = self._update_background_motion(frame, w, h, curr_time, primary_face)
+        left_disturbed, right_disturbed = self._update_background_motion(infer_bgr, w, h, curr_time, primary_face)
 
         head_steady_pre = False
         if self.prev_nose is not None and self.prev_sh_dist is not None and primary_face is not None:
@@ -792,7 +809,7 @@ class HybridTracker:
 
         pose_frame_rgb = frame_rgb
         if head_steady_pre and (left_disturbed or right_disturbed):
-            pose_frame_rgb = self._soften_disturbed_outer_bg(frame_rgb, left_disturbed, right_disturbed)
+            pose_frame_rgb = self._soften_disturbed_outer_bg(frame_rgb, left_disturbed, right_disturbed, coord_w=w)
 
         # 1. [방법 2 메인] 다중 포즈 추론 (폴백 시 방법 1 조건부 마스킹 적용)
         raw_pose_lists = []
@@ -808,12 +825,12 @@ class HybridTracker:
         elif self.pose is not None:
             pose_input = pose_frame_rgb
             if intruder_faces and primary_ref_x is not None:
-                pose_input = self._mask_intruder_half_planes(pose_frame_rgb, primary_ref_x, ref_sh, intruder_faces)
+                pose_input = self._mask_intruder_half_planes(pose_frame_rgb, primary_ref_x, ref_sh, intruder_faces, coord_w=w)
             results_pose = self.pose.process(pose_input)
             if results_pose.pose_landmarks:
                 raw_pose_lists = [results_pose.pose_landmarks.landmark]
 
-        frame.flags.writeable = True
+        infer_bgr.flags.writeable = True
 
         candidates = [self._extract_pose_candidate(pl, w, h) for pl in raw_pose_lists if pl]
         best_pose, had_rejected_pose, any_body_present = self._select_primary_pose(candidates, primary_face, w, h)
@@ -827,7 +844,7 @@ class HybridTracker:
             if need_rescue:
                 masked_lm = self._get_masked_pose_landmarker()
                 if masked_lm is not None:
-                    masked_rgb = self._mask_intruder_half_planes(frame_rgb, primary_ref_x, ref_sh, intruder_faces)
+                    masked_rgb = self._mask_intruder_half_planes(frame_rgb, primary_ref_x, ref_sh, intruder_faces, coord_w=w)
                     masked_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=masked_rgb)
                     masked_res = masked_lm.detect(masked_img)
                     masked_lists = masked_res.pose_landmarks if (masked_res and masked_res.pose_landmarks) else []
@@ -1005,20 +1022,25 @@ class HybridTracker:
         left_screen_sh = sm_pt11 if sm_pt11[0] <= sm_pt12[0] else sm_pt12
         right_screen_sh = sm_pt12 if sm_pt11[0] <= sm_pt12[0] else sm_pt11
 
+        out_sx = (float(orig_w) / float(w)) if w > 0 else 1.0
+        out_sy = (float(orig_h) / float(h)) if h > 0 else 1.0
+        def _to_out_pt(p):
+            return (int(round(p[0] * out_sx)), int(round(p[1] * out_sy)))
+
         output = {
             'is_tracking_ok': True,
             'is_out_of_bounds': False,
             'is_intruder_rejected': False,
-            # 렌더링용 정수형 2D 좌표
+            # 렌더링용 정수형 2D 좌표 (원본 프레임 해상도로 스케일링)
             'points': {
-                'pt1': (int(round(sm_pt1[0])), int(round(sm_pt1[1]))),
-                'pt2': (int(round(sm_neck_anchor[0])), int(round(sm_neck_anchor[1]))),
-                'pt234': (int(round(sm_pt234[0])), int(round(sm_pt234[1]))),
-                'pt454': (int(round(sm_pt454[0])), int(round(sm_pt454[1]))),
-                'pt11': (int(round(sm_pt11[0])), int(round(sm_pt11[1]))),
-                'pt12': (int(round(sm_pt12[0])), int(round(sm_pt12[1]))),
-                'pose_nose': (int(round(sm_pose_nose[0])), int(round(sm_pose_nose[1]))),
-                'neck_anchor': (int(round(sm_neck_anchor[0])), int(round(sm_neck_anchor[1]))),
+                'pt1': _to_out_pt(sm_pt1),
+                'pt2': _to_out_pt(sm_neck_anchor),
+                'pt234': _to_out_pt(sm_pt234),
+                'pt454': _to_out_pt(sm_pt454),
+                'pt11': _to_out_pt(sm_pt11),
+                'pt12': _to_out_pt(sm_pt12),
+                'pose_nose': _to_out_pt(sm_pose_nose),
+                'neck_anchor': _to_out_pt(sm_neck_anchor),
             },
             # 정밀 3D 좌표 (추가 분석 및 확장용)
             'points_3d': {
@@ -1042,6 +1064,7 @@ class HybridTracker:
                 'neck_anchor_y': sm_neck_anchor[1],
                 'neck_anchor_z': sm_neck_anchor[2],
                 'nose_x': sm_pt1[0],
+                'nose_y': sm_pt1[1],
                 'nose_z': sm_pt1[2],
                 'pose_nose_z': sm_pose_nose[2],
                 'sh_center_z': sm_neck_anchor[2],

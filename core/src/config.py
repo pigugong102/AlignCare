@@ -2,10 +2,13 @@
 # 0. 판정 임계치 및 설정값 관리 모듈
 # ==========================================
 
-# 카메라 해상도 및 FPS 설정
-CAM_WIDTH = 640
-CAM_HEIGHT = 480
+# 카메라 해상도 및 FPS 설정 (USB 3.0 고화질 FHD 1080p@30fps MJPG 기본값)
+CAM_WIDTH = 1920
+CAM_HEIGHT = 1080
 CAM_FPS = 30
+CAM_FOURCC = 'MJPG'
+TRACKER_INFER_MAX_WIDTH = 960
+STREAM_JPEG_QUALITY = 90
 
 # 랜드마크 스무딩 필터 설정 (Jitter 및 미세 떨림 억제, 지연 대폭 완화)
 FILTER_METHOD = 'EMA'  # 'EMA' 또는 'ONE_EURO'

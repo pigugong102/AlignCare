@@ -34,7 +34,8 @@ class DualViewRenderer:
                 self._smooth_cx = target_cx
             else:
                 dx = target_cx - self._smooth_cx
-                alpha_x = 0.008 if abs(dx) <= 10.0 else 0.06
+                deadzone_px = 10.0 * (float(w) / 640.0) if w > 0 else 10.0
+                alpha_x = 0.008 if abs(dx) <= deadzone_px else 0.06
                 self._smooth_cx += dx * alpha_x
         else:
             self._missing_frames += 1
@@ -101,7 +102,7 @@ class DualViewRenderer:
 
         # 2. 영상 외곽 테두리에 현재 상태 색상(초록: 정상 / 주황: 주의 버퍼링 / 빨강: 불량 확정) 표시 (미보정 회색일 때는 생략)
         if status_color != (180, 180, 180):
-            border_thickness = 10
+            border_thickness = max(10, int(round(10 * (float(w) / 640.0))))
             cv2.rectangle(canvas, (0, 0), (w - 1, h - 1), status_color, border_thickness)
 
         return canvas
@@ -110,16 +111,19 @@ class DualViewRenderer:
         """실제 감지된 관절 포인트(코, 귀, 어깨) 및 스켈레톤 연결선 렌더링"""
         pt1, pt234, pt454 = points['pt1'], points['pt234'], points['pt454']
         pt11, pt12 = points['pt11'], points['pt12']
+        scale_ratio = float(canvas.shape[1]) / 640.0 if canvas.shape[1] > 0 else 1.0
+        line_thick = max(2, int(round(2 * scale_ratio)))
+        pt_radius = max(4, int(round(4 * scale_ratio)))
         
         lines = (
-            (pt234, pt1, (0, 255, 255), 2),
-            (pt1, pt454, (0, 255, 255), 2),
-            (pt1, pt11, (255, 255, 255), 2),
-            (pt1, pt12, (255, 255, 255), 2),
-            (pt11, pt12, (255, 255, 255), 2),
+            (pt234, pt1, (0, 255, 255), line_thick),
+            (pt1, pt454, (0, 255, 255), line_thick),
+            (pt1, pt11, (255, 255, 255), line_thick),
+            (pt1, pt12, (255, 255, 255), line_thick),
+            (pt11, pt12, (255, 255, 255), line_thick),
         )
         
         for p1, p2, color, thick in lines:
             cv2.line(canvas, p1, p2, color, thick)
         for pt in (pt1, pt234, pt454, pt11, pt12):
-            cv2.circle(canvas, pt, 4, (0, 0, 255), -1)
+            cv2.circle(canvas, pt, pt_radius, (0, 0, 255), -1)

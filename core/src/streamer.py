@@ -2,13 +2,14 @@ import threading
 import cv2
 import logging
 from flask import Flask, Response, request, jsonify
+from src.config import STREAM_JPEG_QUALITY
 
 class VideoStreamServer:
     """
     OpenCV에서 분석/렌더링된 프레임을 앱(HTML index.html)으로
     실시간 MJPEG 스트리밍(포트 28080)해주고 웹 UI 제어 명령을 수신하는 초경량 Flask 서버
     """
-    _JPEG_PARAMS = [int(cv2.IMWRITE_JPEG_QUALITY), 80]
+    _JPEG_PARAMS = [int(cv2.IMWRITE_JPEG_QUALITY), STREAM_JPEG_QUALITY]
     def __init__(self, host='0.0.0.0', port=28080, control_handler=None, state_provider=None, cameras_provider=None):
         self.host = host
         self.port = port
