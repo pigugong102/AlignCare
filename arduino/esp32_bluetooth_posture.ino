@@ -166,8 +166,8 @@ void applyMotorPwm(int duty) {
 
 int getDutyForLevel(int level) {
     int lv = constrain(level, 1, 5);
-    // 진동 강도 1~5단계 (사용자 맞춤 설정: 50, 100, 150, 200, 255)
-    const int dutyTable[6] = {0, 50, 100, 150, 200, 255};
+    // 진동 강도 1~5단계 (사용자 맞춤 설정: 50, 100, 150, 170, 200)
+    const int dutyTable[6] = {0, 50, 100, 150, 170, 200};
     return dutyTable[lv];
 }
 
@@ -198,11 +198,11 @@ void startVibration(int level) {
     vibrationAlertStartTime = now;
     vibCyclePhase = VIB_CYCLE_OUTPUT;
     vibPhaseStartTime = now;
-    kickstartDone = (targetDuty >= 255);
+    kickstartDone = (targetDuty >= 150);
     isVibrating = true;
 
-    // 정지 마찰력을 즉시 이겨내도록 첫 60ms 동안 기동 부스트 적용 (저출력 1~2단계는 부드러운 180, 3단계 이상은 255)
-    applyMotorPwm((targetDuty <= 100) ? 180 : 255);
+    // 정지 마찰력을 즉시 이겨내도록 첫 60ms 동안 기동 부스트 적용 (저출력 1~2단계는 150, 3단계 이상은 설정 세기 유지)
+    applyMotorPwm((targetDuty <= 100) ? 150 : targetDuty);
 
     Serial.printf("[모터] 알람 진동 시작: %d단계 (출력값 %d) - 0.7초 울림 / 0.35초 멈춤 반복\n", currentVibrationLevel, targetDuty);
 }
