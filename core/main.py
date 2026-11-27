@@ -282,6 +282,14 @@ def open_camera_device(cam_index: int, width: int = CAM_WIDTH, height: int = CAM
 
         actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
         actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        if req_w == 960 and req_h == 720 and actual_w < 720:
+            # 960x720 미지원 웹캠에서 640x480으로 떨어지면 1280x720 HD로 상향 재시도
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+            if set_fourcc_after:
+                cap.set(cv2.CAP_PROP_FOURCC, fourcc_code)
+            actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+            actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
         actual_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
         if actual_w <= 0 or actual_h <= 0:
             cap.release()
@@ -492,9 +500,82 @@ def main():
     
     consecutive_failures = 0
     max_consecutive_failures = 60  # 약 2초간 프레임 수신 실패 시 재연결
-    prev_calib_state = analyzer.calib_state
     fps_win_start = time.perf_counter()
     fps_win_frames = 0
+
+    ai_lock = threading.Lock()
+    ai_event = threading.Event()
+    stop_event = threading.Event()
+    ai_input = {"frame": None, "epoch": 0}
+    ai_result = {
+        "landmarks_data": None,
+        "status_texts": [],
+        "status_color": (180, 180, 180),
+        "pitch_threshold": 9.0,
+        "epoch": 0,
+    }
+
+    def ai_worker_loop():
+        worker_prev_calib_state = analyzer.calib_state
+        while not stop_event.is_set():
+            ai_event.wait(timeout=0.1)
+            ai_event.clear()
+            if stop_event.is_set():
+                break
+
+            with ai_lock:
+                work_frame = ai_input["frame"]
+                work_epoch = ai_input["epoch"]
+                ai_input["frame"] = None
+
+            if work_frame is None:
+                continue
+
+            try:
+                landmarks_data = tracker.process(work_frame)
+                issues, metrics, is_facing_side, status_texts, status_color = analyzer.evaluate(landmarks_data)
+
+                with analyzer._lock:
+                    curr_calib_state = analyzer.calib_state
+                    curr_neck_anchor = analyzer.base_neck_anchor
+                    curr_sh_dist = analyzer.base_sh_dist
+                    curr_pitch_threshold = analyzer.back_pitch_threshold
+                    is_ext_active = analyzer.is_external_sensor_active()
+                    active_sensor_angle = analyzer.external_sensor_pitch if is_ext_active else 0.0
+                    detailed_issues_snapshot = list(analyzer.latest_detailed_confirmed)
+
+                # 영점 완료(DONE) 진입 시 측정 대상자의 위치 및 어깨 스케일을 Tracker에 고정하여 타인 난입에 의한 관절 점프 방지
+                if curr_calib_state == 'DONE' and worker_prev_calib_state != 'DONE':
+                    tracker.lock_calibrated_user(curr_neck_anchor, curr_sh_dist)
+                elif curr_calib_state != 'DONE' and worker_prev_calib_state == 'DONE':
+                    tracker.reset_person_lock()
+                worker_prev_calib_state = curr_calib_state
+
+                with ai_lock:
+                    if work_epoch == ai_input["epoch"]:
+                        ai_result["landmarks_data"] = landmarks_data
+                        ai_result["status_texts"] = status_texts
+                        ai_result["status_color"] = status_color
+                        ai_result["pitch_threshold"] = curr_pitch_threshold
+                        ai_result["epoch"] = work_epoch
+
+                if sender is not None:
+                    sender.send_posture_evaluation(
+                        landmarks_data,
+                        issues,
+                        metrics,
+                        is_facing_side,
+                        is_calibrated=(curr_calib_state == 'DONE'),
+                        sensor_angle=active_sensor_angle,
+                        detailed_issues=detailed_issues_snapshot,
+                        sensor_connected=is_ext_active
+                    )
+            except Exception as proc_err:
+                print(f"[SCV-CORE] AI 비전 워커 일시적 오류 발생 (계속 진행): {proc_err}")
+                time.sleep(0.01)
+
+    ai_thread = threading.Thread(target=ai_worker_loop, name="scv-ai-worker", daemon=True)
+    ai_thread.start()
 
     try:
         while True:
@@ -522,6 +603,16 @@ def main():
                 _apply_cam_meta(cam_meta, bool(new_cap is not None and new_cap.isOpened()))
                 print(f"[SCV-CORE] 카메라 #{switch_target} 연결 ({cam_meta['width']}x{cam_meta['height']}@{cam_meta['fps']:.0f}fps, {cam_meta['backend']}/{cam_meta['fourcc']})")
                 cap = new_cap
+                with ai_lock:
+                    ai_input["epoch"] += 1
+                    ai_input["frame"] = None
+                    ai_result.update({
+                        "landmarks_data": None,
+                        "status_texts": [],
+                        "status_color": (180, 180, 180),
+                        "pitch_threshold": 9.0,
+                        "epoch": ai_input["epoch"],
+                    })
                 tracker.reset_person_lock()
                 analyzer.reset_calibration()
                 consecutive_failures = 0
@@ -579,63 +670,44 @@ def main():
 
             try:
                 frame = cv2.flip(frame, 1)
-                
-                # 1. Tracker 처리 (Jitter 스무딩 필터 적용된 랜드마크 추출)
-                landmarks_data = tracker.process(frame)
-                
-                # 2. Analyzer 연산 (3초 시간 버퍼 판정 및 100점 스코어러 연동)
-                issues, metrics, is_facing_side, status_texts, status_color = analyzer.evaluate(landmarks_data)
 
-                with analyzer._lock:
-                    curr_calib_state = analyzer.calib_state
-                    curr_neck_anchor = analyzer.base_neck_anchor
-                    curr_sh_dist = analyzer.base_sh_dist
-                    curr_pitch_threshold = analyzer.back_pitch_threshold
-                    is_ext_active = analyzer.is_external_sensor_active()
-                    active_sensor_angle = analyzer.external_sensor_pitch if is_ext_active else 0.0
-                    detailed_issues_snapshot = list(analyzer.latest_detailed_confirmed)
-
-                # 영점 완료(DONE) 진입 시 측정 대상자의 위치 및 어깨 스케일을 Tracker에 고정하여 타인 난입에 의한 관절 점프 방지
-                if curr_calib_state == 'DONE' and prev_calib_state != 'DONE':
-                    tracker.lock_calibrated_user(curr_neck_anchor, curr_sh_dist)
-                elif curr_calib_state != 'DONE' and prev_calib_state == 'DONE':
-                    tracker.reset_person_lock()
-                prev_calib_state = curr_calib_state
+                # 최신 프레임을 비동기 AI 스레드로 전달 (캡처·렌더·송출 루프 30fps 유지)
+                with ai_lock:
+                    ai_input["frame"] = frame
+                    curr_epoch = ai_input["epoch"]
+                    if ai_result["epoch"] == curr_epoch:
+                        lm_snap = ai_result["landmarks_data"]
+                        st_texts_snap = ai_result["status_texts"]
+                        st_color_snap = ai_result["status_color"]
+                        pitch_th_snap = ai_result["pitch_threshold"]
+                    else:
+                        lm_snap = None
+                        st_texts_snap = []
+                        st_color_snap = (180, 180, 180)
+                        pitch_th_snap = 9.0
+                ai_event.set()
 
                 with cam_switch_lock:
                     show_lm = state["show_landmarks"]
-                
-                # 3. Renderer 렌더링 (단일 CAM 뷰 + 관절 포인트 On/Off, 화면 텍스트/HUD 미표출)
+
+                # 3. Renderer 렌더링 (단일 CAM 뷰 + 최신 AI 랜드마크 오버레이)
                 output_frame = renderer.render(
                     frame=frame,
                     view_mode=view_mode,
-                    landmarks_data=landmarks_data,
-                    status_texts=status_texts,
-                    status_color=status_color,
+                    landmarks_data=lm_snap,
+                    status_texts=st_texts_snap,
+                    status_color=st_color_snap,
                     show_landmarks=show_lm,
-                    pitch_threshold=curr_pitch_threshold
+                    pitch_threshold=pitch_th_snap
                 )
-                
+
                 # 4. 앱(HTML <img>) 스트리밍 프레임 갱신 (포트 28080)
                 if streamer is not None:
                     streamer.update_frame(output_frame)
 
-                # 5. Spring Boot 백엔드로 1초 주기 판정 로그 전송 (포트 18080, 캘리브레이션 완료 시에만 적재)
-                if sender is not None:
-                    sender.send_posture_evaluation(
-                        landmarks_data,
-                        issues,
-                        metrics,
-                        is_facing_side,
-                        is_calibrated=(curr_calib_state == 'DONE'),
-                        sensor_angle=active_sensor_angle,
-                        detailed_issues=detailed_issues_snapshot,
-                        sensor_connected=is_ext_active
-                    )
-
             except Exception as proc_err:
-                print(f"[SCV-CORE] 프레임 처리 중 일시적 오류 발생 (계속 진행): {proc_err}")
-                time.sleep(0.02)
+                print(f"[SCV-CORE] 프레임 렌더링 중 일시적 오류 발생 (계속 진행): {proc_err}")
+                time.sleep(0.01)
                 continue
             
             # 6. 로컬 데스크톱 창 표출 (headless 모드가 아닐 때)
@@ -644,15 +716,16 @@ def main():
                 key = cv2.waitKey(1) & 0xFF
                 if key == ord('q'):
                     break
-            else:
-                # headless 모드일 때 CPU 과열 방지 미세 딜레이 (고화질 30fps 유지)
-                time.sleep(0.001)
 
     except KeyboardInterrupt:
         print("\n[SCV-CORE] 사용자에 의해 종료 요청됨.")
     except Exception as main_err:
         print(f"\n[SCV-CORE] 비전 루프 오류: {main_err}")
     finally:
+        stop_event.set()
+        ai_event.set()
+        if ai_thread.is_alive():
+            ai_thread.join(timeout=1.5)
         if cap is not None:
             cap.release()
         if not args.headless:

@@ -786,8 +786,7 @@ class HybridTracker:
         w = 640
         h = max(1, int(round(640.0 * float(orig_h) / float(orig_w)))) if orig_w > 0 else 480
 
-        # MediaPipe 추론 최적화
-        infer_bgr.flags.writeable = False
+        # MediaPipe 추론 (display/AI 스레드 간 공유 프레임 읽기 전용 유지)
         frame_rgb = np.ascontiguousarray(cv2.cvtColor(infer_bgr, cv2.COLOR_BGR2RGB))
 
         results_face = self.face_mesh.process(frame_rgb)
@@ -829,8 +828,6 @@ class HybridTracker:
             results_pose = self.pose.process(pose_input)
             if results_pose.pose_landmarks:
                 raw_pose_lists = [results_pose.pose_landmarks.landmark]
-
-        infer_bgr.flags.writeable = True
 
         candidates = [self._extract_pose_candidate(pl, w, h) for pl in raw_pose_lists if pl]
         best_pose, had_rejected_pose, any_body_present = self._select_primary_pose(candidates, primary_face, w, h)
