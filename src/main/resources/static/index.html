@@ -6543,8 +6543,8 @@
         let isReAlertEnabled = true;            // 불량 자세 유지 시 재알림 On/Off
         let reAlertIntervalSec = 20;            // 불량 자세 유지 시 재알림 주기 (5~300초)
 
-        function setVoiceType(type) {
-            voiceType = (type === 'ai_male' || type === 'custom') ? type : 'ai_female';
+        function updateVoiceTypeUI() {
+            voiceType = (voiceType === 'ai_male' || voiceType === 'custom') ? voiceType : 'ai_female';
             const badge = document.getElementById('badgeVoiceType');
 
             if (badge) {
@@ -6574,7 +6574,11 @@
                     btn.className = 'preset-voice py-2.5 px-2 text-center rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-all active:scale-95 flex items-center justify-center gap-1.5';
                 }
             });
+        }
 
+        function setVoiceType(type) {
+            voiceType = (type === 'ai_male' || type === 'custom') ? type : 'ai_female';
+            updateVoiceTypeUI();
             saveAlertPreferences();
         }
 
@@ -6852,7 +6856,7 @@
             const voiceBadge = document.getElementById('badgeVoiceVolume');
             if (voiceBadge) voiceBadge.innerText = `${voiceAlertVolume}%`;
 
-            setVoiceType(voiceType);
+            updateVoiceTypeUI();
 
             const trayToggle = document.getElementById('cfgTrayToggle');
             if (trayToggle) trayToggle.checked = isTrayNotificationEnabled;
@@ -7053,15 +7057,17 @@
             if (document.getElementById('cfgDurationSec')) document.getElementById('cfgDurationSec').value = 3;
             if (document.getElementById('cfgVibrationLevel')) document.getElementById('cfgVibrationLevel').value = 3;
             if (document.getElementById('cfgSensitivity')) document.getElementById('cfgSensitivity').value = 'medium';
+            if (document.getElementById('cfgReAlertIntervalSec')) document.getElementById('cfgReAlertIntervalSec').value = 20;
 
             isVibrationEnabled = true;
             isVoiceAlertEnabled = true;
             voiceAlertVolume = 80;
+            voiceType = 'ai_female';
             isTrayNotificationEnabled = true;
             isReAlertEnabled = true;
             reAlertIntervalSec = 20;
             saveAlertPreferences();
-            loadAlertPreferences();
+            syncAlertPreferencesUI();
 
             updateAllConfigHighlights();
             await persistAndApplyCurrentConfig('기기 설정이 기본값(3초 · 3단계 보통 · 중 · 모든 알림 켜짐)으로 복원되었습니다.');
@@ -7069,7 +7075,6 @@
 
         // # 기기 설정 로드 및 저장
         async function loadUserConfig() {
-            resetAlertAndConfigDefaults();
             loadAlertPreferences();
             try {
                 const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
@@ -8722,6 +8727,8 @@
                 return;
             }
 
+            const oldUid = (currentUser && currentUser.userId) ? currentUser.userId : null;
+
             try {
                 const res = await fetch('/api/auth/profile/user-id', {
                     method: 'POST',
@@ -8734,8 +8741,23 @@
                     throw new Error(data.message || '아이디 변경에 실패했습니다.');
                 }
 
+                const resolvedNewUid = data.userId || newUserId;
+                if (oldUid && resolvedNewUid && oldUid !== resolvedNewUid) {
+                    [`aligncare_alert_prefs_`, `aligncare_user_config_`].forEach(prefix => {
+                        const oldKey = `${prefix}${oldUid}`;
+                        const newKey = `${prefix}${resolvedNewUid}`;
+                        const oldVal = localStorage.getItem(oldKey);
+                        if (oldVal !== null) {
+                            if (localStorage.getItem(newKey) === null) {
+                                localStorage.setItem(newKey, oldVal);
+                            }
+                            localStorage.removeItem(oldKey);
+                        }
+                    });
+                }
+
                 if (currentUser) {
-                    currentUser.userId = data.userId || newUserId;
+                    currentUser.userId = resolvedNewUid;
                     currentUser.email = data.email || currentUser.email;
                 }
                 saveSessionUser(currentUser, Boolean(localStorage.getItem('aligncare_session_user')));
