@@ -1008,7 +1008,6 @@
                                 <h2 class="text-sm font-semibold text-zinc-100 flex items-center gap-2">
                                     <i class="fa-solid fa-camera text-zinc-400 text-xs"></i>
                                     <span>실시간 모니터링 카메라</span>
-                                    <span id="cameraStreamMetaBadge" class="hidden ml-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 tabular-nums"></span>
                                 </h2>
                             </div>
                         </div>
@@ -3531,33 +3530,9 @@
         let latestVisionCalibState = 'IDLE';
         let isVisionFacingSide = false;
         let isVisionStatePollInFlight = false;
-        let latestCameraStreamMeta = null;
-
-        function updateCameraStreamMetaBadge() {
-            const metaBadge = document.getElementById('cameraStreamMetaBadge');
-            if (!metaBadge) return;
-            if (isWebcamStreaming && latestCameraStreamMeta && latestCameraStreamMeta.width > 0 && latestCameraStreamMeta.height > 0) {
-                const { width, height, fps, backend } = latestCameraStreamMeta;
-                const fpsPart = (typeof fps === 'number' && fps > 0) ? ` · ${fps.toFixed(1)}fps` : '';
-                const backendPart = backend && backend !== 'NONE' ? ` · ${backend}` : '';
-                metaBadge.innerText = `${width}×${height}${fpsPart}${backendPart}`;
-                metaBadge.classList.remove('hidden');
-            } else {
-                metaBadge.innerText = '';
-                metaBadge.classList.add('hidden');
-            }
-        }
 
         function applyVisionStateSnapshot(visionState) {
             if (!visionState || typeof visionState !== 'object') return;
-            if (typeof visionState.cameraWidth === 'number' && typeof visionState.cameraHeight === 'number') {
-                latestCameraStreamMeta = {
-                    width: visionState.cameraWidth,
-                    height: visionState.cameraHeight,
-                    fps: (typeof visionState.cameraFps === 'number') ? visionState.cameraFps : 0,
-                    backend: visionState.cameraBackend || ''
-                };
-            }
             if (typeof visionState.isCalibrated === 'boolean') {
                 isVisionCalibrated = visionState.isCalibrated;
             }
@@ -4638,7 +4613,6 @@
             if (container) {
                 container.classList.remove('good-border', 'warning-border', 'alert-border');
             }
-            updateCameraStreamMetaBadge();
             updateLivePostureSidePanel();
         }
 
