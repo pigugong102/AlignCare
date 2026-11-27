@@ -4349,6 +4349,15 @@
         // # 1.5초 준비 대기 + 5초 비전·센서 영점 보정 (파이썬 analyzer.py 및 ESP32 펌웨어 타이밍과 100% 동기화)
         async function calibrateZeroPoint() {
             if (isCalibrating) return;
+            if (isWebcamStarting) {
+                showToast('카메라를 연결하는 중입니다. 화면이 켜진 뒤 다시 시도해주세요.', 'warning');
+                return;
+            }
+            if (!isWebcamStreaming) {
+                showToast('자세 영점 맞추기를 하려면 먼저 카메라를 켜야 합니다.', 'warning');
+                toggleWebcam();
+                return;
+            }
             clearCalibrationTimers();
             isCalibrating = true;
             hasVoiceAlertedInCurrentBadEpisode = false;
@@ -4371,25 +4380,6 @@
                 currentVibration = false;
                 isPostureAlertActive = false;
                 sendSerialCommand('VIB:OFF');
-            }
-
-            // 파이썬 비전 엔진이 아직 켜져 있지 않은 상태에서 영점 맞추기를 누른 경우 자동으로 카메라/비전 엔진 기동
-            if (!isWebcamStreaming && !isVisionEngineRunning) {
-                if (btnText) btnText.innerText = '카메라 연결 중...';
-                try {
-                    const stRes = await fetch('/api/vision/status');
-                    if (!isCalibrating) return;
-                    const stData = stRes.ok ? await stRes.json() : {};
-                    if (stData.streamReady) {
-                        isVisionEngineRunning = true;
-                        resumeWebcamStream();
-                    } else {
-                        const savedPref = parseInt(localStorage.getItem('aligncare-selected-camera') || '0', 10);
-                        const camIdx = (sessionChosenCameraIndex !== null) ? sessionChosenCameraIndex : (!isNaN(savedPref) ? savedPref : 0);
-                        await startWebcamWithCamera(camIdx, sessionChosenCameraName || '');
-                        if (!isCalibrating) return;
-                    }
-                } catch (e) {}
             }
 
             if (!isCalibrating) return;
