@@ -318,10 +318,15 @@ def main():
         import numpy as np
         test_tracker = HybridTracker()
         test_tracker.process(np.zeros((args.height, args.width, 3), dtype=np.uint8))
+        rtm_loaded = (test_tracker.rtmpose_session is not None) or (test_tracker.rtmpose_net is not None)
         res = {
             "ok": True,
             "multiPose": bool(test_tracker.use_multi_pose),
-            "modelLoaded": test_tracker.pose_landmarker is not None,
+            "modelLoaded": (test_tracker.pose_landmarker is not None) or rtm_loaded,
+            "modelName": test_tracker.pose_model_name,
+            "rtmposeLoaded": rtm_loaded,
+            "rtmposeModel": test_tracker.rtmpose_model_name,
+            "rtmposeBackend": test_tracker.rtmpose_backend,
             "width": args.width,
             "height": args.height,
         }
@@ -503,79 +508,94 @@ def main():
     fps_win_start = time.perf_counter()
     fps_win_frames = 0
 
-    ai_lock = threading.Lock()
-    ai_event = threading.Event()
-    stop_event = threading.Event()
-    ai_input = {"frame": None, "epoch": 0}
-    ai_result = {
-        "landmarks_data": None,
-        "status_texts": [],
-        "status_color": (180, 180, 180),
-        "pitch_threshold": 9.0,
-        "epoch": 0,
-    }
+    class LatestCameraGrabber:
+        """드라이버 버퍼 지연을 없애기 위해 항상 최신 프레임 1장만 유지하는 경량 카메라 리더"""
+        def __init__(self, cap_init):
+            self._lock = threading.Lock()
+            self._cond = threading.Condition(self._lock)
+            self._cap_io_lock = threading.Lock()
+            self._cap = cap_init
+            self._paused = False
+            self._stopped = False
+            self._latest_frame = None
+            self._seq = 0
+            self._fail_count = 0
+            self._thread = threading.Thread(target=self._run, name="scv-cam-grabber", daemon=True)
+            self._thread.start()
 
-    def ai_worker_loop():
-        worker_prev_calib_state = analyzer.calib_state
-        while not stop_event.is_set():
-            ai_event.wait(timeout=0.1)
-            ai_event.clear()
-            if stop_event.is_set():
-                break
+        def _run(self):
+            while True:
+                with self._lock:
+                    if self._stopped:
+                        break
+                    cap_cur = None if self._paused else self._cap
+                if cap_cur is None:
+                    time.sleep(0.02)
+                    continue
+                ret, frm = False, None
+                with self._cap_io_lock:
+                    with self._lock:
+                        still_valid = (not self._stopped and not self._paused and cap_cur is self._cap)
+                    if still_valid and cap_cur.isOpened():
+                        try:
+                            ret, frm = cap_cur.read()
+                        except Exception:
+                            ret, frm = False, None
+                with self._lock:
+                    if self._stopped:
+                        break
+                    if cap_cur is not self._cap or self._paused:
+                        continue
+                    if ret and frm is not None:
+                        self._latest_frame = frm
+                        self._seq += 1
+                        self._fail_count = 0
+                        self._cond.notify_all()
+                    else:
+                        self._fail_count += 1
+                        self._cond.notify_all()
+                if not ret or frm is None:
+                    time.sleep(0.008)
 
-            with ai_lock:
-                work_frame = ai_input["frame"]
-                work_epoch = ai_input["epoch"]
-                ai_input["frame"] = None
+        def release_and_pause(self):
+            with self._lock:
+                self._paused = True
+                old_cap = self._cap
+                self._cap = None
+                self._latest_frame = None
+                self._fail_count = 0
+                self._cond.notify_all()
+            with self._cap_io_lock:
+                if old_cap is not None:
+                    try:
+                        old_cap.release()
+                    except Exception:
+                        pass
 
-            if work_frame is None:
-                continue
+        def replace_cap(self, new_cap):
+            with self._lock:
+                self._cap = new_cap
+                self._latest_frame = None
+                self._fail_count = 0
+                self._paused = False
+                self._cond.notify_all()
 
-            try:
-                landmarks_data = tracker.process(work_frame)
-                issues, metrics, is_facing_side, status_texts, status_color = analyzer.evaluate(landmarks_data)
+        def read_latest(self, last_seq: int, timeout: float = 0.08):
+            with self._lock:
+                if self._seq == last_seq and not self._stopped:
+                    self._cond.wait(timeout=timeout)
+                return self._seq, self._latest_frame, self._fail_count, (self._cap is not None and self._cap.isOpened())
 
-                with analyzer._lock:
-                    curr_calib_state = analyzer.calib_state
-                    curr_neck_anchor = analyzer.base_neck_anchor
-                    curr_sh_dist = analyzer.base_sh_dist
-                    curr_pitch_threshold = analyzer.back_pitch_threshold
-                    is_ext_active = analyzer.is_external_sensor_active()
-                    active_sensor_angle = analyzer.external_sensor_pitch if is_ext_active else 0.0
-                    detailed_issues_snapshot = list(analyzer.latest_detailed_confirmed)
+        def stop(self):
+            with self._lock:
+                self._stopped = True
+                self._cond.notify_all()
+            if self._thread.is_alive():
+                self._thread.join(timeout=1.0)
 
-                # 영점 완료(DONE) 진입 시 측정 대상자의 위치 및 어깨 스케일을 Tracker에 고정하여 타인 난입에 의한 관절 점프 방지
-                if curr_calib_state == 'DONE' and worker_prev_calib_state != 'DONE':
-                    tracker.lock_calibrated_user(curr_neck_anchor, curr_sh_dist)
-                elif curr_calib_state != 'DONE' and worker_prev_calib_state == 'DONE':
-                    tracker.reset_person_lock()
-                worker_prev_calib_state = curr_calib_state
-
-                with ai_lock:
-                    if work_epoch == ai_input["epoch"]:
-                        ai_result["landmarks_data"] = landmarks_data
-                        ai_result["status_texts"] = status_texts
-                        ai_result["status_color"] = status_color
-                        ai_result["pitch_threshold"] = curr_pitch_threshold
-                        ai_result["epoch"] = work_epoch
-
-                if sender is not None:
-                    sender.send_posture_evaluation(
-                        landmarks_data,
-                        issues,
-                        metrics,
-                        is_facing_side,
-                        is_calibrated=(curr_calib_state == 'DONE'),
-                        sensor_angle=active_sensor_angle,
-                        detailed_issues=detailed_issues_snapshot,
-                        sensor_connected=is_ext_active
-                    )
-            except Exception as proc_err:
-                print(f"[SCV-CORE] AI 비전 워커 일시적 오류 발생 (계속 진행): {proc_err}")
-                time.sleep(0.01)
-
-    ai_thread = threading.Thread(target=ai_worker_loop, name="scv-ai-worker", daemon=True)
-    ai_thread.start()
+    grabber = LatestCameraGrabber(cap)
+    last_seq = 0
+    prev_calib_state = analyzer.calib_state
 
     try:
         while True:
@@ -591,11 +611,7 @@ def main():
                     prev_cam = state["camera_index"]
                     state["camera_opened"] = False
                 print(f"[SCV-CORE] 카메라 #{prev_cam} -> #{switch_target} 전환 중...")
-                try:
-                    if cap is not None:
-                        cap.release()
-                except Exception:
-                    pass
+                grabber.release_and_pause()
                 time.sleep(0.15)
                 new_cap, cam_meta = open_camera_device(switch_target, args.width, args.height, args.fps)
                 with cam_switch_lock:
@@ -603,64 +619,52 @@ def main():
                 _apply_cam_meta(cam_meta, bool(new_cap is not None and new_cap.isOpened()))
                 print(f"[SCV-CORE] 카메라 #{switch_target} 연결 ({cam_meta['width']}x{cam_meta['height']}@{cam_meta['fps']:.0f}fps, {cam_meta['backend']}/{cam_meta['fourcc']})")
                 cap = new_cap
-                with ai_lock:
-                    ai_input["epoch"] += 1
-                    ai_input["frame"] = None
-                    ai_result.update({
-                        "landmarks_data": None,
-                        "status_texts": [],
-                        "status_color": (180, 180, 180),
-                        "pitch_threshold": 9.0,
-                        "epoch": ai_input["epoch"],
-                    })
+                grabber.replace_cap(cap)
+                last_seq = 0
                 tracker.reset_person_lock()
                 analyzer.reset_calibration()
+                prev_calib_state = analyzer.calib_state
                 consecutive_failures = 0
                 fps_win_start = time.perf_counter()
                 fps_win_frames = 0
                 continue
 
-            if cap is None or not cap.isOpened():
+            seq, raw_frame, grab_fails, cap_is_open = grabber.read_latest(last_seq, timeout=0.08)
+            if not cap_is_open:
                 with cam_switch_lock:
                     state["camera_opened"] = False
                     curr_cam_idx = state["camera_index"]
                 print(f"[SCV-CORE] 카메라 #{curr_cam_idx}가 열려있지 않습니다. 재연결 시도 중...")
-                if cap is not None:
-                    try:
-                        cap.release()
-                    except Exception:
-                        pass
-                    cap = None
+                grabber.release_and_pause()
+                cap = None
                 time.sleep(1.0)
                 cap, cam_meta = open_camera_device(curr_cam_idx, args.width, args.height, args.fps)
                 _apply_cam_meta(cam_meta, bool(cap is not None and cap.isOpened()))
+                grabber.replace_cap(cap)
+                last_seq = 0
                 continue
 
-            try:
-                ret, frame = cap.read()
-            except Exception:
-                ret = False
-                frame = None
-
-            # 프레임 일시 누락(드롭) 방어: break 하지 않고 재시도
-            if not ret or frame is None:
-                consecutive_failures += 1
+            if seq == last_seq or raw_frame is None:
+                consecutive_failures = grab_fails if grab_fails > 0 else (consecutive_failures + 1)
                 if consecutive_failures >= max_consecutive_failures:
                     print(f"[SCV-CORE] 카메라 #{state['camera_index']} 프레임 수신 실패가 지속되었습니다 ({consecutive_failures}회). 카메라 재시작 시도 중...")
-                    cap.release()
+                    grabber.release_and_pause()
+                    cap = None
                     time.sleep(0.5)
                     cap, cam_meta = open_camera_device(state["camera_index"], args.width, args.height, args.fps)
                     _apply_cam_meta(cam_meta, bool(cap is not None and cap.isOpened()))
+                    grabber.replace_cap(cap)
+                    last_seq = 0
                     consecutive_failures = 0
-                time.sleep(0.03)
                 continue
 
+            last_seq = seq
             consecutive_failures = 0
             fps_win_frames += 1
             now_perf = time.perf_counter()
             if (now_perf - fps_win_start) >= 0.5:
                 measured_fps = fps_win_frames / (now_perf - fps_win_start)
-                fh, fw = frame.shape[:2]
+                fh, fw = raw_frame.shape[:2]
                 with cam_switch_lock:
                     state["camera_width"] = int(fw)
                     state["camera_height"] = int(fh)
@@ -669,36 +673,51 @@ def main():
                 fps_win_frames = 0
 
             try:
-                frame = cv2.flip(frame, 1)
+                frame = cv2.flip(raw_frame, 1)
 
-                # 최신 프레임을 비동기 AI 스레드로 전달 (캡처·렌더·송출 루프 30fps 유지)
-                with ai_lock:
-                    ai_input["frame"] = frame
-                    curr_epoch = ai_input["epoch"]
-                    if ai_result["epoch"] == curr_epoch:
-                        lm_snap = ai_result["landmarks_data"]
-                        st_texts_snap = ai_result["status_texts"]
-                        st_color_snap = ai_result["status_color"]
-                        pitch_th_snap = ai_result["pitch_threshold"]
-                    else:
-                        lm_snap = None
-                        st_texts_snap = []
-                        st_color_snap = (180, 180, 180)
-                        pitch_th_snap = 9.0
-                ai_event.set()
+                # 프레임 동기 AI 추론 -> 평가 -> 렌더링 (관절점 지연 제로화)
+                landmarks_data = tracker.process(frame)
+                issues, metrics, is_facing_side, status_texts, status_color = analyzer.evaluate(landmarks_data)
+
+                with analyzer._lock:
+                    curr_calib_state = analyzer.calib_state
+                    curr_neck_anchor = analyzer.base_neck_anchor
+                    curr_sh_dist = analyzer.base_sh_dist
+                    curr_pitch_threshold = analyzer.back_pitch_threshold
+                    is_ext_active = analyzer.is_external_sensor_active()
+                    active_sensor_angle = analyzer.external_sensor_pitch if is_ext_active else 0.0
+                    detailed_issues_snapshot = list(analyzer.latest_detailed_confirmed)
+
+                if curr_calib_state == 'DONE' and prev_calib_state != 'DONE':
+                    tracker.lock_calibrated_user(curr_neck_anchor, curr_sh_dist)
+                elif curr_calib_state != 'DONE' and prev_calib_state == 'DONE':
+                    tracker.reset_person_lock()
+                prev_calib_state = curr_calib_state
+
+                if sender is not None:
+                    sender.send_posture_evaluation(
+                        landmarks_data,
+                        issues,
+                        metrics,
+                        is_facing_side,
+                        is_calibrated=(curr_calib_state == 'DONE'),
+                        sensor_angle=active_sensor_angle,
+                        detailed_issues=detailed_issues_snapshot,
+                        sensor_connected=is_ext_active
+                    )
 
                 with cam_switch_lock:
                     show_lm = state["show_landmarks"]
 
-                # 3. Renderer 렌더링 (단일 CAM 뷰 + 최신 AI 랜드마크 오버레이)
+                # 3. Renderer 렌더링 (단일 CAM 뷰 + 동기 랜드마크 오버레이)
                 output_frame = renderer.render(
                     frame=frame,
                     view_mode=view_mode,
-                    landmarks_data=lm_snap,
-                    status_texts=st_texts_snap,
-                    status_color=st_color_snap,
+                    landmarks_data=landmarks_data,
+                    status_texts=status_texts,
+                    status_color=status_color,
                     show_landmarks=show_lm,
-                    pitch_threshold=pitch_th_snap
+                    pitch_threshold=curr_pitch_threshold
                 )
 
                 # 4. 앱(HTML <img>) 스트리밍 프레임 갱신 (포트 28080)
@@ -722,12 +741,8 @@ def main():
     except Exception as main_err:
         print(f"\n[SCV-CORE] 비전 루프 오류: {main_err}")
     finally:
-        stop_event.set()
-        ai_event.set()
-        if ai_thread.is_alive():
-            ai_thread.join(timeout=1.5)
-        if cap is not None:
-            cap.release()
+        grabber.stop()
+        grabber.release_and_pause()
         if not args.headless:
             try:
                 cv2.destroyAllWindows()

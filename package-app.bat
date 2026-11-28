@@ -96,8 +96,10 @@ if not exist "core\dist\scv-core\scv-core.exe" (
     set "NEED_CORE_BUILD=1"
 ) else if not exist "core\dist\scv-core\_internal\models\pose_landmarker_full.task" (
     set "NEED_CORE_BUILD=1"
+) else if not exist "core\dist\scv-core\_internal\models\rtmpose_m_halpe26_256x192.onnx" (
+    set "NEED_CORE_BUILD=1"
 ) else (
-    powershell -NoProfile -Command "$exe = (Get-Item 'core\dist\scv-core\scv-core.exe').LastWriteTime; $src = Get-ChildItem 'core\main.py','core\src\*.py','core\models\*.task' | Where-Object { $_.LastWriteTime -gt $exe }; if ($src) { exit 1 } else { exit 0 }"
+    powershell -NoProfile -Command "$exe = (Get-Item 'core\dist\scv-core\scv-core.exe').LastWriteTime; $src = Get-ChildItem 'core\main.py','core\src\*.py','core\models\*.task','core\models\*.onnx' | Where-Object { $_.LastWriteTime -gt $exe }; if ($src) { exit 1 } else { exit 0 }"
     if errorlevel 1 set "NEED_CORE_BUILD=1"
 )
 
@@ -105,7 +107,7 @@ if "%NEED_CORE_BUILD%"=="1" (
     echo [AlignCare] Building standalone scv-core.exe for portable multi-PC deployment...
     pushd core
     if exist "..\.venv\Scripts\python.exe" (
-        "..\.venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --disable-windowed-traceback --log-level ERROR --name "scv-core" --paths "." --add-data "models;models" --hidden-import src.config --hidden-import src.tracker --hidden-import src.analyzer --hidden-import src.renderer --hidden-import src.sender --hidden-import src.streamer --hidden-import src.buffer --hidden-import src.scorer --hidden-import src.filter --hidden-import src.posture_cross_verifier --hidden-import src.sensor_interface --hidden-import requests --exclude-module matplotlib --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask main.py
+        "..\.venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --disable-windowed-traceback --log-level ERROR --name "scv-core" --paths "." --add-data "models;models" --hidden-import src.config --hidden-import src.tracker --hidden-import src.analyzer --hidden-import src.renderer --hidden-import src.sender --hidden-import src.streamer --hidden-import src.buffer --hidden-import src.scorer --hidden-import src.filter --hidden-import src.posture_cross_verifier --hidden-import src.sensor_interface --hidden-import requests --hidden-import onnxruntime --exclude-module matplotlib --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask --collect-all onnxruntime main.py
         if errorlevel 1 (
             echo [ERROR] PyInstaller build for scv-core.exe failed.
             popd

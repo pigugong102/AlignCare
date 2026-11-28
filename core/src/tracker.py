@@ -30,6 +30,20 @@ def _resolve_pose_task_model_path():
     return None
 
 
+def _resolve_rtmpose_model_path():
+    """번들(_MEIPASS / exe 폴더) 및 개발(core/models) 경로에서 rtmpose_m_halpe26_256x192.onnx 탐색"""
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(os.path.join(meipass, "models", "rtmpose_m_halpe26_256x192.onnx"))
+    candidates.append(os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "models", "rtmpose_m_halpe26_256x192.onnx"))
+    candidates.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "rtmpose_m_halpe26_256x192.onnx"))
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
 def _ensure_ascii_mediapipe_modules():
     """Windows 환경에서 한글/유니코드 경로(예: 바탕 화면, 한글 사용자명)에 압축 해제 시
     MediaPipe C++ 그래프 로더가 비-ASCII 경로의 .binarypb / .tflite 파일을 열지 못하는 문제를 우회합니다."""
@@ -93,11 +107,59 @@ class HybridTracker:
         self.mp_pose = mp.solutions.pose
         self.mp_face_mesh = mp.solutions.face_mesh
 
-        # [1+2 하이브리드 메인 엔진] 다중 인물 분리(PoseLandmarker num_poses=3)
+        # [메인 1순위] Top-Down RTMPose-m (Body7-Halpe26 256x192, ONNX Runtime CPU) — 어깨 관절 정밀도 극대화
+        self.rtmpose_session = None
+        self.rtmpose_net = None
+        self.rtmpose_in_name = "input"
+        self.rtmpose_out_names = None
+        self.rtmpose_model_name = None
+        self.rtmpose_backend = None
+        self._rtmpose_mean = np.array([123.675, 116.28, 103.53], dtype=np.float32)
+        self._rtmpose_std = np.array([58.395, 57.12, 57.375], dtype=np.float32)
+
+        rtm_path = _resolve_rtmpose_model_path()
+        if rtm_path:
+            try:
+                with open(rtm_path, "rb") as f:
+                    rtm_bytes = f.read()
+                try:
+                    import onnxruntime as ort
+                    so = ort.SessionOptions()
+                    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                    so.intra_op_num_threads = min(4, os.cpu_count() or 4)
+                    so.inter_op_num_threads = 1
+                    self.rtmpose_session = ort.InferenceSession(
+                        rtm_bytes, so, providers=["CPUExecutionProvider"]
+                    )
+                    self.rtmpose_in_name = self.rtmpose_session.get_inputs()[0].name
+                    self.rtmpose_out_names = [o.name for o in self.rtmpose_session.get_outputs()]
+                    self.rtmpose_model_name = os.path.basename(rtm_path)
+                    self.rtmpose_backend = "onnxruntime"
+                except Exception as ort_err:
+                    print(f"[SCV-CORE] ONNXRuntime 초기화 실패, OpenCV DNN 폴백 시도: {ort_err}")
+                    try:
+                        self.rtmpose_net = cv2.dnn.readNetFromONNX(bytearray(rtm_bytes))
+                    except Exception:
+                        self.rtmpose_net = cv2.dnn.readNetFromONNX(rtm_path)
+                    self.rtmpose_net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+                    self.rtmpose_net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+                    self.rtmpose_out_names = self.rtmpose_net.getUnconnectedOutLayersNames()
+                    self.rtmpose_model_name = os.path.basename(rtm_path)
+                    self.rtmpose_backend = "opencv"
+            except Exception as e:
+                print(f"[SCV-CORE] RTMPose-m ONNX 로드 실패, MediaPipe 폴백 사용: {e}")
+                self.rtmpose_session = None
+                self.rtmpose_net = None
+                self.rtmpose_out_names = None
+                self.rtmpose_model_name = None
+                self.rtmpose_backend = None
+
+        # [폴백 엔진] 고개 숙임 등 FaceMesh 미감지 시에만 사용하는 MediaPipe PoseLandmarker (num_poses=1)
         self.use_multi_pose = False
         self.pose_landmarker = None
         self._masked_pose_landmarker = None
         self._pose_model_bytes = None
+        self.pose_model_name = None
         self._last_pose_ts_ms = 0
         self.pose = None
 
@@ -110,7 +172,7 @@ class HybridTracker:
                 options = vision.PoseLandmarkerOptions(
                     base_options=BaseOptions(model_asset_buffer=self._pose_model_bytes),
                     running_mode=vision.RunningMode.VIDEO,
-                    num_poses=3,
+                    num_poses=1,
                     min_pose_detection_confidence=0.5,
                     min_pose_presence_confidence=0.5,
                     min_tracking_confidence=0.5,
@@ -118,10 +180,12 @@ class HybridTracker:
                 )
                 self.pose_landmarker = vision.PoseLandmarker.create_from_options(options)
                 self.use_multi_pose = True
+                self.pose_model_name = os.path.basename(model_path)
             except Exception as e:
                 print(f"[SCV-CORE] PoseLandmarker 초기화 실패, 단일 Pose 폴백 사용: {e}")
                 self._pose_model_bytes = None
                 self.pose_landmarker = None
+                self.pose_model_name = None
                 self.use_multi_pose = False
 
         if not self.use_multi_pose:
@@ -142,19 +206,19 @@ class HybridTracker:
             min_tracking_confidence=0.5,
         )
 
-        # 랜드마크 노이즈 및 Jitter 방지용 스무딩 필터 초기화 (얼굴 귀/코 및 몸통 포즈 모두 One-Euro 필터로 정지 떨림 억제)
+        # 랜드마크 노이즈 및 Jitter 방지용 스무딩 필터 (30Hz 동기화 기반 미세 떨림만 제거)
         self.landmark_filter = LandmarkFilter(
             method="ONE_EURO",
             alpha=alpha,
-            min_cutoff=1.0,
-            beta=0.025,
+            min_cutoff=2.4,
+            beta=0.07,
             d_cutoff=1.0,
         )
         self.pose_landmark_filter = LandmarkFilter(
             method="ONE_EURO",
             alpha=alpha,
-            min_cutoff=0.85,
-            beta=0.015,
+            min_cutoff=2.2,
+            beta=0.07,
             d_cutoff=1.0,
         )
 
@@ -288,18 +352,35 @@ class HybridTracker:
     def _split_primary_and_intruder_faces(self, faces, w: int, h: int):
         if not faces:
             return None, []
+
+        has_anchor = (self.prev_nose is not None) or (self.calib_anchor is not None)
+        ref_pos = self.prev_nose if self.prev_nose is not None else self.calib_anchor
+        ref_sh = self.calib_sh_dist or self.prev_sh_dist or 150.0
+        max_face_dist = max(ref_sh * 0.90, float(w) * 0.25)
+
         primary = None
         best_score = float('inf')
         for f in faces:
-            if self.prev_nose is not None:
-                score = math.hypot(f['nose'][0] - self.prev_nose[0], f['nose'][1] - self.prev_nose[1])
-            elif self.calib_anchor is not None:
-                score = math.hypot(f['nose'][0] - self.calib_anchor[0], f['nose'][1] - self.calib_anchor[1])
+            if has_anchor and ref_pos is not None:
+                dist = math.hypot(f['nose'][0] - ref_pos[0], f['nose'][1] - ref_pos[1])
+                if dist > max_face_dist:
+                    continue
+                if (
+                    self.prev_face_width is not None
+                    and self.prev_face_width > 20.0
+                    and f['width'] > 20.0
+                    and abs((f['width'] / self.prev_face_width) - 1.0) > 0.55
+                ):
+                    continue
+                score = dist
             else:
                 score = abs(f['nose'][0] - (w * 0.5)) - f['width'] * 1.2
             if score < best_score:
                 best_score = score
                 primary = f
+
+        if primary is None:
+            return None, list(faces)
 
         min_sep = max(25.0, primary['width'] * 0.5)
         intruders = [
@@ -382,6 +463,15 @@ class HybridTracker:
         for c in valid:
             nx, ny, _ = c['raw_neck_anchor']
             sh_dist = c['raw_sh_dist']
+
+            if primary_face is not None:
+                pose_face_dist = math.hypot(
+                    c['raw_pose_nose'][0] - primary_face['nose'][0],
+                    c['raw_pose_nose'][1] - primary_face['nose'][1],
+                )
+                if pose_face_dist > max(38.0, sh_dist * 0.45):
+                    rejected_any = True
+                    continue
 
             if self.calib_anchor is not None and self.calib_sh_dist is not None:
                 dist_from_calib = math.hypot(nx - self.calib_anchor[0], ny - self.calib_anchor[1])
@@ -609,12 +699,12 @@ class HybridTracker:
                 return float(np.count_nonzero(patch > 22)) / float(patch.size)
 
             left_ratio = _roi_ratio(
-                lx - 0.90 * sh_w, min(ly, nose_y) - 0.45 * sh_w,
-                lx + 0.12 * sh_w, ly + 0.25 * sh_w,
+                lx - 1.15 * sh_w, min(ly, nose_y) - 0.45 * sh_w,
+                lx - 0.38 * sh_w, ly + 0.25 * sh_w,
             )
             right_ratio = _roi_ratio(
-                rx - 0.12 * sh_w, min(ry, nose_y) - 0.45 * sh_w,
-                rx + 0.90 * sh_w, ry + 0.25 * sh_w,
+                rx + 0.38 * sh_w, min(ry, nose_y) - 0.45 * sh_w,
+                rx + 1.15 * sh_w, ry + 0.25 * sh_w,
             )
             torso_ratio = _roi_ratio(
                 lx + 0.20 * sh_w, min(ly, ry) + 0.05 * sh_w,
@@ -690,8 +780,12 @@ class HybridTracker:
         left_disturbed: bool,
         right_disturbed: bool,
         intruder_faces,
+        used_rtmpose: bool = False,
     ):
-        """머리는 정지해 있는데 배경 움직임/미세 비대칭 흔들림 발생 시 어깨 데드존 + 댐핑 + 스텝 제한"""
+        """타인/배경 간섭 시 어깨 떨림 억제 (RTMPose 단독 주행·양어깨 동시 수축/으쓱은 감쇠 면제)"""
+        if used_rtmpose and not intruder_faces:
+            return raw_pt11, raw_pt12
+
         if self.prev_pt11 is None or self.prev_pt12 is None or self.prev_nose is None:
             return raw_pt11, raw_pt12
 
@@ -708,6 +802,21 @@ class HybridTracker:
         if not head_steady:
             return raw_pt11, raw_pt12
 
+        left_is_11 = (raw_pt11[0] <= raw_pt12[0])
+        left_pt = raw_pt11 if left_is_11 else raw_pt12
+        right_pt = raw_pt12 if left_is_11 else raw_pt11
+        prev_l_pt = self.prev_pt11 if left_is_11 else self.prev_pt12
+        prev_r_pt = self.prev_pt12 if left_is_11 else self.prev_pt11
+
+        inward_l = left_pt[0] - (prev_l_pt[0] + dx_nose)
+        inward_r = (prev_r_pt[0] + dx_nose) - right_pt[0]
+        both_inward = (inward_l > max(1.5, ref_sh * 0.010)) and (inward_r > max(1.5, ref_sh * 0.010))
+        vert_l = left_pt[1] - (prev_l_pt[1] + dy_nose)
+        vert_r = right_pt[1] - (prev_r_pt[1] + dy_nose)
+        both_vertical = (abs(vert_l) > max(2.0, ref_sh * 0.012)) and (abs(vert_r) > max(2.0, ref_sh * 0.012)) and ((vert_l * vert_r) > 0.0)
+        if not intruder_faces and (both_inward or both_vertical):
+            return raw_pt11, raw_pt12
+
         l_dist = bool(left_disturbed)
         r_dist = bool(right_disturbed)
         for intr in (intruder_faces or ()):
@@ -715,12 +824,6 @@ class HybridTracker:
                 l_dist = True
             elif intr['nose'][0] > raw_pt1[0]:
                 r_dist = True
-
-        left_is_11 = (raw_pt11[0] <= raw_pt12[0])
-        left_pt = raw_pt11 if left_is_11 else raw_pt12
-        right_pt = raw_pt12 if left_is_11 else raw_pt11
-        prev_l_pt = self.prev_pt11 if left_is_11 else self.prev_pt12
-        prev_r_pt = self.prev_pt12 if left_is_11 else self.prev_pt11
 
         move_l = math.hypot(left_pt[0] - (prev_l_pt[0] + dx_nose), left_pt[1] - (prev_l_pt[1] + dy_nose))
         move_r = math.hypot(right_pt[0] - (prev_r_pt[0] + dx_nose), right_pt[1] - (prev_r_pt[1] + dy_nose))
@@ -766,6 +869,149 @@ class HybridTracker:
         adj_pt12 = right_pt if left_is_11 else left_pt
         return adj_pt11, adj_pt12
 
+    @staticmethod
+    def _decode_simcc_1d(vec: np.ndarray):
+        idx = int(np.argmax(vec))
+        conf = float(vec[idx])
+        if 0 < idx < (vec.shape[0] - 1):
+            v_l = max(0.0, float(vec[idx - 1]))
+            v_c = max(1e-6, float(vec[idx]))
+            v_r = max(0.0, float(vec[idx + 1]))
+            denom = 2.0 * (2.0 * v_c - v_l - v_r)
+            if denom > 1e-6:
+                offset = max(-0.5, min(0.5, (v_r - v_l) / denom))
+                return (float(idx) + offset) * 0.5, conf
+        return float(idx) * 0.5, conf
+
+    def _run_rtmpose_upper_body(self, infer_bgr, primary_face, intruder_faces, w: int, h: int):
+        """OpenMMLab bbox_xyxy2cs(padding=1.25) + top_down_affine 상반신 크롭 기반 RTMPose-m Halpe26 정밀 추정"""
+        if (self.rtmpose_session is None and self.rtmpose_net is None) or primary_face is None:
+            return None
+
+        ih, iw = infer_bgr.shape[:2]
+        if iw <= 0 or ih <= 0 or w <= 0 or h <= 0:
+            return None
+
+        cx_face = float(primary_face['cx'])
+        ny = float(primary_face['nose'][1])
+        fw = max(24.0, float(primary_face['width']))
+
+        # OpenMMLab TopDownGetBboxCenterScale(padding=1.25) + aspect ratio (192/256)
+        half_body_w = fw * 2.35
+        x1 = max(0.0, cx_face - half_body_w)
+        x2 = min(float(w), cx_face + half_body_w)
+        y1 = max(0.0, ny - fw * 1.15)
+        y2 = min(float(h), ny + fw * 4.2)
+        if x2 <= x1 or y2 <= y1:
+            return None
+
+        center_x = (x1 + x2) * 0.5
+        center_y = (y1 + y2) * 0.5
+        scale_w = max(120.0, (x2 - x1) * 1.25)
+        scale_h = max(160.0, (y2 - y1) * 1.25)
+        aspect = 192.0 / 256.0
+        if scale_w > scale_h * aspect:
+            scale_h = scale_w * (256.0 / 192.0)
+        else:
+            scale_w = scale_h * aspect
+
+        x1_c = center_x - scale_w * 0.5
+        y1_c = center_y - scale_h * 0.5
+        x2_c = center_x + scale_w * 0.5
+
+        sx = float(iw) / float(w)
+        sy = float(ih) / float(h)
+        src = np.float32([
+            [x1_c * sx, y1_c * sy],
+            [x2_c * sx, y1_c * sy],
+            [x1_c * sx, (y1_c + scale_h) * sy],
+        ])
+        dst = np.float32([[0.0, 0.0], [192.0, 0.0], [0.0, 256.0]])
+        M = cv2.getAffineTransform(src, dst)
+        crop = cv2.warpAffine(
+            infer_bgr, M, (192, 256),
+            flags=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=(114, 114, 114),
+        )
+
+        # 근접한 타인 얼굴 바깥 영역은 중립 회색(114, 114, 114)으로 마스킹
+        for intr in (intruder_faces or ()):
+            intr_x = float(intr['cx'])
+            intr_fw = max(20.0, float(intr['width']))
+            mid_x = (cx_face + intr_x) * 0.5
+            if intr_x > cx_face:
+                bound_c = max(cx_face + fw * 1.75, min(intr_x - intr_fw * 0.35, mid_x))
+                cut_px = int(round((bound_c - x1_c) * (192.0 / scale_w)))
+                if 0 <= cut_px < 192:
+                    crop[:, cut_px:192] = (114, 114, 114)
+            elif intr_x < cx_face:
+                bound_c = min(cx_face - fw * 1.75, max(intr_x + intr_fw * 0.35, mid_x))
+                cut_px = int(round((bound_c - x1_c) * (192.0 / scale_w)))
+                if 0 < cut_px <= 192:
+                    crop[:, 0:cut_px] = (114, 114, 114)
+
+        crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB).astype(np.float32)
+        crop_rgb -= self._rtmpose_mean
+        crop_rgb /= self._rtmpose_std
+        blob = np.ascontiguousarray(crop_rgb.transpose(2, 0, 1)[None, ...])
+
+        if self.rtmpose_session is not None:
+            simcc_x, simcc_y = self.rtmpose_session.run(
+                self.rtmpose_out_names, {self.rtmpose_in_name: blob}
+            )
+        else:
+            self.rtmpose_net.setInput(blob)
+            simcc_x, simcc_y = self.rtmpose_net.forward(self.rtmpose_out_names)
+
+        sx_vec = simcc_x[0]
+        sy_vec = simcc_y[0]
+
+        # Halpe-26 앞 17개 키포인트는 COCO 표준과 동일: 0=nose, 5=left_shoulder, 6=right_shoulder
+        nx_k, n_cx = self._decode_simcc_1d(sx_vec[0])
+        ny_k, n_cy = self._decode_simcc_1d(sy_vec[0])
+        l_xk, l_cx = self._decode_simcc_1d(sx_vec[5])
+        l_yk, l_cy = self._decode_simcc_1d(sy_vec[5])
+        r_xk, r_cx = self._decode_simcc_1d(sx_vec[6])
+        r_yk, r_cy = self._decode_simcc_1d(sy_vec[6])
+
+        nose_conf = min(n_cx, n_cy)
+        sh_l_conf = min(l_cx, l_cy)
+        sh_r_conf = min(r_cx, r_cy)
+
+        inv_scale_x = scale_w / 192.0
+        inv_scale_y = scale_h / 256.0
+        nose_z = float(primary_face['nose'][2])
+
+        raw_pose_nose = (x1_c + nx_k * inv_scale_x, y1_c + ny_k * inv_scale_y, nose_z)
+        raw_pt11 = (x1_c + l_xk * inv_scale_x, y1_c + l_yk * inv_scale_y, 0.0)
+        raw_pt12 = (x1_c + r_xk * inv_scale_x, y1_c + r_yk * inv_scale_y, 0.0)
+        raw_neck_anchor = (
+            (raw_pt11[0] + raw_pt12[0]) * 0.5,
+            (raw_pt11[1] + raw_pt12[1]) * 0.5,
+            0.0,
+        )
+        raw_sh_dist = math.hypot(raw_pt11[0] - raw_pt12[0], raw_pt11[1] - raw_pt12[1])
+
+        shoulders_in_frame = (
+            sh_l_conf >= 0.25 and (-0.1 * w) <= raw_pt11[0] <= (1.1 * w) and (-0.1 * h) <= raw_pt11[1] <= (1.15 * h)
+            and sh_r_conf >= 0.25 and (-0.1 * w) <= raw_pt12[0] <= (1.1 * w) and (-0.1 * h) <= raw_pt12[1] <= (1.15 * h)
+        )
+        is_tracking_ok = (nose_conf >= 0.22 and sh_l_conf >= 0.25 and sh_r_conf >= 0.25)
+
+        return {
+            'pose_lms': None,
+            'raw_pt11': raw_pt11,
+            'raw_pt12': raw_pt12,
+            'raw_pose_nose': raw_pose_nose,
+            'raw_neck_anchor': raw_neck_anchor,
+            'raw_sh_dist': raw_sh_dist,
+            'shoulders_in_frame': shoulders_in_frame,
+            'is_tracking_ok': is_tracking_ok,
+            'nose_vis': float(nose_conf),
+            'is_rtmpose': True,
+        }
+
     def process(self, frame):
         with self._lock:
             return self._process_locked(frame)
@@ -806,58 +1052,73 @@ class HybridTracker:
                 face_w_ratio_pre = abs((primary_face['width'] / self.prev_face_width) - 1.0)
             head_steady_pre = (nose_delta_pre < max(4.5, self.prev_sh_dist * 0.03)) and (face_w_ratio_pre < 0.055)
 
-        pose_frame_rgb = frame_rgb
-        if head_steady_pre and (left_disturbed or right_disturbed):
-            pose_frame_rgb = self._soften_disturbed_outer_bg(frame_rgb, left_disturbed, right_disturbed, coord_w=w)
+        candidates = []
+        best_pose = None
+        had_rejected_pose = False
+        any_body_present = False
 
-        # 1. [방법 2 메인] 다중 포즈 추론 (폴백 시 방법 1 조건부 마스킹 적용)
-        raw_pose_lists = []
-        if self.use_multi_pose and self.pose_landmarker is not None:
-            ts_ms = int(curr_time * 1000.0)
-            if ts_ms <= self._last_pose_ts_ms:
-                ts_ms = self._last_pose_ts_ms + 1
-            self._last_pose_ts_ms = ts_ms
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=pose_frame_rgb)
-            pose_result = self.pose_landmarker.detect_for_video(mp_image, ts_ms)
-            if pose_result and pose_result.pose_landmarks:
-                raw_pose_lists = pose_result.pose_landmarks
-        elif self.pose is not None:
-            pose_input = pose_frame_rgb
-            if intruder_faces and primary_ref_x is not None:
-                pose_input = self._mask_intruder_half_planes(pose_frame_rgb, primary_ref_x, ref_sh, intruder_faces, coord_w=w)
-            results_pose = self.pose.process(pose_input)
-            if results_pose.pose_landmarks:
-                raw_pose_lists = [results_pose.pose_landmarks.landmark]
+        # 1. [메인 1순위] RTMPose-m Halpe26 Top-Down (주 사용자 FaceMesh 크롭 기반 고정밀 어깨 추정)
+        if (self.rtmpose_session is not None or self.rtmpose_net is not None) and primary_face is not None:
+            rtm_cand = self._run_rtmpose_upper_body(infer_bgr, primary_face, intruder_faces, w, h)
+            if rtm_cand is not None:
+                candidates = [rtm_cand]
+                best_pose, had_rejected_pose, any_body_present = self._select_primary_pose(candidates, primary_face, w, h)
 
-        candidates = [self._extract_pose_candidate(pl, w, h) for pl in raw_pose_lists if pl]
-        best_pose, had_rejected_pose, any_body_present = self._select_primary_pose(candidates, primary_face, w, h)
+        # 2. [폴백] 고개 푹 숙임·초기 진입 등으로 FaceMesh/RTMPose 미획득 시에만 MediaPipe Pose 실행
+        if best_pose is None and not had_rejected_pose:
+            pose_frame_rgb = frame_rgb
+            if head_steady_pre and (left_disturbed or right_disturbed):
+                pose_frame_rgb = self._soften_disturbed_outer_bg(frame_rgb, left_disturbed, right_disturbed, coord_w=w)
 
-        # 2. [방법 1 밀착 보강] 타인 얼굴 인접 상태에서 분리 실패/어깨 끌림 감지 시에만 타인 방향 반평면 마스킹 재추론
-        if self.use_multi_pose and intruder_faces and primary_ref_x is not None:
-            need_rescue = (best_pose is None) or (
-                len(candidates) == 1
-                and self._is_shoulder_pulled_toward_intruder(best_pose, primary_ref_x, primary_face, intruder_faces)
-            )
-            if need_rescue:
-                masked_lm = self._get_masked_pose_landmarker()
-                if masked_lm is not None:
-                    masked_rgb = self._mask_intruder_half_planes(frame_rgb, primary_ref_x, ref_sh, intruder_faces, coord_w=w)
-                    masked_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=masked_rgb)
-                    masked_res = masked_lm.detect(masked_img)
-                    masked_lists = masked_res.pose_landmarks if (masked_res and masked_res.pose_landmarks) else []
-                    masked_cands = [self._extract_pose_candidate(pl, w, h) for pl in masked_lists if pl]
-                    masked_best, masked_rejected, masked_body = self._select_primary_pose(masked_cands, primary_face, w, h)
-                    had_rejected_pose = had_rejected_pose or masked_rejected
-                    any_body_present = any_body_present or masked_body
-                    if masked_best is not None:
-                        if best_pose is None:
-                            best_pose = masked_best
-                        else:
-                            masked_pulled = self._is_shoulder_pulled_toward_intruder(
-                                masked_best, primary_ref_x, primary_face, intruder_faces
-                            )
-                            if (not masked_pulled) or (masked_best['raw_sh_dist'] <= best_pose['raw_sh_dist']):
+            raw_pose_lists = []
+            if self.use_multi_pose and self.pose_landmarker is not None:
+                ts_ms = int(curr_time * 1000.0)
+                if ts_ms <= self._last_pose_ts_ms:
+                    ts_ms = self._last_pose_ts_ms + 1
+                self._last_pose_ts_ms = ts_ms
+                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=pose_frame_rgb)
+                pose_result = self.pose_landmarker.detect_for_video(mp_image, ts_ms)
+                if pose_result and pose_result.pose_landmarks:
+                    raw_pose_lists = pose_result.pose_landmarks
+            elif self.pose is not None:
+                pose_input = pose_frame_rgb
+                if intruder_faces and primary_ref_x is not None:
+                    pose_input = self._mask_intruder_half_planes(pose_frame_rgb, primary_ref_x, ref_sh, intruder_faces, coord_w=w)
+                results_pose = self.pose.process(pose_input)
+                if results_pose.pose_landmarks:
+                    raw_pose_lists = [results_pose.pose_landmarks.landmark]
+
+            candidates = [self._extract_pose_candidate(pl, w, h) for pl in raw_pose_lists if pl]
+            best_pose, mp_rejected, mp_body = self._select_primary_pose(candidates, primary_face, w, h)
+            had_rejected_pose = had_rejected_pose or mp_rejected
+            any_body_present = any_body_present or mp_body
+
+            # [밀착 보강] 타인 얼굴 인접 상태에서 분리 실패/어깨 끌림 감지 시 타인 반평면 마스킹 재추론
+            if self.use_multi_pose and intruder_faces and primary_ref_x is not None:
+                need_rescue = (best_pose is None) or (
+                    len(candidates) == 1
+                    and self._is_shoulder_pulled_toward_intruder(best_pose, primary_ref_x, primary_face, intruder_faces)
+                )
+                if need_rescue:
+                    masked_lm = self._get_masked_pose_landmarker()
+                    if masked_lm is not None:
+                        masked_rgb = self._mask_intruder_half_planes(frame_rgb, primary_ref_x, ref_sh, intruder_faces, coord_w=w)
+                        masked_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=masked_rgb)
+                        masked_res = masked_lm.detect(masked_img)
+                        masked_lists = masked_res.pose_landmarks if (masked_res and masked_res.pose_landmarks) else []
+                        masked_cands = [self._extract_pose_candidate(pl, w, h) for pl in masked_lists if pl]
+                        masked_best, masked_rejected, masked_body = self._select_primary_pose(masked_cands, primary_face, w, h)
+                        had_rejected_pose = had_rejected_pose or masked_rejected
+                        any_body_present = any_body_present or masked_body
+                        if masked_best is not None:
+                            if best_pose is None:
                                 best_pose = masked_best
+                            else:
+                                masked_pulled = self._is_shoulder_pulled_toward_intruder(
+                                    masked_best, primary_ref_x, primary_face, intruder_faces
+                                )
+                                if (not masked_pulled) or (masked_best['raw_sh_dist'] <= best_pose['raw_sh_dist']):
+                                    best_pose = masked_best
 
         # 3. 몸통 감지 실패 / 이탈 / 타인 거부 상태 분기
         if best_pose is None:
@@ -881,9 +1142,9 @@ class HybridTracker:
         raw_sh_dist = best_pose['raw_sh_dist']
 
         ear_clamped = False
-        # 어깨(몸통)는 정상 감지되었으나 고개를 푹 숙여 얼굴(FaceMesh)만 가려진 경우:
-        # Pose 코와 귀(또는 이전 얼굴 너비 기반 가상 귀)로 폴백하여 추적을 유지한다.
-        if not faces:
+        # 어깨(몸통)는 정상 감지되었으나 주 사용자 얼굴(FaceMesh)이 가려지거나 타인 얼굴만 감지된 경우:
+        # 타인 얼굴을 차용하지 않고 주 사용자 Pose 코와 가상 귀로 폴백하여 추적을 유지한다.
+        if primary_face is None:
             nose_vis = best_pose['nose_vis']
             if nose_vis <= 0.35:
                 self._clear_tracking_history()
@@ -898,35 +1159,20 @@ class HybridTracker:
                 if (self.prev_face_width is not None and self.prev_face_width > 20.0)
                 else (raw_sh_dist * 0.22)
             )
-            ear_l_lm = pose_lms[self._POSE_LEFT_EAR]
-            ear_r_lm = pose_lms[self._POSE_RIGHT_EAR]
             ear_y = raw_pose_nose[1]
-            if self._lm_vis(ear_l_lm) > 0.50 and self._lm_vis(ear_r_lm) > 0.50:
-                ex1 = float(ear_l_lm.x * w)
-                ex2 = float(ear_r_lm.x * w)
-                if min(ex1, ex2) < raw_pose_nose[0] < max(ex1, ex2) and abs(ex1 - ex2) > half_w * 0.5:
-                    ear_y = (float(ear_l_lm.y * h) + float(ear_r_lm.y * h)) * 0.5
+            if pose_lms is not None:
+                ear_l_lm = pose_lms[self._POSE_LEFT_EAR]
+                ear_r_lm = pose_lms[self._POSE_RIGHT_EAR]
+                if self._lm_vis(ear_l_lm) > 0.50 and self._lm_vis(ear_r_lm) > 0.50:
+                    ex1 = float(ear_l_lm.x * w)
+                    ex2 = float(ear_r_lm.x * w)
+                    if min(ex1, ex2) < raw_pose_nose[0] < max(ex1, ex2) and abs(ex1 - ex2) > half_w * 0.5:
+                        ear_y = (float(ear_l_lm.y * h) + float(ear_r_lm.y * h)) * 0.5
             # 거울 반전 영상에서 Pose 좌/우 귀 인덱스와 FaceMesh 234/454가 교차 스왑되며 박수 치듯 흔들리는 현상 방지
             raw_pt234 = (raw_pose_nose[0] - half_w, ear_y, raw_pose_nose[2])
             raw_pt454 = (raw_pose_nose[0] + half_w, ear_y, raw_pose_nose[2])
         else:
-            # 선택된 주 사용자 Pose(코 및 이전 추적 위치)와 가장 일치하는 얼굴 선택
-            best_face = None
-            best_face_score = float('inf')
-            for f in faces:
-                dist_to_pose = math.hypot(f['nose'][0] - raw_pose_nose[0], f['nose'][1] - raw_pose_nose[1])
-                if self.prev_nose is not None:
-                    dist_to_prev = math.hypot(f['nose'][0] - self.prev_nose[0], f['nose'][1] - self.prev_nose[1])
-                    score = dist_to_pose * 0.5 + dist_to_prev * 0.5
-                else:
-                    score = dist_to_pose
-                if score < best_face_score:
-                    best_face_score = score
-                    best_face = f
-
-            if best_face is None:
-                return None
-
+            best_face = primary_face
             raw_pt1 = best_face['nose']
             raw_pt234 = best_face['pt234']
             raw_pt454 = best_face['pt454']
@@ -967,6 +1213,7 @@ class HybridTracker:
         raw_pt11, raw_pt12 = self._stabilize_shoulders_under_bg_motion(
             raw_pt11, raw_pt12, raw_pt1, raw_face_width,
             left_disturbed, right_disturbed, intruder_faces,
+            used_rtmpose=bool(best_pose.get('is_rtmpose', False)),
         )
         raw_neck_anchor = (
             (raw_pt11[0] + raw_pt12[0]) / 2.0,
@@ -1068,7 +1315,7 @@ class HybridTracker:
                 'neck_z_forward': sm_neck_anchor[2] - sm_pose_nose[2],
             }
         }
-        if faces and not ear_clamped:
+        if primary_face is not None and not ear_clamped:
             curr_fw = output['metrics_raw']['curr_face_width']
             curr_fcx = output['metrics_raw']['curr_face_center_x']
             if curr_fw > 20.0 and abs(sm_pt1[0] - curr_fcx) <= (curr_fw * 0.18):
@@ -1082,6 +1329,9 @@ class HybridTracker:
 
     def close(self):
         with self._lock:
+            self.rtmpose_session = None
+            self.rtmpose_net = None
+            self.rtmpose_out_names = None
             for attr in ('pose_landmarker', '_masked_pose_landmarker', 'pose', 'face_mesh'):
                 obj = getattr(self, attr, None)
                 if obj is not None:
