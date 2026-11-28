@@ -31,13 +31,13 @@ def _resolve_pose_task_model_path():
 
 
 def _resolve_rtmpose_model_path():
-    """번들(_MEIPASS / exe 폴더) 및 개발(core/models) 경로에서 rtmpose_m_halpe26_256x192.onnx 탐색"""
+    """번들(_MEIPASS / exe 폴더) 및 개발(core/models) 경로에서 rtmpose_s_halpe26_256x192.onnx 탐색"""
     candidates = []
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
-        candidates.append(os.path.join(meipass, "models", "rtmpose_m_halpe26_256x192.onnx"))
-    candidates.append(os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "models", "rtmpose_m_halpe26_256x192.onnx"))
-    candidates.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "rtmpose_m_halpe26_256x192.onnx"))
+        candidates.append(os.path.join(meipass, "models", "rtmpose_s_halpe26_256x192.onnx"))
+    candidates.append(os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "models", "rtmpose_s_halpe26_256x192.onnx"))
+    candidates.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "rtmpose_s_halpe26_256x192.onnx"))
     for path in candidates:
         if path and os.path.isfile(path):
             return path
@@ -107,7 +107,7 @@ class HybridTracker:
         self.mp_pose = mp.solutions.pose
         self.mp_face_mesh = mp.solutions.face_mesh
 
-        # [메인 1순위] Top-Down RTMPose-m (Body7-Halpe26 256x192, ONNX Runtime CPU) — 어깨 관절 정밀도 극대화
+        # [메인 1순위] Top-Down RTMPose-s (Body7-Halpe26 256x192, ONNX Runtime CPU, 저점유율 튜닝)
         self.rtmpose_session = None
         self.rtmpose_net = None
         self.rtmpose_in_name = "input"
@@ -126,8 +126,9 @@ class HybridTracker:
                     import onnxruntime as ort
                     so = ort.SessionOptions()
                     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-                    so.intra_op_num_threads = min(4, os.cpu_count() or 4)
+                    so.intra_op_num_threads = min(2, os.cpu_count() or 2)
                     so.inter_op_num_threads = 1
+                    so.add_session_config_entry("session.intra_op.allow_spinning", "0")
                     self.rtmpose_session = ort.InferenceSession(
                         rtm_bytes, so, providers=["CPUExecutionProvider"]
                     )

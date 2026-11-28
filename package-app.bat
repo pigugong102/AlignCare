@@ -96,7 +96,7 @@ if not exist "core\dist\scv-core\scv-core.exe" (
     set "NEED_CORE_BUILD=1"
 ) else if not exist "core\dist\scv-core\_internal\models\pose_landmarker_full.task" (
     set "NEED_CORE_BUILD=1"
-) else if not exist "core\dist\scv-core\_internal\models\rtmpose_m_halpe26_256x192.onnx" (
+) else if not exist "core\dist\scv-core\_internal\models\rtmpose_s_halpe26_256x192.onnx" (
     set "NEED_CORE_BUILD=1"
 ) else (
     powershell -NoProfile -Command "$exe = (Get-Item 'core\dist\scv-core\scv-core.exe').LastWriteTime; $src = Get-ChildItem 'core\main.py','core\src\*.py','core\models\*.task','core\models\*.onnx' | Where-Object { $_.LastWriteTime -gt $exe }; if ($src) { exit 1 } else { exit 0 }"
