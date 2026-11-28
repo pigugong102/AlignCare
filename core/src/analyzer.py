@@ -21,6 +21,8 @@ class PostureAnalyzer:
         self.base_sh_tilt = None
         self.base_sh_tilt_signed = None
         self.base_neck_anchor = None
+        self.base_nose_y = None
+        self.base_sh_y = None
         
         # 1. 민감도 프리셋 관리 (high / medium / low)
         self.config = PostureConfig(
@@ -188,6 +190,8 @@ class PostureAnalyzer:
             self.base_sh_tilt = None
             self.base_sh_tilt_signed = None
             self.base_neck_anchor = None
+            self.base_nose_y = None
+            self.base_sh_y = None
             self.latest_vision_angle = 0.0
             self.latest_vision_protruded = False
             self.latest_cross_verified_posture = 'NORMAL'
@@ -240,6 +244,8 @@ class PostureAnalyzer:
                 avg_sh_x = sum(s['sh_x'] for s in self.calib_samples) / n_samples
                 avg_sh_y = sum(s['sh_y'] for s in self.calib_samples) / n_samples
                 self.base_neck_anchor = (int(avg_sh_x), int(avg_sh_y))
+                self.base_nose_y = sum(s['nose_y'] for s in self.calib_samples) / n_samples
+                self.base_sh_y = avg_sh_y
                 self.calib_samples.clear()
                 self.calib_state = 'DONE'
                 self.last_calib_failed = False
@@ -463,7 +469,22 @@ class PostureAnalyzer:
             # (과보정으로 인해 얼굴이 조금만 커져도 무조건 거북목으로 오판되는 현상 방지를 위해 45% 완만 보정 적용)
             face_scale_ratio = raw['curr_face_width'] / max(1e-5, self.base_face_width)
             scale_comp = 1.0 + max(0.0, face_scale_ratio - 1.0) * 0.45
-            corrected_neck_drop = raw['curr_neck_drop'] / scale_comp
+            effective_neck_drop = float(raw['curr_neck_drop'])
+            if (
+                self.base_nose_y is not None
+                and self.base_sh_y is not None
+                and face_scale_ratio < 1.08
+                and 'nose_y' in raw
+                and 'neck_anchor_y' in raw
+            ):
+                # 어깨만 으쓱(neck_anchor_y 상승)하고 머리가 앞으로 튀어나오거나 숙여지지 않은 경우 거북목 오판 방지
+                sh_rise = max(0.0, float(self.base_sh_y) - float(raw['neck_anchor_y']))
+                nose_rise = max(0.0, float(self.base_nose_y) - float(raw['nose_y']))
+                nose_drop = max(0.0, float(raw['nose_y']) - float(self.base_nose_y))
+                shrug_only = max(0.0, sh_rise - nose_rise)
+                if shrug_only > 0.0 and sh_rise > (nose_drop * 1.2):
+                    effective_neck_drop += shrug_only * 0.90
+            corrected_neck_drop = effective_neck_drop / scale_comp
             neck_diff = ((corrected_neck_drop / max(1e-5, self.base_neck_drop)) - 1.0) * 100
             
             # 고개 푹 숙임 상태(코가 어깨선에 근접/하강)에서는 원근 왜곡으로 Yaw가 크게 계산되므로 회전 판정을 생략

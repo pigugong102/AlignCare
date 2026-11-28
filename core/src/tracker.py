@@ -148,7 +148,7 @@ class HybridTracker:
                     self.rtmpose_model_name = os.path.basename(rtm_path)
                     self.rtmpose_backend = "opencv"
             except Exception as e:
-                print(f"[SCV-CORE] RTMPose-m ONNX 로드 실패, MediaPipe 폴백 사용: {e}")
+                print(f"[SCV-CORE] RTMPose-s ONNX 로드 실패, MediaPipe 폴백 사용: {e}")
                 self.rtmpose_session = None
                 self.rtmpose_net = None
                 self.rtmpose_out_names = None
@@ -885,7 +885,7 @@ class HybridTracker:
         return float(idx) * 0.5, conf
 
     def _run_rtmpose_upper_body(self, infer_bgr, primary_face, intruder_faces, w: int, h: int):
-        """OpenMMLab bbox_xyxy2cs(padding=1.25) + top_down_affine 상반신 크롭 기반 RTMPose-m Halpe26 정밀 추정"""
+        """OpenMMLab bbox_xyxy2cs(padding=1.25) + top_down_affine 상반신 크롭 기반 RTMPose-s Halpe26 정밀 추정"""
         if (self.rtmpose_session is None and self.rtmpose_net is None) or primary_face is None:
             return None
 
@@ -1058,7 +1058,7 @@ class HybridTracker:
         had_rejected_pose = False
         any_body_present = False
 
-        # 1. [메인 1순위] RTMPose-m Halpe26 Top-Down (주 사용자 FaceMesh 크롭 기반 고정밀 어깨 추정)
+        # 1. [메인 1순위] RTMPose-s Halpe26 Top-Down (주 사용자 FaceMesh 크롭 기반 고정밀 어깨 추정)
         if (self.rtmpose_session is not None or self.rtmpose_net is not None) and primary_face is not None:
             rtm_cand = self._run_rtmpose_upper_body(infer_bgr, primary_face, intruder_faces, w, h)
             if rtm_cand is not None:
