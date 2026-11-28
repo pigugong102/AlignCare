@@ -157,6 +157,11 @@ if exist "sounds" (
     xcopy /e /i /y "sounds" "release\AlignCare\sounds\" > nul
 )
 
+if exist "sensor-threshold.txt" (
+    echo [AlignCare] Bundling sensor-threshold.txt into release\AlignCare...
+    copy /y "sensor-threshold.txt" "release\AlignCare\sensor-threshold.txt" > nul
+)
+
 echo Refreshing Windows Explorer icon cache...
 ie4uinit.exe -show > nul 2>&1
 

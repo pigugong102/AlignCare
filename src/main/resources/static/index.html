@@ -3881,7 +3881,8 @@
                 updateBatteryUI('PENDING', true);
                 showToast(`무선 블루투스(${bleDevice.name || 'AlignCare_Neck'})에 연결되었습니다!`);
 
-                // 연결 직후 현재 설정된 진동 세기 동기화
+                // 연결 직후 현재 설정된 진동 세기 동기화 및 외부 센서 임계값 파일 재조회
+                loadSensorThresholdConfig(true);
                 const initVibLevel = appliedUserConfig.defaultVibrationLevel;
                 setTimeout(() => sendSerialCommand(`SET:LVL:${initVibLevel}`), 300);
             } catch (bleErr) {
@@ -4097,8 +4098,9 @@
             const durationSec = appliedUserConfig.badPostureDurationSec;
             const vibLevel = appliedUserConfig.defaultVibrationLevel;
 
-            // 영점 보정 적용 각도 (영점 전/초기화 직후에는 zeroOffsetAngle = 0.0)
-            const calibratedAngle = (currentSensorAngle !== null) ? (currentSensorAngle - zeroOffsetAngle) : 0.0;
+            // 영점 보정 적용 각도 (영점 전/초기화 직후에는 zeroOffsetAngle = 0.0, 외부 파일 오프셋 반영)
+            const sensorOffset = Number(sensorThresholdConfig && sensorThresholdConfig.offset) || 0.0;
+            const calibratedAngle = (currentSensorAngle !== null) ? (currentSensorAngle - zeroOffsetAngle + sensorOffset) : 0.0;
 
             // 카메라 HUD 내 'Sensor Angle: ... deg' 실시간 각도 반영 및 비전 교차검증 동기화 (영점 보정 완료 후에만 전달)
             if (isSensorCalibrated && !isCalibrating && currentSensorAngle !== null && !isNaN(currentSensorAngle)) {
@@ -4157,7 +4159,9 @@
 
             // [비전-센서 교차검증 판정 로직 + 진동 중 경계값 흔들림(채터링) 방지 히스테리시스]
             // 센서가 정상(0° 부근, activeThreshold 미만)일 때 카메라 노이즈만으로 무조건 거북목이 뜨지 않도록 교차검증!
-            const activeThreshold = isPostureAlertActive ? Math.max(2.0, threshold - 2.5) : threshold;
+            const rawHyst = sensorThresholdConfig ? Number(sensorThresholdConfig.hysteresis) : NaN;
+            const hystMargin = Math.max(0.0, isFinite(rawHyst) ? rawHyst : 2.5);
+            const activeThreshold = isPostureAlertActive ? Math.max(1.0, threshold - hystMargin) : threshold;
             const isBackBent = Math.abs(calibratedAngle) >= activeThreshold;
             const nonPitchConfirmedIssues = visionActive
                 ? latestVisionConfirmedIssues.filter(issue => issue !== 'TURTLE_NECK' && issue !== 'TRUNK_FLEXION')
@@ -6479,11 +6483,63 @@
         // ==========================================
         // # 기기 설정 정밀 조절 및 프리셋 헬퍼
         // ==========================================
+        let sensorThresholdConfig = {
+            high: 6.0,
+            medium: 9.0,
+            low: 12.0,
+            hysteresis: 2.5,
+            offset: 0.0,
+            lastModified: 0
+        };
+        let lastSensorThresholdFetchAt = 0;
+
+        async function loadSensorThresholdConfig(applyImmediately = false) {
+            try {
+                const res = await fetch('/api/config/sensor-threshold', { cache: 'no-store' });
+                if (!res.ok) return false;
+                const cfg = await res.json();
+                const nextHigh = Number(cfg.high);
+                const nextMed = Number(cfg.medium);
+                const nextLow = Number(cfg.low);
+                const nextHyst = Number(cfg.hysteresis);
+                const nextOff = Number(cfg.offset);
+                const changed = (
+                    (isFinite(nextHigh) && nextHigh !== sensorThresholdConfig.high) ||
+                    (isFinite(nextMed) && nextMed !== sensorThresholdConfig.medium) ||
+                    (isFinite(nextLow) && nextLow !== sensorThresholdConfig.low) ||
+                    (isFinite(nextHyst) && nextHyst !== sensorThresholdConfig.hysteresis) ||
+                    (isFinite(nextOff) && nextOff !== sensorThresholdConfig.offset)
+                );
+                if (isFinite(nextHigh)) sensorThresholdConfig.high = nextHigh;
+                if (isFinite(nextMed)) sensorThresholdConfig.medium = nextMed;
+                if (isFinite(nextLow)) sensorThresholdConfig.low = nextLow;
+                if (isFinite(nextHyst)) sensorThresholdConfig.hysteresis = nextHyst;
+                if (isFinite(nextOff)) sensorThresholdConfig.offset = nextOff;
+                if (cfg.lastModified !== undefined) sensorThresholdConfig.lastModified = Number(cfg.lastModified) || 0;
+
+                if (applyImmediately && changed) {
+                    const curSens = String((appliedUserConfig && appliedUserConfig.sensitivity) || 'medium').toLowerCase();
+                    appliedUserConfig.pitchThreshold = getPitchThresholdForSensitivity(curSens);
+                    syncVisionConfigToPython();
+                }
+                return changed;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        window.addEventListener('focus', () => {
+            const now = Date.now();
+            if ((now - lastSensorThresholdFetchAt) < 2000) return;
+            lastSensorThresholdFetchAt = now;
+            loadSensorThresholdConfig(true);
+        });
+
         function getPitchThresholdForSensitivity(sens) {
             const norm = String(sens || 'medium').toLowerCase();
-            if (norm === 'high') return 6.0;
-            if (norm === 'low') return 12.0;
-            return 9.0;
+            if (norm === 'high') return Number(sensorThresholdConfig.high) || 6.0;
+            if (norm === 'low') return Number(sensorThresholdConfig.low) || 12.0;
+            return Number(sensorThresholdConfig.medium) || 9.0;
         }
 
         function setDuration(val) {
@@ -6981,6 +7037,7 @@
         }
 
         async function persistAndApplyCurrentConfig(toastMsg = '기기 설정이 성공적으로 저장되었습니다!') {
+            await loadSensorThresholdConfig(false);
             const sens = (document.getElementById('cfgSensitivity')?.value || appliedUserConfig.sensitivity || 'medium').toLowerCase();
             const pitchVal = getPitchThresholdForSensitivity(sens);
             const rawDur = parseInt(document.getElementById('cfgDurationSec')?.value || appliedUserConfig.badPostureDurationSec || 3, 10);
@@ -7066,6 +7123,7 @@
         // # 기기 설정 로드 및 저장
         async function loadUserConfig() {
             loadAlertPreferences();
+            await loadSensorThresholdConfig(false);
             try {
                 const uid = (currentUser && currentUser.userId) ? currentUser.userId : 'user1';
                 const res = await fetch(`/api/config?userId=${encodeURIComponent(uid)}`);
