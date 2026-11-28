@@ -23,6 +23,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class AppWindowCloseInterceptor {
 
     private static volatile boolean isRunning = false;
+    private static volatile int hookThreadId = 0;
     private static HHOOK mouseHook = null;
     private static HHOOK keyboardHook = null;
     private static LowLevelMouseProc mouseProc = null;
@@ -36,6 +37,30 @@ public class AppWindowCloseInterceptor {
         HWND WindowFromPoint(WinDef.POINT.ByValue pt);
         boolean IsZoomed(HWND hWnd);
         boolean IsIconic(HWND hWnd);
+        int GetDpiForWindow(HWND hWnd);
+    }
+
+    private static HWND resolveAlignCareRootHwnd(HWND candidate) {
+        if (candidate == null) return null;
+        try {
+            HWND root = User32.INSTANCE.GetAncestor(candidate, 2 /* GA_ROOT */);
+            HWND check = (root != null) ? root : candidate;
+            if (!User32.INSTANCE.IsWindow(check)) return null;
+
+            char[] className = new char[256];
+            User32.INSTANCE.GetClassName(check, className, 256);
+            String classStr = new String(className).trim();
+            if (!classStr.contains("Chrome_WidgetWin_1")) return null;
+
+            char[] title = new char[512];
+            User32.INSTANCE.GetWindowText(check, title, 512);
+            String titleStr = new String(title).trim();
+            if (titleStr.contains("AlignCare") && !titleStr.contains("Command") && !titleStr.contains("PowerShell")) {
+                AppSystemTray.setCachedAppHwnd(check);
+                return check;
+            }
+        } catch (Exception ignored) {}
+        return null;
     }
 
     private static volatile HWND lastAppHwnd = null;
@@ -83,14 +108,16 @@ public class AppWindowCloseInterceptor {
     }
 
     public static void notifyCloseRequested() {
-        log.info("[AppWindowCloseInterceptor] Window close ('X' / Alt+F4) intercepted! Notifying listeners...");
-        for (Runnable listener : closeListeners) {
-            try {
-                listener.run();
-            } catch (Exception e) {
-                log.warn("[AppWindowCloseInterceptor] Listener error: {}", e.getMessage());
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            log.info("[AppWindowCloseInterceptor] Window close ('X' / Alt+F4) intercepted! Notifying listeners...");
+            for (Runnable listener : closeListeners) {
+                try {
+                    listener.run();
+                } catch (Exception e) {
+                    log.warn("[AppWindowCloseInterceptor] Listener error: {}", e.getMessage());
+                }
             }
-        }
+        });
     }
 
     public static synchronized void start() {
@@ -98,44 +125,57 @@ public class AppWindowCloseInterceptor {
         isRunning = true;
 
         Thread hookThread = new Thread(() -> {
+            hookThreadId = Kernel32.INSTANCE.GetCurrentThreadId();
             try {
                 mouseProc = (nCode, wParam, info) -> {
                     if (nCode >= 0) {
                         int msgType = wParam.intValue();
                         if (msgType == 513) { // WM_LBUTTONDOWN
-                            HWND appHwnd = AppSystemTray.getCachedAppHwnd();
-                            if (appHwnd != null && User32.INSTANCE.IsWindow(appHwnd) && User32.INSTANCE.IsWindowVisible(appHwnd) && !CustomUser32.INSTANCE.IsIconic(appHwnd)) {
-                                int x = info.pt.x;
-                                int y = info.pt.y;
+                            int x = info.pt.x;
+                            int y = info.pt.y;
+                            HWND targetHwnd = CustomUser32.INSTANCE.WindowFromPoint(new WinDef.POINT.ByValue(x, y));
 
-                                // [핵심 해결] 마우스 커서 위치 아래의 윈도우(Z-Order 최상단)를 확인!
-                                // 크롬이나 파일탐색기 등 다른 프로그램이 AlignCare 위를 덮고 있는 경우,
-                                // WindowFromPoint는 크롬/탐색기 핸들을 반환하므로 AlignCare가 절대 가로채지 않습니다.
-                                HWND targetHwnd = CustomUser32.INSTANCE.WindowFromPoint(new WinDef.POINT.ByValue(x, y));
-                                HWND fgHwnd = User32.INSTANCE.GetForegroundWindow();
-                                if (isSameAppWindow(targetHwnd, appHwnd) || isSameAppWindow(fgHwnd, appHwnd)) {
+                            HWND appHwnd = AppSystemTray.getCachedAppHwnd();
+                            if (appHwnd == null || !User32.INSTANCE.IsWindow(appHwnd)
+                                    || !isSameAppWindow(targetHwnd, appHwnd)) {
+                                HWND resolved = resolveAlignCareRootHwnd(targetHwnd);
+                                if (resolved != null) {
+                                    appHwnd = resolved;
+                                }
+                            }
+
+                            if (appHwnd != null && User32.INSTANCE.IsWindow(appHwnd) && User32.INSTANCE.IsWindowVisible(appHwnd) && !CustomUser32.INSTANCE.IsIconic(appHwnd)) {
+                                // [핵심 해결] 마우스 커서 위치 아래의 윈도우(Z-Order 최상단)만 확인!
+                                // 다른 창이 AlignCare 위를 덮고 있는 경우 WindowFromPoint는 다른 창을 반환하므로 가로채지 않습니다.
+                                if (isSameAppWindow(targetHwnd, appHwnd)) {
                                     WinDef.RECT rect = new WinDef.RECT();
                                     User32.INSTANCE.GetWindowRect(appHwnd, rect);
 
                                     // 1. 창 전체 범위 체크
                                     if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
-                                        // 2. 상단 캡션 버튼 세로 높이 체크 (최대화 여부에 따라 기준 설정)
+                                        double scale = 1.0;
+                                        try {
+                                            int dpi = CustomUser32.INSTANCE.GetDpiForWindow(appHwnd);
+                                            if (dpi > 0) {
+                                                scale = dpi / 96.0;
+                                            }
+                                        } catch (Throwable ignored) {}
+
+                                        // 2. 상단 캡션 버튼 세로 높이 체크 (DPI 배율 및 최대화 여부 반영)
                                         boolean isMaximized = CustomUser32.INSTANCE.IsZoomed(appHwnd) || (rect.top < 0);
                                         int topBound = rect.top;
-                                        int bottomBound = isMaximized ? (rect.top + 48) : (rect.top + 36);
+                                        int bottomBound = rect.top + (int) Math.round((isMaximized ? 44 : 42) * scale);
 
                                         if (y >= topBound && y <= bottomBound) {
-                                            // 3. 캡션 버튼 가로 폭: 시스템 메트릭스(SM_CXSIZE=30) 참조 (DPI 스케일 대응)
-                                            int cxSize = User32.INSTANCE.GetSystemMetrics(30);
-                                            int btnWidth = (cxSize > 30) ? cxSize : 46;
-
-                                            // 닫기('X') 버튼은 맨 우측 1칸
-                                            int closeBtnLeft = isMaximized ? (rect.right - 8 - btnWidth) : (rect.right - btnWidth);
+                                            // 3. 캡션 닫기('X') 버튼 가로 폭 (Windows 10/11 투명 리사이즈 테두리 8px + 버튼 폭 47px 반영)
+                                            int rightFramePad = (int) Math.round(8 * scale);
+                                            int btnWidth = (int) Math.round(47 * scale);
+                                            int closeBtnLeft = rect.right - rightFramePad - btnWidth;
                                             int closeBtnRight = rect.right;
 
                                             if (x >= closeBtnLeft && x <= closeBtnRight) {
                                                 log.info("[AppWindowCloseInterceptor] User clicked window 'X' button at ({}, {}). Suppressing close and showing modal.", x, y);
-                                                suppressMouseUpExpiry = System.currentTimeMillis() + 400;
+                                                suppressMouseUpExpiry = System.currentTimeMillis() + 450;
                                                 User32.INSTANCE.SetForegroundWindow(appHwnd);
                                                 notifyCloseRequested();
                                                 return new LRESULT(1); // 닫기 마우스 다운만 Edge 전달 차단
@@ -156,10 +196,19 @@ public class AppWindowCloseInterceptor {
 
                 keyboardProc = (nCode, wParam, info) -> {
                     if (nCode >= 0) {
-                        // Alt + F4
-                        if (info.vkCode == 0x73 /* VK_F4 */ && (info.flags & 0x20 /* LLKHF_ALTDOWN */) != 0) {
+                        int msgType = wParam.intValue();
+                        // Alt + F4 (WM_SYSKEYDOWN = 0x0104, WM_KEYDOWN = 0x0100)
+                        if ((msgType == 0x0104 || msgType == 0x0100)
+                                && info.vkCode == 0x73 /* VK_F4 */
+                                && (info.flags & 0x20 /* LLKHF_ALTDOWN */) != 0) {
                             HWND fgHwnd = User32.INSTANCE.GetForegroundWindow();
                             HWND appHwnd = AppSystemTray.getCachedAppHwnd();
+                            if (appHwnd == null || !User32.INSTANCE.IsWindow(appHwnd) || !isSameAppWindow(fgHwnd, appHwnd)) {
+                                HWND resolved = resolveAlignCareRootHwnd(fgHwnd);
+                                if (resolved != null) {
+                                    appHwnd = resolved;
+                                }
+                            }
                             if (appHwnd != null && isSameAppWindow(fgHwnd, appHwnd)) {
                                 log.info("[AppWindowCloseInterceptor] User pressed Alt+F4 on AlignCare window. Suppressing close and showing modal.");
                                 notifyCloseRequested();
@@ -181,13 +230,14 @@ public class AppWindowCloseInterceptor {
                 }
 
                 MSG msg = new MSG();
-                while (isRunning && User32.INSTANCE.GetMessage(msg, null, 0, 0) != 0) {
+                while (isRunning && User32.INSTANCE.GetMessage(msg, null, 0, 0) > 0) {
                     User32.INSTANCE.TranslateMessage(msg);
                     User32.INSTANCE.DispatchMessage(msg);
                 }
             } catch (Exception e) {
                 log.warn("[AppWindowCloseInterceptor] Hook loop encountered error: {}", e.getMessage());
             } finally {
+                hookThreadId = 0;
                 stop();
             }
         }, "window-close-hook-thread");
@@ -198,6 +248,12 @@ public class AppWindowCloseInterceptor {
 
     public static synchronized void stop() {
         isRunning = false;
+        int tid = hookThreadId;
+        if (tid != 0) {
+            try {
+                User32.INSTANCE.PostThreadMessage(tid, 0x0012 /* WM_QUIT */, new WPARAM(0), new LPARAM(0));
+            } catch (Exception ignored) {}
+        }
         if (mouseHook != null) {
             try {
                 User32.INSTANCE.UnhookWindowsHookEx(mouseHook);

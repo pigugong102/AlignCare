@@ -11,10 +11,14 @@ import com.scv.posture.global.exception.ErrorCode;
 import com.scv.posture.global.firebase.FirebaseFirestoreService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Slf4j
 @Service
@@ -24,11 +28,14 @@ public class PostureLogService {
     private final PostureLogRepository postureLogRepository;
     private final AuthService authService;
     private final FirebaseFirestoreService firebaseFirestoreService;
+    private final ObjectProvider<PostureStatsService> postureStatsServiceProvider;
+
+    private final Map<String, Long> lastPeriodicSyncTimeMap = new ConcurrentHashMap<>();
 
     private static final double MIN_ANGLE = -180.0;
     private static final double MAX_ANGLE = 180.0;
 
-    // # 1초 주기 자세 측정 로그 적재 (사용자 분리 및 Firebase Cloud 동기화 지원)
+    // # 1초 주기 자세 측정 로그 적재 (사용자 분리, 세부 불량 부위 및 Firebase Cloud 동기화 지원)
     @Transactional
     public PostureLogResponseDto savePostureLog(PostureLogRequestDto requestDto) {
         validatePostureLog(requestDto);
@@ -37,9 +44,13 @@ public class PostureLogService {
                 ? requestDto.getUserId().trim()
                 : authService.getActiveUserId();
 
-        LocalDateTime recordTime = requestDto.getTimestamp() != null 
-                ? requestDto.getTimestamp() 
+        LocalDateTime recordTime = requestDto.getTimestamp() != null
+                ? requestDto.getTimestamp()
                 : LocalDateTime.now();
+
+        String normalizedTypes = (requestDto.getPostureTypes() != null && !requestDto.getPostureTypes().isBlank())
+                ? requestDto.getPostureTypes().trim().toUpperCase()
+                : null;
 
         PostureLog postureLog = PostureLog.builder()
                 .userId(targetUserId)
@@ -47,16 +58,47 @@ public class PostureLogService {
                 .visionAngle(requestDto.getVisionAngle())
                 .sensorAngle(requestDto.getSensorAngle())
                 .postureStatus(requestDto.getPostureStatus().toUpperCase().trim())
+                .postureTypes(normalizedTypes)
                 .vibrationTriggered(requestDto.getVibrationTriggered())
                 .vibrationLevel(requestDto.getVibrationLevel())
                 .build();
 
         PostureLog saved = postureLogRepository.save(postureLog);
-        log.debug("Posture log saved: id={}, userId={}, status={}, vision={}, sensor={}, vib={}",
-                saved.getId(), saved.getUserId(), saved.getPostureStatus(), saved.getVisionAngle(), saved.getSensorAngle(), saved.getVibrationTriggered());
+        log.debug("Posture log saved: id={}, userId={}, status={}, types={}, vision={}, sensor={}, vib={}",
+                saved.getId(), saved.getUserId(), saved.getPostureStatus(), saved.getPostureTypes(),
+                saved.getVisionAngle(), saved.getSensorAngle(), saved.getVibrationTriggered());
 
-        // Firebase Cloud DB Firestore 비동기 저장
-        firebaseFirestoreService.syncPostureLog(saved);
+        // 창이 최소화/가려져 있을 때 윈도우 우하단 트레이 알림 및 음성 알림 트리거
+        // (트랜잭션 내부 블로킹 소켓/락 방지를 위해 volatile 프로세스 상태만 확인)
+        Process vp = com.scv.posture.global.config.VisionProcessManager.visionProcess;
+        boolean isConfirmedBad = "BAD".equalsIgnoreCase(saved.getPostureStatus())
+                && (Boolean.TRUE.equals(saved.getVibrationTriggered())
+                || (vp != null && vp.isAlive()));
+        com.scv.posture.global.config.AppSystemTray.onPostureEvaluated(
+                saved.getPostureStatus(),
+                saved.getPostureTypes(),
+                isConfirmedBad
+        );
+
+        // 3분(180초) 주기 백그라운드 클라우드 통계 자동 동기화 (대시보드 탭을 열지 않고 측정만 지속하더라도 보장)
+        long nowMs = System.currentTimeMillis();
+        Long lastSyncMs = lastPeriodicSyncTimeMap.get(targetUserId);
+        if (lastSyncMs == null) {
+            lastPeriodicSyncTimeMap.put(targetUserId, nowMs);
+        } else if (nowMs - lastSyncMs >= 180_000L) {
+            lastPeriodicSyncTimeMap.put(targetUserId, nowMs);
+            PostureStatsService statsService = postureStatsServiceProvider.getIfAvailable();
+            if (statsService != null) {
+                CompletableFuture.runAsync(() -> {
+                    try {
+                        statsService.forceSyncDashboardStats(targetUserId);
+                        log.info("[PostureLogService] 3-minute periodic auto-sync completed for user '{}'", targetUserId);
+                    } catch (Exception e) {
+                        log.warn("[PostureLogService] Periodic auto-sync failed for user '{}': {}", targetUserId, e.getMessage());
+                    }
+                });
+            }
+        }
 
         return PostureLogResponseDto.success(saved.getId());
     }

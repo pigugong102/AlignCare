@@ -19,6 +19,12 @@ public interface PostureLogRepository extends JpaRepository<PostureLog, Long> {
                                                         @Param("start") LocalDateTime start,
                                                         @Param("end") LocalDateTime end);
 
+    // # [사용자별] 특정 기간 내 전체 로그 조회 (취약 부위·진동 원인 부위 및 시간대별 구간 유지율 정밀 산출용)
+    @Query("SELECT p FROM PostureLog p WHERE p.userId = :userId AND p.timestamp >= :start AND p.timestamp <= :end")
+    List<PostureLog> findLogsByUserIdAndPeriod(@Param("userId") String userId,
+                                               @Param("start") LocalDateTime start,
+                                               @Param("end") LocalDateTime end);
+
     // # [사용자별] 특정 기간 자세 측정 로그 벌크 삭제
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("DELETE FROM PostureLog p WHERE p.userId = :userId AND p.timestamp >= :start AND p.timestamp <= :end")
@@ -30,6 +36,11 @@ public interface PostureLogRepository extends JpaRepository<PostureLog, Long> {
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE PostureLog p SET p.userId = :newUserId WHERE p.userId = :oldUserId")
     int updateUserIdBulk(@Param("oldUserId") String oldUserId, @Param("newUserId") String newUserId);
+
+    // # [사용자 탈퇴] 특정 사용자의 모든 자세 측정 로그 벌크 영구 삭제
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("DELETE FROM PostureLog p WHERE p.userId = :userId")
+    int deleteByUserIdBulk(@Param("userId") String userId);
 
     // # [전체 / 호환용] 특정 기간 자세 측정 로그 벌크 삭제
     @Modifying(clearAutomatically = true, flushAutomatically = true)

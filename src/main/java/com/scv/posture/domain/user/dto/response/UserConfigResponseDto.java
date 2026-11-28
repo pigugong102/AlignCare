@@ -18,6 +18,7 @@ public class UserConfigResponseDto {
     private Integer badPostureDurationSec;
     private Integer defaultVibrationLevel;
     private Double visionConfidenceThreshold;
+    private String sensitivity;
 
     public static UserConfigResponseDto from(UserConfig config) {
         return UserConfigResponseDto.builder()
@@ -27,6 +28,7 @@ public class UserConfigResponseDto {
                 .badPostureDurationSec(config.getBadPostureDurationSec())
                 .defaultVibrationLevel(config.getDefaultVibrationLevel())
                 .visionConfidenceThreshold(config.getVisionConfidenceThreshold())
+                .sensitivity(config.getSensitivity() != null ? config.getSensitivity() : "medium")
                 .build();
     }
 }

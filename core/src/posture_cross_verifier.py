@@ -6,10 +6,16 @@ from typing import Optional
 
 # Windows 콘솔 UTF-8 입출력 인코딩 보장 (단독 실행 시 한글 깨짐 방지)
 if sys.platform.startswith("win"):
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    if hasattr(sys.stderr, "reconfigure"):
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    if sys.stdout is not None and hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+    if sys.stderr is not None and hasattr(sys.stderr, "reconfigure"):
+        try:
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 # 단독 실행 및 패키지 임포트 경로 모두 지원
 try:
@@ -61,7 +67,7 @@ class PostureCrossVerifier:
         self,
         sensor_interface: SensorInterface,
         vision_threshold: float = 1.2,
-        back_pitch_threshold: float = 15.0,
+        back_pitch_threshold: float = 9.0,
         buffer_limit_sec: float = 3.0,
     ):
         self.sensor = sensor_interface
@@ -128,7 +134,7 @@ class PostureCrossVerifier:
             if self._last_eval_time is None:
                 elapsed = 0.0
             else:
-                elapsed = max(0.0, now - self._last_eval_time)
+                elapsed = min(max(0.0, now - self._last_eval_time), 0.5)
         else:
             elapsed = max(0.0, float(dt))
         self._last_eval_time = now
@@ -177,6 +183,9 @@ class PostureCrossVerifier:
             else:
                 self.current_state = self.STATE_NORMAL
                 self.confirmed_posture = self.POSTURE_NORMAL
+                if self.is_vibrating:
+                    self.is_vibrating = False
+                    self.sensor.send_motor_command(False)
 
         penalty = self.PENALTY_MAP.get(raw_posture, 0)
 

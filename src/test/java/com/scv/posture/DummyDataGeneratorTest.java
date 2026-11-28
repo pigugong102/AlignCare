@@ -172,14 +172,6 @@ public class DummyDataGeneratorTest {
         System.out.println("=================================================");
         System.out.println(">>> [성공] user5 계정에 30일치 더미 데이터 총 " + allLogs.size() + "건 적재 완료!");
         System.out.println("=================================================");
-
-        // Firestore 개별 로그 비동기 동기화 (최근 일자 위주로 Firestore 적재)
-        for (PostureLog pl : allLogs) {
-            firebaseFirestoreService.syncPostureLog(pl);
-        }
-
-        // 비동기 작업 대기
-        Thread.sleep(3000);
     }
 
     @Test

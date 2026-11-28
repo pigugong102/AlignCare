@@ -100,6 +100,20 @@ public class AuthController {
         return ResponseEntity.ok(Map.of("success", true, "message", "비밀번호가 성공적으로 변경되었습니다."));
     }
 
+    // # 회원 탈퇴
+    @DeleteMapping("/account")
+    public ResponseEntity<Map<String, Object>> deleteAccount(
+            @RequestParam(name = "userId", required = false) String userId,
+            @RequestBody(required = false) Map<String, String> body) {
+        String uid = (userId != null && !userId.isBlank()) ? userId : authService.getActiveUserId();
+        String password = (body != null) ? body.get("password") : null;
+        authService.deleteAccount(uid, password);
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "message", "회원탈퇴가 성공적으로 완료되었습니다."
+        ));
+    }
+
     // # 인증 및 Firebase 동기화 상태 종합 조회
     @GetMapping("/status")
     public ResponseEntity<Map<String, Object>> getAuthStatus() {

@@ -6,6 +6,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 
 @Getter
 @NoArgsConstructor
@@ -53,7 +55,18 @@ public class PostureStatsResponseDto {
     private Long undetectedCount;
 
     // # 시계열 추이 데이터 (일간 시간대별, 주간 요일별, 월간 주차별)
-    private java.util.List<TrendPointDto> trendPoints;
+    private List<TrendPointDto> trendPoints;
+
+    // # 부위별 불량 자세 발생 횟수 (turtleNeck, trunkFlexion, roundShoulder, leftShoulder, rightShoulder)
+    private Map<String, Long> badPartCounts;
+
+    // # 부위별 진동 알림 발생 횟수 (진동 발생 시 어떤 자세 불량이 원인이었는지 집계)
+    private Map<String, Long> vibrationPartCounts;
+
+    // # 시간대별 구간 유지율 (오전 00~12, 오후 12~18, 야간 18~24)
+    private Double morningGoodRate;
+    private Double afternoonGoodRate;
+    private Double eveningGoodRate;
 
     @Getter
     @NoArgsConstructor
@@ -63,6 +76,10 @@ public class PostureStatsResponseDto {
         private String label;
         private Double goodRate;
         private Double badRate;
+        private Long goodCount;
         private Long badCount;
+        private String detailTime;
+        private Boolean isMajorPoint;
+        private Double dailyAvgRate; // # 일평균 바른 자세율 (날짜별 정오 포인트에만 부여, 미측정일은 null)
     }
 }

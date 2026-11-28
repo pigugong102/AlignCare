@@ -27,6 +27,7 @@ if defined JAVA_HOME (
 echo [1/5] Terminating running AlignCare and background processes...
 taskkill /f /im AlignCare.exe > nul 2>&1
 taskkill /f /im scv-core.exe > nul 2>&1
+taskkill /f /im python.exe > nul 2>&1
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":1808[0-9]" ^| findstr "LISTENING"') do taskkill /f /pid %%a > nul 2>&1
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":28080" ^| findstr "LISTENING"') do taskkill /f /pid %%a > nul 2>&1
 ping 127.0.0.1 -n 2 > nul
@@ -51,12 +52,24 @@ if not defined JDK_BIN (
 if exist "build\custom-runtime" rmdir /s /q "build\custom-runtime" > nul 2>&1
 "%JDK_BIN%\jlink.exe" --add-modules java.base,java.logging,java.desktop,java.instrument,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.unsupported,jdk.crypto.mscapi,jdk.crypto.cryptoki,jdk.management,jdk.management.agent,jdk.charsets,jdk.localedata,jdk.zipfs --strip-debug --no-header-files --no-man-pages --strip-native-commands --compress zip-9 --output "build\custom-runtime"
 if errorlevel 1 (
+    if exist "build\custom-runtime" rmdir /s /q "build\custom-runtime" > nul 2>&1
+    "%JDK_BIN%\jlink.exe" --add-modules java.base,java.logging,java.desktop,java.instrument,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.unsupported,jdk.crypto.mscapi,jdk.crypto.cryptoki,jdk.management,jdk.management.agent,jdk.charsets,jdk.localedata,jdk.zipfs --strip-debug --no-header-files --no-man-pages --strip-native-commands --compress=2 --output "build\custom-runtime"
+)
+if errorlevel 1 (
     echo [ERROR] jlink lightweight JRE creation failed.
-    pause
+    if not "%1"=="--no-pause" pause
     exit /b 1
 )
 
 echo [5/5] Cleaning previous release folder and packaging AlignCare.exe...
+if exist "release\AlignCare\data\posture.mv.db" (
+    echo [AlignCare] Backing up latest local database from release\AlignCare\data to data...
+    if not exist "data" mkdir "data"
+    if exist "data\posture.lock.db" del /f /q "data\posture.lock.db" > nul 2>&1
+    if exist "data\posture.trace.db" del /f /q "data\posture.trace.db" > nul 2>&1
+    copy /y "release\AlignCare\data\posture.mv.db" "data\posture.mv.db" > nul
+    if exist "release\AlignCare\data\window-state.properties" copy /y "release\AlignCare\data\window-state.properties" "data\window-state.properties" > nul
+)
 if exist "release\AlignCare" (
     rmdir /s /q "release\AlignCare" > nul 2>&1
     ping 127.0.0.1 -n 2 > nul
@@ -67,32 +80,81 @@ if exist "release\AlignCare" (
 )
 
 echo Packaging AlignCare.exe with optimized custom runtime and JVM parameters...
-"%JDK_BIN%\jpackage.exe" --name "AlignCare" --icon "icon.ico" --input "build\libs" --main-jar "scvposture.jar" --type app-image --dest "release" --runtime-image "build\custom-runtime" --java-options "-Dspring.profiles.active=prod -Dapp.launch-window.enabled=true -Xms64m -Xmx256m -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -XX:+UseG1GC"
+"%JDK_BIN%\jpackage.exe" --name "AlignCare" --icon "icon.ico" --input "build\libs" --main-jar "scvposture.jar" --type app-image --dest "release" --runtime-image "build\custom-runtime" --java-options "-Dspring.profiles.active=prod -Dapp.launch-window.enabled=true -Djava.awt.headless=false -Xms128m -Xmx384m -XX:+UseParallelGC"
 if errorlevel 1 (
     echo [ERROR] jpackage packaging failed.
     pause
     exit /b 1
 )
 
+
 echo [6/6] Bundling Vision AI module (core) into release...
-if exist "core\dist\scv-core" (
-    echo [AlignCare] Bundling compiled scv-core.exe into release\AlignCare\core...
+set "NEED_CORE_BUILD=0"
+if not exist "core\dist\scv-core\scv-core.exe" (
+    set "NEED_CORE_BUILD=1"
+) else if not exist "core\dist\scv-core\_internal\ffi-8.dll" (
+    set "NEED_CORE_BUILD=1"
+) else if not exist "core\dist\scv-core\_internal\models\pose_landmarker_full.task" (
+    set "NEED_CORE_BUILD=1"
+) else if not exist "core\dist\scv-core\_internal\models\rtmpose_s_halpe26_256x192.onnx" (
+    set "NEED_CORE_BUILD=1"
+) else (
+    powershell -NoProfile -Command "$exe = (Get-Item 'core\dist\scv-core\scv-core.exe').LastWriteTime; $src = Get-ChildItem 'core\main.py','core\src\*.py','core\models\*.task','core\models\*.onnx' | Where-Object { $_.LastWriteTime -gt $exe }; if ($src) { exit 1 } else { exit 0 }"
+    if errorlevel 1 set "NEED_CORE_BUILD=1"
+)
+
+if "%NEED_CORE_BUILD%"=="1" (
+    echo [AlignCare] Building standalone scv-core.exe for portable multi-PC deployment...
+    pushd core
+    if exist "..\.venv\Scripts\python.exe" (
+        "..\.venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --disable-windowed-traceback --log-level ERROR --name "scv-core" --paths "." --add-data "models;models" --hidden-import src.config --hidden-import src.tracker --hidden-import src.analyzer --hidden-import src.renderer --hidden-import src.sender --hidden-import src.streamer --hidden-import src.buffer --hidden-import src.scorer --hidden-import src.filter --hidden-import src.posture_cross_verifier --hidden-import src.sensor_interface --hidden-import requests --hidden-import onnxruntime --exclude-module matplotlib --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask --collect-all onnxruntime main.py
+        if errorlevel 1 (
+            echo [ERROR] PyInstaller build for scv-core.exe failed.
+            popd
+            if not "%1"=="--no-pause" pause
+            exit /b 1
+        )
+    )
+    popd
+)
+
+if exist ".venv\Scripts\python.exe" if exist "core\dist\scv-core\_internal" (
+    ".venv\Scripts\python.exe" -c "import sys, shutil, os, glob; lib_bin = os.path.join(sys.base_prefix, 'Library', 'bin'); dlls_dir = os.path.join(sys.base_prefix, 'DLLs'); internal = 'core/dist/scv-core/_internal'; root = 'core/dist/scv-core'; [shutil.copy2(f, target) for src_d in (lib_bin, dlls_dir) if os.path.isdir(src_d) for f in glob.glob(os.path.join(src_d, '*.dll')) for target in (internal, root) if os.path.isdir(target)]; [shutil.copy2(f, root) for f in glob.glob(os.path.join(internal, '*.dll')) if os.path.isdir(internal)]; ffi_src = next((os.path.join(internal, n) for n in ('ffi-8.dll', 'libffi-8.dll', 'ffi.dll', 'ffi-7.dll', 'libffi-7.dll') if os.path.isfile(os.path.join(internal, n))), None); [shutil.copy2(ffi_src, os.path.join(d, name)) for d in (internal, root) if ffi_src and os.path.isdir(d) for name in ('ffi.dll', 'ffi-8.dll', 'ffi-7.dll', 'libffi-8.dll', 'libffi-7.dll') if os.path.abspath(ffi_src) != os.path.abspath(os.path.join(d, name))]"
+)
+
+if exist "core\dist\scv-core\scv-core.exe" (
+    echo [AlignCare] Bundling compiled standalone scv-core.exe into release\AlignCare\core...
     if not exist "release\AlignCare\core" mkdir "release\AlignCare\core"
     xcopy /e /i /y "core\dist\scv-core" "release\AlignCare\core\" > nul
 ) else if exist "core\main.py" (
     echo [AlignCare] Bundling core python scripts into release\AlignCare\core...
     if not exist "release\AlignCare\core" mkdir "release\AlignCare\core"
     xcopy /e /i /y "core\src" "release\AlignCare\core\src\" > nul
-    copy /y "core\main.py" "release\AlignCare\core\" > nul
-    if exist ".venv" if not exist "release\AlignCare\.venv" (
-        echo [AlignCare] Linking Python .venv environment into release\AlignCare\.venv...
-        mklink /j "release\AlignCare\.venv" ".venv" > nul 2>&1
+    if exist "core\models" (
+        if not exist "release\AlignCare\core\models" mkdir "release\AlignCare\core\models"
+        xcopy /e /i /y "core\models" "release\AlignCare\core\models\" > nul
     )
+    copy /y "core\main.py" "release\AlignCare\core\" > nul
 )
 
 if exist "firebase-service-account.json" (
     echo [AlignCare] Bundling Firebase Service Account Key into release\AlignCare...
     copy /y "firebase-service-account.json" "release\AlignCare\" > nul
+)
+
+if exist "data" (
+    echo [AlignCare] Preserving local database into release\AlignCare\data...
+    if not exist "release\AlignCare\data" mkdir "release\AlignCare\data"
+    if exist "data\posture.mv.db" copy /y "data\posture.mv.db" "release\AlignCare\data\" > nul
+    if exist "data\window-state.properties" copy /y "data\window-state.properties" "release\AlignCare\data\" > nul
+    if exist "release\AlignCare\data\posture.lock.db" del /f /q "release\AlignCare\data\posture.lock.db" > nul 2>&1
+    if exist "release\AlignCare\data\posture.trace.db" del /f /q "release\AlignCare\data\posture.trace.db" > nul 2>&1
+)
+
+if exist "sounds" (
+    echo [AlignCare] Bundling voice alert sounds folder into release\AlignCare\sounds...
+    if not exist "release\AlignCare\sounds" mkdir "release\AlignCare\sounds"
+    xcopy /e /i /y "sounds" "release\AlignCare\sounds\" > nul
 )
 
 echo Refreshing Windows Explorer icon cache...
@@ -105,4 +167,5 @@ echo ===================================================
 echo [안내] package-app.bat은 새 버전 '설치/빌드' 스크립트입니다.
 echo 변경된 화면을 보려면 release\AlignCare\AlignCare.exe 를 실행해주세요!
 echo ===================================================
-pause
+if not "%1"=="--no-pause" pause
+exit /b 0

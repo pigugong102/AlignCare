@@ -23,6 +23,7 @@ class AlignCareFirebaseManager {
         this.isInitialized = false;
         this.auth = null;
         this.db = null;
+        this.persistenceApps = new Set();
         this.config = this.loadConfig();
     }
 
@@ -52,6 +53,8 @@ class AlignCareFirebaseManager {
         if (!this.hasValidConfig()) {
             console.info('[Firebase] 유효한 Firebase 웹 설정(apiKey, projectId)이 등록되지 않아 로컬 모드로 작동합니다.');
             this.isInitialized = false;
+            this.auth = null;
+            this.db = null;
             return false;
         }
 
@@ -61,19 +64,32 @@ class AlignCareFirebaseManager {
                 return false;
             }
 
+            let app = null;
             if (!firebase.apps.length) {
-                firebase.initializeApp(this.config);
+                app = firebase.initializeApp(this.config);
+            } else {
+                const defaultApp = firebase.app();
+                const opts = defaultApp && defaultApp.options ? defaultApp.options : {};
+                if (opts.apiKey === this.config.apiKey && opts.projectId === this.config.projectId) {
+                    app = defaultApp;
+                } else {
+                    const appName = `aligncare_${String(this.config.projectId || '').trim()}_${String(this.config.apiKey || '').slice(-6)}`;
+                    app = firebase.apps.find(a => a.name === appName) || firebase.initializeApp(this.config, appName);
+                }
             }
 
-            this.auth = firebase.auth();
-            this.db = firebase.firestore();
+            this.auth = app.auth();
+            this.db = app.firestore();
 
             // 오프라인 로컬 캐시 지속성(Persistence) 활성화 (네트워크 끊김 대비)
-            this.db.enablePersistence({ synchronizeTabs: true }).catch(err => {
-                if (err.code !== 'failed-precondition' && err.code !== 'unimplemented') {
-                    console.debug('[Firebase] Persistence note:', err.message);
-                }
-            });
+            if (!this.persistenceApps.has(app.name)) {
+                this.persistenceApps.add(app.name);
+                this.db.enablePersistence({ synchronizeTabs: true }).catch(err => {
+                    if (err.code !== 'failed-precondition' && err.code !== 'unimplemented') {
+                        console.debug('[Firebase] Persistence note:', err.message);
+                    }
+                });
+            }
 
             this.isInitialized = true;
             console.info('[Firebase] Firebase Client SDK 초기화 성공! (프로젝트:', this.config.projectId, ')');
@@ -81,6 +97,8 @@ class AlignCareFirebaseManager {
         } catch (err) {
             console.error('[Firebase] Client SDK 초기화 오류:', err);
             this.isInitialized = false;
+            this.auth = null;
+            this.db = null;
             return false;
         }
     }

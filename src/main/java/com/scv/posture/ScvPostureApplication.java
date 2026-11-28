@@ -21,13 +21,16 @@ public class ScvPostureApplication {
         System.setProperty("java.awt.headless", "false");
         boolean isStandaloneApp = Boolean.parseBoolean(System.getProperty("app.launch-window.enabled", "false"));
 
-        // # 1. 배포된 데스크톱 앱(AlignCare.exe)인 경우: 기존 인스턴스가 실행 중이면 창 복원 후 즉시 종료
-        if (isStandaloneApp && isServerAlreadyRunning(BASE_PORT)) {
-            boolean restored = requestRestoreExistingInstance(BASE_PORT);
-            if (restored) {
-                log.info("[ScvPostureApplication] Existing app instance restored on port {}. Exiting duplicate process.", BASE_PORT);
-                System.exit(0);
-                return;
+        // # 1. 포트 범위(18080 ~ 18089)에서 기존 인스턴스 실행 여부 탐색 -> 데스크톱 앱이면 창 복원 후 종료
+        boolean anyInstanceRunning = false;
+        for (int port = BASE_PORT; port < BASE_PORT + MAX_PORT_SEARCH; port++) {
+            if (isServerAlreadyRunning(port)) {
+                anyInstanceRunning = true;
+                if (isStandaloneApp && requestRestoreExistingInstance(port)) {
+                    log.info("[ScvPostureApplication] Existing app instance restored on port {}. Exiting duplicate process.", port);
+                    System.exit(0);
+                    return;
+                }
             }
         }
 
@@ -36,17 +39,30 @@ public class ScvPostureApplication {
         System.setProperty("server.port", String.valueOf(selectedPort));
         log.info("[ScvPostureApplication] Allocated available port: {}", selectedPort);
 
+        // 기존 인스턴스가 실행 중이지 않을 때만 잔여 H2 락 파일 정리
+        if (!anyInstanceRunning && selectedPort == BASE_PORT) {
+            try {
+                java.io.File staleLock = new java.io.File("data/posture.lock.db");
+                if (staleLock.isFile()) {
+                    staleLock.delete();
+                }
+            } catch (Exception ignored) {}
+        }
+
         // # 3. 배포된 데스크톱 앱(AlignCare.exe)일 때만 스플래시 화면 표시
         if (isStandaloneApp) {
             AppSplashWindow.show();
         }
 
         try {
-            SpringApplication.run(ScvPostureApplication.class, args);
+            SpringApplication app = new SpringApplication(ScvPostureApplication.class);
+            app.setHeadless(false);
+            app.run(args);
         } catch (Throwable t) {
+            log.error("[ScvPostureApplication] Fatal startup error", t);
             if (isStandaloneApp) {
                 AppSplashWindow.close();
-                System.exit(0);
+                System.exit(1);
             }
             throw t;
         }

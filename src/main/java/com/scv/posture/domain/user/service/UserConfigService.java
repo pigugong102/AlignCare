@@ -7,6 +7,7 @@ import com.scv.posture.domain.user.repository.UserConfigRepository;
 import com.scv.posture.global.firebase.FirebaseFirestoreService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,13 +23,19 @@ public class UserConfigService {
     private final FirebaseFirestoreService firebaseFirestoreService;
     private static final String DEFAULT_USER_ID = "user1";
 
-    // # 사용자 설정 조회 (클라우드 우선 확인 후 없으면 기본값 생성)
-    @Transactional
+    // # 사용자 설정 조회 (클라우드 우선 확인 후 없으면 기본값 생성, 동시 삽입 경합 시 재조회)
     public UserConfigResponseDto getUserConfig(String userId) {
-        String targetUserId = (userId != null && !userId.isBlank()) ? userId : DEFAULT_USER_ID;
+        String targetUserId = (userId != null && !userId.isBlank()) ? userId.trim() : DEFAULT_USER_ID;
 
         UserConfig config = userConfigRepository.findByUserId(targetUserId)
-                .orElseGet(() -> fetchAndSaveConfigFromCloudOrDefault(targetUserId));
+                .orElseGet(() -> {
+                    try {
+                        return fetchAndSaveConfigFromCloudOrDefault(targetUserId);
+                    } catch (DataIntegrityViolationException e) {
+                        log.debug("[UserConfigService] Concurrent UserConfig creation detected for '{}', retrying lookup.", targetUserId);
+                        return userConfigRepository.findByUserId(targetUserId).orElseThrow(() -> e);
+                    }
+                });
 
         return UserConfigResponseDto.from(config);
     }
@@ -49,10 +56,11 @@ public class UserConfigService {
         Integer duration = toInt(data.get("badPostureDurationSec"));
         Integer vibLevel = toInt(data.get("defaultVibrationLevel"));
         Double conf = toDouble(data.get("visionConfidenceThreshold"));
+        String sens = data.get("sensitivity") != null ? data.get("sensitivity").toString() : null;
 
         UserConfig config = userConfigRepository.findByUserId(targetUserId)
                 .orElseGet(() -> UserConfig.createDefault(targetUserId));
-        config.update(pitch, duration, vibLevel, conf);
+        config.update(pitch, duration, vibLevel, conf, sens);
         userConfigRepository.save(config);
         log.debug("[UserConfigService] Synced UserConfig from Firestore for user '{}'.", targetUserId);
     }
@@ -62,11 +70,13 @@ public class UserConfigService {
         UserConfig config = UserConfig.createDefault(targetUserId);
         if (cloudOpt.isPresent()) {
             Map<String, Object> data = cloudOpt.get();
+            String sens = data.get("sensitivity") != null ? data.get("sensitivity").toString() : null;
             config.update(
                     toDouble(data.get("pitchThreshold")),
                     toInt(data.get("badPostureDurationSec")),
                     toInt(data.get("defaultVibrationLevel")),
-                    toDouble(data.get("visionConfidenceThreshold"))
+                    toDouble(data.get("visionConfidenceThreshold")),
+                    sens
             );
             return userConfigRepository.save(config);
         }
@@ -99,7 +109,7 @@ public class UserConfigService {
     // # 사용자 설정 수정
     @Transactional
     public UserConfigResponseDto updateUserConfig(String userId, UserConfigRequestDto requestDto) {
-        String targetUserId = (userId != null && !userId.isBlank()) ? userId : DEFAULT_USER_ID;
+        String targetUserId = (userId != null && !userId.isBlank()) ? userId.trim() : DEFAULT_USER_ID;
 
         UserConfig config = userConfigRepository.findByUserId(targetUserId)
                 .orElseGet(() -> {
@@ -111,13 +121,15 @@ public class UserConfigService {
                 requestDto.getPitchThreshold(),
                 requestDto.getBadPostureDurationSec(),
                 requestDto.getDefaultVibrationLevel(),
-                requestDto.getVisionConfidenceThreshold()
+                requestDto.getVisionConfidenceThreshold(),
+                requestDto.getSensitivity()
         );
 
         UserConfig updated = userConfigRepository.save(config);
         firebaseFirestoreService.syncUserConfig(updated);
-        log.info("UserConfig updated for userId={}: pitchThreshold={}, durationSec={}, vibrationLevel={}",
-                targetUserId, updated.getPitchThreshold(), updated.getBadPostureDurationSec(), updated.getDefaultVibrationLevel());
+        log.info("UserConfig updated for userId={}: pitchThreshold={}, durationSec={}, vibrationLevel={}, sensitivity={}",
+                targetUserId, updated.getPitchThreshold(), updated.getBadPostureDurationSec(),
+                updated.getDefaultVibrationLevel(), updated.getSensitivity());
 
         return UserConfigResponseDto.from(updated);
     }

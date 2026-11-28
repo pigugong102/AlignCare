@@ -1,3 +1,4 @@
+import math
 import time
 import threading
 import requests
@@ -15,6 +16,7 @@ class PostureLogSender:
         self.default_vibration_level = default_vibration_level
         self.last_sent_time = 0.0
         self.lock = threading.Lock()
+        self._wake_event = threading.Event()
         self._pending_payload = None
         self._running = True
         self._session = requests.Session()
@@ -37,7 +39,7 @@ class PostureLogSender:
         except (ValueError, TypeError):
             pass
 
-    def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side, is_calibrated=True):
+    def send_posture_evaluation(self, landmarks_data, issues, metrics, is_facing_side, is_calibrated=True, sensor_angle=0.0, detailed_issues=None, sensor_connected=False):
         """
         Analyzer의 판정 결과를 받아 1초 주기마다 백엔드로 전송 대기열에 등록
         (영점 캘리브레이션이 완료된 상태일 때만 DB 적재 수행)
@@ -51,25 +53,25 @@ class PostureLogSender:
 
         self.last_sent_time = curr_time
 
-        # 1. 상태 판정
+        # 1. 상태 판정 (미인식·화면이탈·측면회전·지표부재 시 절대 GOOD으로 집계하지 않고 UNDETECTED로 기록)
         if (
                 landmarks_data is None
                 or not landmarks_data.get('is_tracking_ok', True)
                 or landmarks_data.get('is_out_of_bounds', False)
+                or landmarks_data.get('is_intruder_rejected', False)
+                or is_facing_side
+                or metrics is None
         ):
             posture_status = "UNDETECTED"
             vision_angle = 0.0
             vibration_triggered = False
             vibration_level = 0
-        elif is_facing_side:
-            posture_status = "GOOD"
-            vision_angle = 0.0
-            vibration_triggered = False
-            vibration_level = 0
         elif issues and len(issues) > 0:
             posture_status = "BAD"
-            vibration_triggered = True
-            if self.default_vibration_level is not None:
+            vibration_triggered = bool(sensor_connected)
+            if not vibration_triggered:
+                vibration_level = 0
+            elif self.default_vibration_level is not None:
                 vibration_level = max(1, min(5, int(self.default_vibration_level)))
             else:
                 vibration_level = min(5, max(1, len(issues) * 2))
@@ -96,23 +98,59 @@ class PostureLogSender:
             if metrics and 'neck_diff' in metrics:
                 vision_angle = max(-180.0, min(180.0, float(metrics['neck_diff'])))
 
+        posture_types_str = None
+        if posture_status == "BAD":
+            if detailed_issues and len(detailed_issues) > 0:
+                posture_types_str = ",".join(str(x).strip() for x in detailed_issues if x)
+            elif issues and len(issues) > 0:
+                mapped = []
+                for item in issues:
+                    up = str(item).upper()
+                    if "TURTLE" in up:
+                        mapped.append("TURTLE_NECK")
+                    elif "TRUNK" in up or "FLEXION" in up:
+                        mapped.append("TRUNK_FLEXION")
+                    elif "ROUND" in up:
+                        mapped.append("ROUND_SHOULDER")
+                    elif "ASYMMETRY" in up or "SHOULDER" in up:
+                        mapped.append("LEFT_SHOULDER")
+                if mapped:
+                    posture_types_str = ",".join(mapped)
+
+        safe_sensor_angle = 0.0
+        if sensor_angle is not None:
+            try:
+                val = float(sensor_angle)
+                if math.isfinite(val):
+                    safe_sensor_angle = round(max(-180.0, min(180.0, val)), 2)
+            except (ValueError, TypeError):
+                safe_sensor_angle = 0.0
+
+        clean_user_id = str(self.user_id).strip() if (self.user_id is not None and str(self.user_id).strip()) else None
+
         payload = {
             "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
             "visionAngle": round(vision_angle, 2),
-            "sensorAngle": 0.0,
+            "sensorAngle": safe_sensor_angle,
             "postureStatus": posture_status,
+            "postureTypes": posture_types_str,
             "vibrationTriggered": vibration_triggered,
-            "vibrationLevel": vibration_level
+            "vibrationLevel": vibration_level,
+            "userId": clean_user_id
         }
-
-        if self.user_id:
-            payload["userId"] = self.user_id
 
         with self.lock:
             self._pending_payload = payload
+        self._wake_event.set()
 
     def _worker_loop(self):
         while self._running:
+            self._wake_event.wait(timeout=0.5)
+            self._wake_event.clear()
+
+            if not self._running:
+                break
+
             payload = None
             with self.lock:
                 if self._pending_payload is not None:
@@ -121,17 +159,16 @@ class PostureLogSender:
 
             if payload:
                 try:
-                    response = self._session.post(self.endpoint, json=payload, timeout=0.8)
-                    if response.status_code not in (200, 201):
-                        pass
-                except requests.exceptions.RequestException:
+                    self._session.post(self.endpoint, json=payload, timeout=0.8)
+                except Exception:
                     # 백엔드 서버가 아직 켜지지 않았거나 일시적 통신 불가 시 조용히 대기 (카메라 중단 방지)
                     pass
 
-            time.sleep(0.1)
-
     def close(self):
         self._running = False
+        self._wake_event.set()
+        if self.worker_thread is not None and self.worker_thread.is_alive():
+            self.worker_thread.join(timeout=1.0)
         try:
             self._session.close()
         except Exception:
