@@ -32,8 +32,9 @@ public class PostureStatsController {
     @GetMapping("/benchmark")
     public ResponseEntity<UserBenchmarkResponseDto> getBenchmark(
             @RequestParam(name = "period", defaultValue = "day") String period,
-            @RequestParam(name = "userId", required = false) String userId) {
-        UserBenchmarkResponseDto benchmarkDto = userBenchmarkService.getBenchmarkStats(period, userId);
+            @RequestParam(name = "userId", required = false) String userId,
+            @RequestParam(name = "refresh", defaultValue = "false") boolean refresh) {
+        UserBenchmarkResponseDto benchmarkDto = userBenchmarkService.getBenchmarkStats(period, userId, refresh);
         return ResponseEntity.ok(benchmarkDto);
     }
 }

@@ -829,7 +829,16 @@ public class PostureStatsService {
         return map;
     }
 
-    // # 로그아웃 또는 종료 시 특정 사용자의 오늘자 최신 통계 리포트를 Firestore에 즉시 동기화 (내 기기 측정치 전송)
+    public void invalidateCloudDocCache(String userId) {
+        if (userId == null || userId.isBlank()) {
+            cloudDocCache.clear();
+            return;
+        }
+        String prefix = userId.trim() + "_";
+        cloudDocCache.keySet().removeIf(k -> k.startsWith(prefix));
+    }
+
+    // # 로그아웃 또는 종료/새로고침 시 특정 사용자의 오늘자 최신 통계 리포트를 Firestore에 즉시 동기화 (내 기기 측정치 전송)
     @Transactional
     public void forceSyncDashboardStats(String userId) {
         if (!firebaseFirestoreService.isFirebaseEnabled() || userId == null || userId.isBlank()) return;
@@ -847,7 +856,8 @@ public class PostureStatsService {
                         future.get(3, java.util.concurrent.TimeUnit.SECONDS);
                     } catch (Exception ignored) {}
                 }
-                log.info("[PostureStatsService] Force-synced local dashboard stats for '{}' on logout/shutdown.", userId);
+                invalidateCloudDocCache(userId.trim());
+                log.info("[PostureStatsService] Force-synced local dashboard stats for '{}'.", userId);
             }
         } catch (Exception e) {
             log.warn("[PostureStatsService] Failed to force-sync stats for '{}': {}", userId, e.getMessage());

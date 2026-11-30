@@ -6148,7 +6148,17 @@
             const reqSeq = ++benchmarkRequestSeq;
 
             // 1. 이미 저장된 데이터가 있고 강제 새로고침이 아니면 즉시 저장된 데이터로 렌더링 (0초 즉시 표시, Firebase 요청 0건)
-            if (!forceRefresh) {
+            if (forceRefresh) {
+                try {
+                    const keyPrefix = `aligncare_benchmark_v3_${targetUid}_`;
+                    for (let i = localStorage.length - 1; i >= 0; i--) {
+                        const k = localStorage.key(i);
+                        if (k && k.startsWith(keyPrefix)) {
+                            localStorage.removeItem(k);
+                        }
+                    }
+                } catch (e) {}
+            } else {
                 try {
                     const saved = localStorage.getItem(storageKey);
                     if (saved) {
@@ -6165,7 +6175,10 @@
 
             isBenchmarkLoading = true;
             try {
-                const res = await fetch(`/api/stats/benchmark?period=${encodeURIComponent(period)}&userId=${encodeURIComponent(targetUid)}`);
+                const refreshParam = forceRefresh ? '&refresh=true' : '';
+                const res = await fetch(`/api/stats/benchmark?period=${encodeURIComponent(period)}&userId=${encodeURIComponent(targetUid)}${refreshParam}`, {
+                    cache: 'no-store'
+                });
                 if (!res.ok) throw new Error('벤치마크 데이터를 불러오지 못했습니다.');
                 const data = await res.json();
 

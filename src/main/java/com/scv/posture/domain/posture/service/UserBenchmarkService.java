@@ -40,6 +40,10 @@ public class UserBenchmarkService {
     }
 
     public UserBenchmarkResponseDto getBenchmarkStats(String period, String userId) {
+        return getBenchmarkStats(period, userId, false);
+    }
+
+    public UserBenchmarkResponseDto getBenchmarkStats(String period, String userId, boolean forceRefresh) {
         String normalizedPeriod = (period == null || period.isBlank()) ? "day" : period.trim().toLowerCase();
         boolean isMonthFormat = normalizedPeriod.matches("^\\d{4}-\\d{2}$");
         if (!List.of("day", "week", "month").contains(normalizedPeriod) && !isMonthFormat) {
@@ -50,9 +54,15 @@ public class UserBenchmarkService {
         String todayStr = LocalDate.now().toString();
         String cacheKey = currentUserId + "_" + normalizedPeriod + "_" + todayStr;
         long now = System.currentTimeMillis();
-        CachedBenchmark cached = benchmarkCache.get(cacheKey);
-        if (cached != null && (now - cached.timestamp) < 180_000L) { // 3분 캐시
-            return cached.data;
+        if (forceRefresh) {
+            postureStatsService.forceSyncDashboardStats(currentUserId);
+            postureStatsService.invalidateCloudDocCache(currentUserId);
+            benchmarkCache.clear();
+        } else {
+            CachedBenchmark cached = benchmarkCache.get(cacheKey);
+            if (cached != null && (now - cached.timestamp) < 180_000L) { // 3분 캐시
+                return cached.data;
+            }
         }
 
         // 1. 전체 사용자 정보 수집 (로컬 DB + Firebase Firestore 클라우드 통합)
