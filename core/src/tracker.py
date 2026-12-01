@@ -375,7 +375,8 @@ class HybridTracker:
                     continue
                 score = dist
             else:
-                score = abs(f['nose'][0] - (w * 0.5)) - f['width'] * 1.2
+                # 카메라에 가장 가까운 사람(얼굴 폭이 가장 큰 사람) 최우선 선택 (중앙 거리는 유사 거리일 때 보조 tie-breaker)
+                score = -f['width'] * 3.0 + abs(f['nose'][0] - (w * 0.5)) * 0.25
             if score < best_score:
                 best_score = score
                 primary = f
@@ -502,14 +503,14 @@ class HybridTracker:
                         c['raw_pose_nose'][1] - primary_face['nose'][1],
                     )
             else:
-                center_penalty = abs(nx - (w * 0.5)) * 0.35
-                score = center_penalty - sh_dist * 0.8
+                center_penalty = abs(nx - (w * 0.5)) * 0.20
+                score = center_penalty - sh_dist * 1.5
                 if primary_face is not None:
                     face_dist = math.hypot(
                         c['raw_pose_nose'][0] - primary_face['nose'][0],
                         c['raw_pose_nose'][1] - primary_face['nose'][1],
                     )
-                    score = face_dist + abs(nx - (w * 0.5)) * 0.2 - sh_dist * 0.5
+                    score = face_dist + abs(nx - (w * 0.5)) * 0.15 - sh_dist * 1.2
 
             if score < best_score:
                 best_score = score
