@@ -110,6 +110,9 @@ class FacePostureTracker:
                 "chin": (fl[152].x * w, fl[152].y * h),
             }
             pts = self.landmark_filter.filter_dict(raw_pts, timestamp=ts)
+            forehead_z = fl[10].z * w
+            chin_z = fl[152].z * w
+            dz_fc_smooth = self.landmark_filter.filter_point("dz_fc", forehead_z - chin_z, timestamp=ts)
 
         nose = pts["nose"]
         left_ear = pts["left_ear"]
@@ -123,6 +126,8 @@ class FacePostureTracker:
         face_center_x = 0.5 * (left_ear[0] + right_ear[0])
         yaw_ratio = abs(nose[0] - face_center_x) / max(1e-5, face_width)
         pitch_ratio = (nose[1] - forehead[1]) / max(1e-5, chin[1] - forehead[1])
+        dy_fc = max(1e-5, chin[1] - forehead[1])
+        face_pitch_deg = math.degrees(math.atan2(dz_fc_smooth, dy_fc))
 
         margin_x = 0.015 * w
         margin_y = 0.015 * h
@@ -151,6 +156,7 @@ class FacePostureTracker:
                 "face_center_x": float(face_center_x),
                 "yaw_ratio": float(yaw_ratio),
                 "pitch_ratio": float(pitch_ratio),
+                "face_pitch_deg": float(face_pitch_deg),
             },
         }
 
@@ -208,6 +214,8 @@ class PersonalPostureAnalyzer:
         self.base_nose_y = None
         self.base_pitch_ratio = None
         self.base_neck_ref = None
+        self.base_face_pitch_deg = None
+        self.low_angle_factor = 0.0
 
         self.is_facing_side = False
         self._timers = {"turtle_neck": None, "trunk_flexion": None}
@@ -262,6 +270,8 @@ class PersonalPostureAnalyzer:
             self.base_nose_y = None
             self.base_pitch_ratio = None
             self.base_neck_ref = None
+            self.base_face_pitch_deg = None
+            self.low_angle_factor = 0.0
             self.is_facing_side = False
             self._reset_buffer_locked()
 
@@ -292,6 +302,10 @@ class PersonalPostureAnalyzer:
             self.base_nose_y = sum(s["nose_y"] for s in self.calib_samples) / n
             self.base_pitch_ratio = sum(s["pitch_ratio"] for s in self.calib_samples) / n
             self.base_neck_ref = max(40.0, self.base_face_height)
+            self.base_face_pitch_deg = sum(s["face_pitch_deg"] for s in self.calib_samples) / n
+            up_from_3d = max(0.0, min(1.0, (self.base_face_pitch_deg - 8.0) / 20.0))
+            up_from_2d = max(0.0, min(1.0, (0.52 - self.base_pitch_ratio) / 0.14))
+            self.low_angle_factor = max(up_from_3d, 0.7 * up_from_3d + 0.3 * up_from_2d)
             self.calib_samples.clear()
             self.calib_state = "DONE"
             self.calib_fail_reason = None
@@ -414,6 +428,7 @@ class PersonalPostureAnalyzer:
                         "nose_x": float(raw["nose_x"]),
                         "nose_y": float(raw["nose_y"]),
                         "pitch_ratio": float(raw["pitch_ratio"]),
+                        "face_pitch_deg": float(raw.get("face_pitch_deg", 0.0)),
                     })
                 else:
                     if self.calib_lost_since is None:
@@ -451,19 +466,36 @@ class PersonalPostureAnalyzer:
                     return self._make_snapshot("BAD", None, None, 0.0, self.COLOR_RED)
                 return self._make_snapshot("UNDETECTED", None, None, 0.0, self.COLOR_GRAY)
 
-            # 5. 실시간 거북목 & 허리굽힘 판정
+            # 5. 실시간 거북목 & 허리굽힘 판정 (하단 카메라 로우앵글 자동 보정 포함)
             raw = landmarks_data["metrics_raw"]
             face_scale_ratio = raw["face_scale"] / max(1e-5, self.base_face_scale)
-            trunk_diff = (face_scale_ratio - 1.0) * 100.0
+            raw_scale_diff = (face_scale_ratio - 1.0) * 100.0
+            curr_face_pitch_deg = float(
+                raw.get("face_pitch_deg", self.base_face_pitch_deg if self.base_face_pitch_deg is not None else 0.0)
+            )
+            base_pitch_deg = self.base_face_pitch_deg if self.base_face_pitch_deg is not None else 0.0
+            pitch_drop_deg = max(0.0, base_pitch_deg - curr_face_pitch_deg)
+            la = self.low_angle_factor
+
+            scale_gain = 1.0 + 0.45 * la
+            trunk_diff = (raw_scale_diff * scale_gain) if raw_scale_diff > 0.0 else raw_scale_diff
+            if la > 0.0 and raw_scale_diff > 3.0 and pitch_drop_deg > 3.0:
+                trunk_diff += 0.35 * la * (pitch_drop_deg - 3.0)
 
             nose_drop_px = raw["nose_y"] - self.base_nose_y
-            nose_drop_pct = (nose_drop_px / max(1e-5, self.base_neck_ref)) * 100.0
+            persp_shift_px = max(0.0, face_scale_ratio - 1.0) * self.base_neck_ref * (0.65 * la)
+            effective_nose_drop_px = nose_drop_px + persp_shift_px
+            effective_nose_drop_pct = (effective_nose_drop_px / max(1e-5, self.base_neck_ref)) * 100.0
+
             scale_comp = 1.0 + max(0.0, face_scale_ratio - 1.0) * 0.55
             pitch_delta = max(0.0, raw["pitch_ratio"] - self.base_pitch_ratio)
+            pitch_2d_px = pitch_delta * self.base_neck_ref * (0.45 + 0.75 * la)
+            pitch_3d_px = max(0.0, pitch_drop_deg - 2.5) * (self.base_neck_ref * (0.004 + 0.014 * la))
             virtual_neck_len = (
                 self.base_neck_ref
-                - nose_drop_px
-                - (pitch_delta * self.base_neck_ref * 0.45)
+                - effective_nose_drop_px
+                - pitch_2d_px
+                - pitch_3d_px
             )
             neck_diff = ((virtual_neck_len / scale_comp) / max(1e-5, self.base_neck_ref) - 1.0) * 100.0
 
@@ -488,8 +520,9 @@ class PersonalPostureAnalyzer:
 
             th = self.PRESETS[self.sensitivity]
             is_reclining = face_scale_ratio < 0.92
+            slump_th = 34.0 - 10.0 * la
             is_trunk_bad = (trunk_diff > th["trunk_flexion"]) or (
-                nose_drop_pct > 34.0 and face_scale_ratio >= 0.94
+                effective_nose_drop_pct > slump_th and face_scale_ratio >= 0.94
             )
             is_neck_bad = (not is_reclining) and (neck_diff < th["turtle_neck"])
 
@@ -525,5 +558,6 @@ class PersonalPostureAnalyzer:
             "calib_remaining": round(float(calib_remaining), 1),
             "calib_motion_std": round(float(self.calib_motion_std), 1),
             "calib_fail_reason": self.calib_fail_reason,
+            "low_angle_factor": round(float(self.low_angle_factor), 2),
             "border_bgr": border_bgr,
         }

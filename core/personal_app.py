@@ -201,7 +201,7 @@ def run_self_test() -> int:
 
     analyzer = PersonalPostureAnalyzer(sensitivity="medium", buffer_duration=2.0)
 
-    def make_ld(face_w, face_h, nose_y, pitch_ratio=0.50, yaw_ratio=0.0):
+    def make_ld(face_w, face_h, nose_y, pitch_ratio=0.50, yaw_ratio=0.0, face_pitch_deg=0.0):
         face_scale = 0.65 * face_w + 0.35 * face_h
         return {
             "is_tracking_ok": True,
@@ -215,6 +215,7 @@ def run_self_test() -> int:
                 "face_center_x": 320.0,
                 "yaw_ratio": float(yaw_ratio),
                 "pitch_ratio": float(pitch_ratio),
+                "face_pitch_deg": float(face_pitch_deg),
             },
         }
 
@@ -252,6 +253,36 @@ def run_self_test() -> int:
     rec_snap = analyzer.evaluate(make_ld(103.0, 120.0, 205.0, 0.54), curr_time=t0 + 16.5)
     recline_ok = rec_snap["overall_state"] == "NORMAL"
 
+    # Low-angle (upward-looking) camera auto-detection & compensation test
+    la_analyzer = PersonalPostureAnalyzer(sensitivity="medium", buffer_duration=2.0)
+    lt0 = 2000.0
+    la_analyzer.request_calibration(curr_time=lt0)
+    la_analyzer.evaluate(make_ld(120.0, 140.0, 170.0, pitch_ratio=0.42, face_pitch_deg=24.0), curr_time=lt0 + 0.2)
+    la_analyzer.evaluate(make_ld(120.0, 140.0, 170.0, pitch_ratio=0.42, face_pitch_deg=24.0), curr_time=lt0 + 1.6)
+    for dt in (1.7, 2.1, 2.5, 2.9, 3.3, 3.7, 4.1, 4.7):
+        la_analyzer.evaluate(make_ld(120.0, 140.0, 170.0, pitch_ratio=0.42, face_pitch_deg=24.0), curr_time=lt0 + dt)
+
+    la_factor_ok = la_analyzer.calib_state == "DONE" and la_analyzer.low_angle_factor >= 0.7
+
+    # Low-angle modest turtle neck (only +6px nose drop due to perspective cancellation, +7% scale, pitch drops 24->15 deg)
+    la_analyzer.evaluate(make_ld(128.4, 149.8, 176.0, pitch_ratio=0.48, face_pitch_deg=15.0), curr_time=lt0 + 5.5)
+    la_tn_snap = la_analyzer.evaluate(make_ld(128.4, 149.8, 176.0, pitch_ratio=0.48, face_pitch_deg=15.0), curr_time=lt0 + 8.0)
+    la_turtle_ok = "TURTLE_NECK" in la_tn_snap["confirmed_issues"]
+
+    la_analyzer.evaluate(make_ld(120.0, 140.0, 170.0, pitch_ratio=0.42, face_pitch_deg=24.0), curr_time=lt0 + 8.5)
+
+    # Low-angle modest forward lean (+11% scale, pitch drops 24->17 deg)
+    la_analyzer.evaluate(make_ld(133.2, 155.4, 172.0, pitch_ratio=0.46, face_pitch_deg=17.0), curr_time=lt0 + 9.5)
+    la_tf_snap = la_analyzer.evaluate(make_ld(133.2, 155.4, 172.0, pitch_ratio=0.46, face_pitch_deg=17.0), curr_time=lt0 + 12.0)
+    la_trunk_ok = "TRUNK_FLEXION" in la_tf_snap["confirmed_issues"]
+
+    la_analyzer.evaluate(make_ld(120.0, 140.0, 170.0, pitch_ratio=0.42, face_pitch_deg=24.0), curr_time=lt0 + 12.5)
+
+    # Low-angle reclining back (face shrinks 0.86x, nose drops +20px) -> must NOT falsely trigger
+    la_analyzer.evaluate(make_ld(103.0, 120.0, 190.0, pitch_ratio=0.46, face_pitch_deg=20.0), curr_time=lt0 + 13.5)
+    la_rec_snap = la_analyzer.evaluate(make_ld(103.0, 120.0, 190.0, pitch_ratio=0.46, face_pitch_deg=20.0), curr_time=lt0 + 16.0)
+    la_recline_ok = la_rec_snap["overall_state"] == "NORMAL"
+
     all_ok = bool(
         blank_res.get("is_tracking_ok") is False
         and calib_ok
@@ -259,6 +290,10 @@ def run_self_test() -> int:
         and turtle_ok
         and trunk_ok
         and recline_ok
+        and la_factor_ok
+        and la_turtle_ok
+        and la_trunk_ok
+        and la_recline_ok
     )
     out = {
         "ok": all_ok,
@@ -272,6 +307,13 @@ def run_self_test() -> int:
             "reclineGuarded": recline_ok,
             "turtleNeckPct": tn_snap.get("neck_diff"),
             "trunkFlexionPct": tf_snap.get("trunk_diff"),
+            "lowAngleFactorOk": la_factor_ok,
+            "lowAngleFactor": la_tn_snap.get("low_angle_factor"),
+            "lowAngleTurtleNeckDetected": la_turtle_ok,
+            "lowAngleTrunkFlexionDetected": la_trunk_ok,
+            "lowAngleReclineGuarded": la_recline_ok,
+            "lowAngleTurtleNeckPct": la_tn_snap.get("neck_diff"),
+            "lowAngleTrunkFlexionPct": la_tf_snap.get("trunk_diff"),
         },
     }
     try:
@@ -375,10 +417,12 @@ class PersonalPostureApp:
             "calib_remaining": 0.0,
             "calib_motion_std": 0.0,
             "calib_fail_reason": None,
+            "low_angle_factor": 0.0,
         }
         self._last_alert_time = 0.0
         self._normal_since = None
         self._last_calib_fail_shown = None
+        self._prev_overall_state = "IDLE"
         self._photo_ref = None
 
         self.tracker = FacePostureTracker()
@@ -578,10 +622,24 @@ class PersonalPostureApp:
                 "Dark.TCombobox",
                 fieldbackground="#0f1117",
                 background="#1e2430",
-                foreground="#e2e8f0",
+                foreground="#f8fafc",
+                selectbackground="#0f1117",
+                selectforeground="#f8fafc",
                 bordercolor=border,
-                arrowcolor="#cbd5e1",
+                arrowcolor="#e2e8f0",
             )
+            style.map(
+                "Dark.TCombobox",
+                fieldbackground=[("readonly", "#0f1117"), ("active", "#161a23"), ("disabled", "#0f1117")],
+                background=[("readonly", "#1e2430"), ("active", "#2d3546")],
+                foreground=[("readonly", "#f8fafc"), ("active", "#ffffff"), ("disabled", "#64748b")],
+                selectbackground=[("readonly", "#0f1117")],
+                selectforeground=[("readonly", "#f8fafc")],
+            )
+            self.root.option_add("*TCombobox*Listbox.background", "#161a23")
+            self.root.option_add("*TCombobox*Listbox.foreground", "#f8fafc")
+            self.root.option_add("*TCombobox*Listbox.selectBackground", "#7c3aed")
+            self.root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
         except Exception:
             pass
 
@@ -630,6 +688,11 @@ class PersonalPostureApp:
 
     def _on_camera_selected(self, _evt=None):
         sel = self.var_cam.get()
+        try:
+            self.cam_combo.selection_clear()
+            self.root.focus_set()
+        except Exception:
+            pass
         try:
             idx = int(sel.split(":", 1)[0].strip())
         except Exception:
@@ -878,13 +941,31 @@ class PersonalPostureApp:
             rgb = self._latest_rgb
             self._latest_rgb = None
 
+        st = snap.get("overall_state", "IDLE")
         fail_reason = snap.get("calib_fail_reason")
         if fail_reason and fail_reason != self._last_calib_fail_shown:
             self._last_calib_fail_shown = fail_reason
             self.toast_mgr.show("영점 설정 실패", fail_reason, is_warning=True, duration_ms=4000, play_sound=False)
+        elif self._prev_overall_state == "CALIBRATING" and st in ("DONE", "NORMAL") and not fail_reason:
+            if float(snap.get("low_angle_factor", 0.0) or 0.0) >= 0.35:
+                self.toast_mgr.show(
+                    "영점 설정 완료",
+                    "하단(로우앵글) 카메라 각도를 감지해 자동 보정을 적용했습니다.",
+                    is_warning=False,
+                    duration_ms=3500,
+                    play_sound=False,
+                )
+            else:
+                self.toast_mgr.show(
+                    "영점 설정 완료",
+                    "바른 자세 기준이 저장되었습니다.",
+                    is_warning=False,
+                    duration_ms=2800,
+                    play_sound=False,
+                )
+        self._prev_overall_state = st
 
         if win_vis:
-            st = snap.get("overall_state", "IDLE")
             label_txt, badge_bg = self.STATE_LABELS.get(st, ("대기", "#475569"))
             if st == "READY":
                 label_txt = f"준비 중 ({snap.get('calib_remaining', 0.0):.1f}s)"
