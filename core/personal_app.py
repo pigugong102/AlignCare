@@ -181,17 +181,31 @@ import warnings
 warnings.filterwarnings("ignore")
 
 import ctypes
+import gc
 import queue
 import threading
 import time
 import cv2
+cv2.setNumThreads(1)
 import numpy as np
 import tkinter as tk
 from tkinter import ttk
-from PIL import Image, ImageTk
 
 from src.face_posture import FacePostureTracker, PersonalPostureAnalyzer
 from src.tray_toast import DesktopToastManager, Win32SystemTray, resolve_icon_path
+
+
+def _trim_working_set():
+    try:
+        gc.collect()
+        if sys.platform.startswith("win"):
+            k32 = ctypes.windll.kernel32
+            k32.GetCurrentProcess.restype = ctypes.c_void_p
+            k32.K32EmptyWorkingSet.argtypes = [ctypes.c_void_p]
+            k32.K32EmptyWorkingSet.restype = ctypes.c_int
+            k32.K32EmptyWorkingSet(k32.GetCurrentProcess())
+    except Exception:
+        pass
 
 
 def run_self_test() -> int:
@@ -405,9 +419,8 @@ class PersonalPostureApp:
         self._stop_event = threading.Event()
 
         self.cmd_queue = queue.Queue()
-        self.ui_queue = queue.Queue(maxsize=4)
         self.state_lock = threading.Lock()
-        self._latest_rgb = None
+        self._latest_ppm = None
         self._latest_snapshot = {
             "overall_state": "IDLE",
             "confirmed_issues": [],
@@ -712,7 +725,14 @@ class PersonalPostureApp:
     def hide_to_tray(self):
         with self.state_lock:
             self.window_visible = False
+            self._latest_ppm = None
+        self._photo_ref = None
+        try:
+            self.preview_label.configure(image="", text="")
+        except Exception:
+            pass
         self.root.withdraw()
+        self.root.after(150, _trim_working_set)
         if not self._first_hide_notified:
             self._first_hide_notified = True
             self.toast_mgr.show(
@@ -724,16 +744,20 @@ class PersonalPostureApp:
             )
 
     @staticmethod
-    def _draw_preview_overlay(frame, ld, snap, show_landmarks: bool):
+    def _draw_preview_overlay(frame, ld, snap, show_landmarks: bool, mirror_x: bool = True):
         out = frame.copy()
         h, w = out.shape[:2]
         if show_landmarks and ld and ld.get("is_tracking_ok") and "points" in ld:
             pts = ld["points"]
-            p_nose = (int(round(pts["nose"][0])), int(round(pts["nose"][1])))
-            p_le = (int(round(pts["left_ear"][0])), int(round(pts["left_ear"][1])))
-            p_re = (int(round(pts["right_ear"][0])), int(round(pts["right_ear"][1])))
-            p_fh = (int(round(pts["forehead"][0])), int(round(pts["forehead"][1])))
-            p_ch = (int(round(pts["chin"][0])), int(round(pts["chin"][1])))
+            def _pt(key):
+                px = ((w - 1) - pts[key][0]) if mirror_x else pts[key][0]
+                return (int(round(px)), int(round(pts[key][1])))
+
+            p_nose = _pt("nose")
+            p_le = _pt("left_ear")
+            p_re = _pt("right_ear")
+            p_fh = _pt("forehead")
+            p_ch = _pt("chin")
 
             cv2.line(out, p_le, p_re, (0, 230, 255), 2)
             cv2.line(out, p_fh, p_ch, (0, 230, 255), 2)
@@ -801,7 +825,7 @@ class PersonalPostureApp:
                         opened_cam_idx = None
                         self.tracker.reset_filter()
                     with self.state_lock:
-                        self._latest_rgb = None
+                        self._latest_ppm = None
                         self._latest_snapshot = {
                             "overall_state": "PAUSED",
                             "confirmed_issues": [],
@@ -811,6 +835,7 @@ class PersonalPostureApp:
                             "calib_remaining": 0.0,
                             "calib_motion_std": 0.0,
                             "calib_fail_reason": None,
+                            "low_angle_factor": 0.0,
                         }
                     time.sleep(0.15)
                     continue
@@ -828,12 +853,27 @@ class PersonalPostureApp:
                         time.sleep(0.8)
                         continue
 
+                with self.analyzer._lock:
+                    is_idle_bg = (not win_vis) and (self.analyzer.calib_state == "IDLE")
+
                 # Grab frame without heavy MJPG decode when idling between background intervals
                 ok_grab = cap.grab()
+                if is_idle_bg:
+                    if not ok_grab:
+                        fail_count += 1
+                        if fail_count >= 30:
+                            cap.release()
+                            cap = None
+                            fail_count = 0
+                    else:
+                        fail_count = 0
+                    time.sleep(0.08)
+                    continue
+
                 now = time.perf_counter()
                 target_interval = 1.0 / (self.PREVIEW_FPS if win_vis else self.BG_FPS)
                 if (now - last_infer) < target_interval:
-                    time.sleep(0.015 if win_vis else 0.03)
+                    time.sleep(0.015 if win_vis else 0.045)
                     continue
 
                 if not ok_grab:
@@ -853,19 +893,21 @@ class PersonalPostureApp:
 
                 fail_count = 0
                 last_infer = now
-                frame = cv2.flip(raw_frame, 1)
-                ld = self.tracker.process(frame)
+                ld = self.tracker.process(raw_frame)
                 snap = self.analyzer.evaluate(ld, curr_time=time.time())
                 self._handle_alert_logic(snap, now)
 
-                rgb_img = None
+                ppm_bytes = None
                 if win_vis:
-                    vis_bgr = self._draw_preview_overlay(frame, ld, snap, show_lm)
-                    rgb_img = cv2.cvtColor(vis_bgr, cv2.COLOR_BGR2RGB)
+                    flipped = cv2.flip(raw_frame, 1)
+                    vis_bgr = self._draw_preview_overlay(flipped, ld, snap, show_lm, mirror_x=True)
+                    vis_rgb = cv2.cvtColor(vis_bgr, cv2.COLOR_BGR2RGB)
+                    vh, vw = vis_rgb.shape[:2]
+                    ppm_bytes = f"P6\n{vw} {vh}\n255\n".encode("ascii") + vis_rgb.tobytes()
 
                 with self.state_lock:
                     self._latest_snapshot = snap
-                    self._latest_rgb = rgb_img
+                    self._latest_ppm = ppm_bytes
         finally:
             if cap is not None:
                 cap.release()
@@ -938,8 +980,8 @@ class PersonalPostureApp:
             win_vis = self.window_visible
             paused = self.paused
             snap = dict(self._latest_snapshot)
-            rgb = self._latest_rgb
-            self._latest_rgb = None
+            ppm_bytes = self._latest_ppm
+            self._latest_ppm = None
 
         st = snap.get("overall_state", "IDLE")
         fail_reason = snap.get("calib_fail_reason")
@@ -982,9 +1024,8 @@ class PersonalPostureApp:
             if paused:
                 self._photo_ref = None
                 self.preview_label.configure(image="", text="모니터링 일시정지됨 (카메라 OFF)")
-            elif rgb is not None:
-                img = Image.fromarray(rgb)
-                self._photo_ref = ImageTk.PhotoImage(image=img)
+            elif ppm_bytes is not None:
+                self._photo_ref = tk.PhotoImage(data=ppm_bytes)
                 self.preview_label.configure(image=self._photo_ref, text="")
 
         delay_ms = 80 if win_vis else 250

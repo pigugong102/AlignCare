@@ -55,6 +55,7 @@ def _ensure_ascii_mediapipe_modules():
 _ensure_ascii_mediapipe_modules()
 
 import cv2
+cv2.setNumThreads(1)
 import mediapipe as mp
 from src.filter import LandmarkFilter
 
@@ -93,7 +94,12 @@ class FacePostureTracker:
         if w <= 0 or h <= 0:
             return {"is_tracking_ok": False}
 
-        rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
+        if w > 320:
+            infer_h = max(180, int(round(h * 320.0 / w)))
+            infer_bgr = cv2.resize(bgr_frame, (320, infer_h), interpolation=cv2.INTER_NEAREST)
+        else:
+            infer_bgr = bgr_frame
+        rgb = cv2.cvtColor(infer_bgr, cv2.COLOR_BGR2RGB)
         with self._lock:
             results = self.face_mesh.process(rgb)
             if not results or not results.multi_face_landmarks:

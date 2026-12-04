@@ -2,6 +2,7 @@ import ctypes
 import os
 import sys
 import threading
+import time
 import tkinter as tk
 import winsound
 from ctypes import wintypes
@@ -210,7 +211,6 @@ class DesktopToastManager:
         self._win = win
         self._progress_canvas = p_cv
         self._progress_bar_id = p_bar
-        import time
         self._shown_at = time.perf_counter()
 
         def _tick():
