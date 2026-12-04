@@ -1,0 +1,955 @@
+import os
+import sys
+import json
+import types
+
+# MediaPipe(drawing_utils.py)가 사용하지 않는 matplotlib.pyplot을 강제 import하는 현상 우회
+sys.modules.setdefault("matplotlib", types.ModuleType("matplotlib"))
+sys.modules.setdefault("matplotlib.pyplot", types.ModuleType("matplotlib.pyplot"))
+
+# Windows 콘솔 UTF-8 입출력 인코딩 보장 및 PyInstaller --windowed 모드(stdout=None) 안전 처리
+_devnull_out = None
+_devnull_err = None
+if sys.stdout is None:
+    _devnull_out = open(os.devnull, "w", encoding="utf-8", errors="replace")
+    sys.stdout = _devnull_out
+elif hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+    except Exception:
+        pass
+
+if sys.stderr is None:
+    _devnull_err = open(os.devnull, "w", encoding="utf-8", errors="replace")
+    sys.stderr = _devnull_err
+elif hasattr(sys.stderr, "reconfigure"):
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+    except Exception:
+        pass
+
+
+def enumerate_cameras():
+    """
+    Windows DirectShow(ICreateDevEnum)를 통해 연결된 카메라 목록([{index, name}, ...])을
+    카메라 LED 점등 없이 즉시 조회합니다.
+    """
+    cameras = []
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+
+            class GUID(ctypes.Structure):
+                _fields_ = [
+                    ("Data1", ctypes.c_uint32),
+                    ("Data2", ctypes.c_uint16),
+                    ("Data3", ctypes.c_uint16),
+                    ("Data4", ctypes.c_ubyte * 8),
+                ]
+
+            class VARIANT_U(ctypes.Union):
+                _fields_ = [
+                    ("bstrVal", ctypes.c_void_p),
+                    ("llVal", ctypes.c_int64),
+                    ("pad", ctypes.c_ubyte * 16),
+                ]
+
+            class VARIANT(ctypes.Structure):
+                _fields_ = [
+                    ("vt", ctypes.c_uint16),
+                    ("r1", ctypes.c_uint16),
+                    ("r2", ctypes.c_uint16),
+                    ("r3", ctypes.c_uint16),
+                    ("u", VARIANT_U),
+                ]
+
+            CLSID_SystemDeviceEnum = GUID(
+                0x62BE5D10, 0x60EB, 0x11D0,
+                (ctypes.c_ubyte * 8)(0xBD, 0x3B, 0x00, 0xA0, 0xC9, 0x11, 0xCE, 0x86),
+            )
+            IID_ICreateDevEnum = GUID(
+                0x29840822, 0x5B84, 0x11D0,
+                (ctypes.c_ubyte * 8)(0xBD, 0x3B, 0x00, 0xA0, 0xC9, 0x11, 0xCE, 0x86),
+            )
+            CLSID_VideoInputDeviceCategory = GUID(
+                0x860BB310, 0x5D01, 0x11D0,
+                (ctypes.c_ubyte * 8)(0xBD, 0x3B, 0x00, 0xA0, 0xC9, 0x11, 0xCE, 0x86),
+            )
+            IID_IPropertyBag = GUID(
+                0x55272A00, 0x42CB, 0x11CE,
+                (ctypes.c_ubyte * 8)(0x81, 0x35, 0x00, 0xAA, 0x00, 0x4B, 0xB8, 0x51),
+            )
+
+            ole32 = ctypes.windll.ole32
+            oleaut32 = ctypes.windll.oleaut32
+            hr_init = ole32.CoInitializeEx(None, 0)
+            need_uninit = hr_init in (0, 1)
+
+            try:
+                pDevEnum = ctypes.c_void_p()
+                hr = ole32.CoCreateInstance(
+                    ctypes.byref(CLSID_SystemDeviceEnum),
+                    None,
+                    1,
+                    ctypes.byref(IID_ICreateDevEnum),
+                    ctypes.byref(pDevEnum),
+                )
+                if hr == 0 and pDevEnum:
+                    vtbl = ctypes.cast(ctypes.cast(pDevEnum, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+                    CreateClassEnumerator = ctypes.WINFUNCTYPE(
+                        ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p), ctypes.c_uint32
+                    )(vtbl[3])
+                    ReleaseDev = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(vtbl[2])
+
+                    try:
+                        pEnum = ctypes.c_void_p()
+                        if CreateClassEnumerator(pDevEnum, ctypes.byref(CLSID_VideoInputDeviceCategory), ctypes.byref(pEnum), 0) == 0 and pEnum:
+                            evtbl = ctypes.cast(ctypes.cast(pEnum, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+                            Next = ctypes.WINFUNCTYPE(
+                                ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint32)
+                            )(evtbl[3])
+                            ReleaseEnum = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(evtbl[2])
+
+                            try:
+                                pMoniker = ctypes.c_void_p()
+                                fetched = ctypes.c_uint32()
+                                idx = 0
+                                while Next(pEnum, 1, ctypes.byref(pMoniker), ctypes.byref(fetched)) == 0 and pMoniker:
+                                    mvtbl = ctypes.cast(ctypes.cast(pMoniker, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+                                    BindToStorage = ctypes.WINFUNCTYPE(
+                                        ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)
+                                    )(mvtbl[9])
+                                    ReleaseM = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(mvtbl[2])
+
+                                    try:
+                                        cam_name = f"카메라 {idx}"
+                                        pBag = ctypes.c_void_p()
+                                        if BindToStorage(pMoniker, None, None, ctypes.byref(IID_IPropertyBag), ctypes.byref(pBag)) == 0 and pBag:
+                                            bvtbl = ctypes.cast(ctypes.cast(pBag, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+                                            Read = ctypes.WINFUNCTYPE(
+                                                ctypes.c_int32, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.POINTER(VARIANT), ctypes.c_void_p
+                                            )(bvtbl[3])
+                                            ReleaseB = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(bvtbl[2])
+                                            try:
+                                                var = VARIANT()
+                                                var.vt = 8
+                                                if Read(pBag, "FriendlyName", ctypes.byref(var), None) == 0 and var.u.bstrVal:
+                                                    cam_name = ctypes.wstring_at(var.u.bstrVal).strip() or cam_name
+                                                    oleaut32.SysFreeString(ctypes.c_void_p(var.u.bstrVal))
+                                            finally:
+                                                ReleaseB(pBag)
+                                        cameras.append({"index": idx, "name": cam_name})
+                                        idx += 1
+                                    finally:
+                                        ReleaseM(pMoniker)
+                                        pMoniker = ctypes.c_void_p()
+                            finally:
+                                ReleaseEnum(pEnum)
+                    finally:
+                        ReleaseDev(pDevEnum)
+            finally:
+                if need_uninit:
+                    ole32.CoUninitialize()
+        except Exception:
+            pass
+    return cameras
+
+
+if "--list-cameras" in sys.argv or "--list-cameras-out" in sys.argv:
+    cam_result = {"cameras": enumerate_cameras()}
+    if "--list-cameras-out" in sys.argv:
+        try:
+            out_idx = sys.argv.index("--list-cameras-out") + 1
+            if out_idx < len(sys.argv):
+                with open(sys.argv[out_idx], "w", encoding="utf-8") as f_out:
+                    json.dump(cam_result, f_out, ensure_ascii=False)
+        except Exception:
+            pass
+    try:
+        if sys.stdout is not None:
+            print(json.dumps(cam_result, ensure_ascii=False))
+    except Exception:
+        pass
+    sys.exit(0)
+
+
+os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
+os.environ["GLOG_minloglevel"] = "3"
+os.environ["ABSL_LOG_LEVEL"] = "error"
+
+import warnings
+warnings.filterwarnings("ignore")
+
+import ctypes
+import queue
+import threading
+import time
+import cv2
+import numpy as np
+import tkinter as tk
+from tkinter import ttk
+from PIL import Image, ImageTk
+
+from src.face_posture import FacePostureTracker, PersonalPostureAnalyzer
+from src.tray_toast import DesktopToastManager, Win32SystemTray, resolve_icon_path
+
+
+def run_self_test() -> int:
+    tracker = FacePostureTracker()
+    blank_res = tracker.process(np.zeros((360, 640, 3), dtype=np.uint8))
+    tracker.close()
+
+    analyzer = PersonalPostureAnalyzer(sensitivity="medium", buffer_duration=2.0)
+
+    def make_ld(face_w, face_h, nose_y, pitch_ratio=0.50, yaw_ratio=0.0):
+        face_scale = 0.65 * face_w + 0.35 * face_h
+        return {
+            "is_tracking_ok": True,
+            "is_out_of_bounds": False,
+            "metrics_raw": {
+                "face_width": float(face_w),
+                "face_height": float(face_h),
+                "face_scale": float(face_scale),
+                "nose_x": 320.0,
+                "nose_y": float(nose_y),
+                "face_center_x": 320.0,
+                "yaw_ratio": float(yaw_ratio),
+                "pitch_ratio": float(pitch_ratio),
+            },
+        }
+
+    t0 = 1000.0
+    analyzer.request_calibration(curr_time=t0)
+    analyzer.evaluate(make_ld(120.0, 140.0, 180.0), curr_time=t0 + 0.2)
+    analyzer.evaluate(make_ld(120.0, 140.0, 180.0), curr_time=t0 + 1.6)
+    for dt in (1.7, 2.1, 2.5, 2.9, 3.3, 3.7, 4.1, 4.7):
+        calib_snap = analyzer.evaluate(make_ld(120.0, 140.0, 180.0), curr_time=t0 + dt)
+
+    calib_ok = analyzer.calib_state == "DONE"
+
+    # Normal posture
+    norm_snap = analyzer.evaluate(make_ld(120.0, 140.0, 180.0), curr_time=t0 + 5.2)
+    norm_ok = norm_snap["overall_state"] == "NORMAL"
+
+    # Turtle neck: head forward & drops +28px
+    analyzer.evaluate(make_ld(127.0, 148.0, 208.0, 0.56), curr_time=t0 + 6.0)
+    tn_snap = analyzer.evaluate(make_ld(127.0, 148.0, 208.0, 0.56), curr_time=t0 + 8.5)
+    turtle_ok = "TURTLE_NECK" in tn_snap["confirmed_issues"]
+
+    # Back to normal
+    analyzer.evaluate(make_ld(120.0, 140.0, 180.0), curr_time=t0 + 9.0)
+
+    # Trunk flexion: leaning close (+20% face_scale)
+    analyzer.evaluate(make_ld(144.0, 168.0, 182.0), curr_time=t0 + 10.0)
+    tf_snap = analyzer.evaluate(make_ld(144.0, 168.0, 182.0), curr_time=t0 + 12.5)
+    trunk_ok = "TRUNK_FLEXION" in tf_snap["confirmed_issues"]
+
+    # Back to normal
+    analyzer.evaluate(make_ld(120.0, 140.0, 180.0), curr_time=t0 + 13.0)
+
+    # Reclining back (face shrinks 0.86x, nose drops +25px) -> must NOT falsely trigger turtle neck
+    analyzer.evaluate(make_ld(103.0, 120.0, 205.0, 0.54), curr_time=t0 + 14.0)
+    rec_snap = analyzer.evaluate(make_ld(103.0, 120.0, 205.0, 0.54), curr_time=t0 + 16.5)
+    recline_ok = rec_snap["overall_state"] == "NORMAL"
+
+    all_ok = bool(
+        blank_res.get("is_tracking_ok") is False
+        and calib_ok
+        and norm_ok
+        and turtle_ok
+        and trunk_ok
+        and recline_ok
+    )
+    out = {
+        "ok": all_ok,
+        "mode": "personal-facemesh",
+        "checks": {
+            "blankFrameRejected": blank_res.get("is_tracking_ok") is False,
+            "calibrationDone": calib_ok,
+            "normalOk": norm_ok,
+            "turtleNeckDetected": turtle_ok,
+            "trunkFlexionDetected": trunk_ok,
+            "reclineGuarded": recline_ok,
+            "turtleNeckPct": tn_snap.get("neck_diff"),
+            "trunkFlexionPct": tf_snap.get("trunk_diff"),
+        },
+    }
+    try:
+        if sys.stdout is not None:
+            print(json.dumps(out, ensure_ascii=False))
+    except Exception:
+        pass
+    return 0 if all_ok else 1
+
+
+if "--self-test" in sys.argv:
+    sys.exit(run_self_test())
+
+
+def open_personal_camera(cam_index: int, width: int = 640, height: int = 360, fps: int = 15):
+    mjpg = cv2.VideoWriter_fourcc(*"MJPG")
+    if sys.platform.startswith("win"):
+        candidates = [
+            ("DSHOW", cv2.CAP_DSHOW, True),
+            ("MSMF", cv2.CAP_MSMF, False),
+            ("AUTO", cv2.CAP_ANY, False),
+        ]
+    else:
+        candidates = [("AUTO", cv2.CAP_ANY, False)]
+
+    for _, flag, set_fourcc_after in candidates:
+        cap = cv2.VideoCapture(cam_index) if flag == cv2.CAP_ANY else cv2.VideoCapture(cam_index, flag)
+        if cap is None or not cap.isOpened():
+            if cap is not None:
+                cap.release()
+            continue
+        if not set_fourcc_after:
+            cap.set(cv2.CAP_PROP_FOURCC, mjpg)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(width))
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(height))
+        cap.set(cv2.CAP_PROP_FPS, int(fps))
+        if set_fourcc_after:
+            cap.set(cv2.CAP_PROP_FOURCC, mjpg)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+        if int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0) > 0:
+            return cap
+        cap.release()
+    return None
+
+
+class PersonalPostureApp:
+    CAM_W = 640
+    CAM_H = 360
+    PREVIEW_FPS = 12.0
+    BG_FPS = 6.0
+    ALERT_COOLDOWN_SEC = 20.0
+    ALERT_RECOVERY_SEC = 1.5
+
+    STATE_LABELS = {
+        "IDLE": ("영점 미설정", "#475569"),
+        "READY": ("준비 중", "#0284c7"),
+        "CALIBRATING": ("영점 측정 중", "#0284c7"),
+        "NORMAL": ("정상 자세", "#16a34a"),
+        "WARNING": ("자세 주의", "#d97706"),
+        "BAD": ("불량 감지", "#e11d48"),
+        "SIDE": ("측면 시선", "#475569"),
+        "UNDETECTED": ("미인식 / 자리비움", "#475569"),
+        "PAUSED": ("일시정지", "#475569"),
+    }
+
+    def __init__(self):
+        self.root = tk.Tk()
+        self.root.title("AlignCare Personal")
+        self.root.configure(bg="#0f1117")
+        self.root.resizable(False, False)
+
+        ico = resolve_icon_path()
+        if ico:
+            try:
+                self.root.iconbitmap(ico)
+            except Exception:
+                pass
+
+        self.cameras = enumerate_cameras() or [{"index": 0, "name": "기본 카메라 (0)"}]
+        self.camera_index = self.cameras[0]["index"]
+        self.paused = False
+        self.window_visible = True
+        self.show_landmarks = True
+        self.sound_enabled = False
+        self.sensitivity = "medium"
+        self.buffer_sec = 3.0
+        self._first_hide_notified = False
+        self._stop_event = threading.Event()
+
+        self.cmd_queue = queue.Queue()
+        self.ui_queue = queue.Queue(maxsize=4)
+        self.state_lock = threading.Lock()
+        self._latest_rgb = None
+        self._latest_snapshot = {
+            "overall_state": "IDLE",
+            "confirmed_issues": [],
+            "warning_issues": [],
+            "neck_diff": None,
+            "trunk_diff": None,
+            "calib_remaining": 0.0,
+            "calib_motion_std": 0.0,
+            "calib_fail_reason": None,
+        }
+        self._last_alert_time = 0.0
+        self._normal_since = None
+        self._last_calib_fail_shown = None
+        self._photo_ref = None
+
+        self.tracker = FacePostureTracker()
+        self.analyzer = PersonalPostureAnalyzer(sensitivity=self.sensitivity, buffer_duration=self.buffer_sec)
+        self.toast_mgr = DesktopToastManager(self.root)
+        self.tray = Win32SystemTray(self.cmd_queue, self._get_tray_state)
+
+        self._build_ui()
+        self.root.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
+
+        self._worker = threading.Thread(target=self._vision_loop, name="aligncare-vision", daemon=True)
+        self._worker.start()
+
+        self.root.after(80, self._poll_loop)
+
+    def _get_tray_state(self):
+        with self.state_lock:
+            return {
+                "window_visible": self.window_visible,
+                "paused": self.paused,
+                "sensitivity": self.sensitivity,
+                "sound_enabled": self.sound_enabled,
+            }
+
+    def _build_ui(self):
+        bg = "#0f1117"
+        card = "#161a23"
+        border = "#272d3b"
+
+        outer = tk.Frame(self.root, bg=bg, padx=14, pady=12)
+        outer.pack(fill="both", expand=True)
+
+        # 16:9 640x360 zero-crop preview
+        cam_frame = tk.Frame(outer, bg="#000000", highlightbackground=border, highlightthickness=1)
+        cam_frame.pack()
+        self.preview_label = tk.Label(
+            cam_frame,
+            width=self.CAM_W,
+            height=self.CAM_H,
+            bg="#0b0d13",
+            fg="#64748b",
+            text="카메라 연결 중...",
+            font=("Malgun Gothic", 11),
+            compound="center",
+        )
+        # Keep exact 640x360 pixel box regardless of text vs image
+        cam_frame.pack_propagate(False)
+        cam_frame.configure(width=self.CAM_W + 2, height=self.CAM_H + 2)
+        self.preview_label.pack(fill="both", expand=True)
+
+        # Status strip
+        status_row = tk.Frame(outer, bg=card, highlightbackground=border, highlightthickness=1, padx=12, pady=8)
+        status_row.pack(fill="x", pady=(10, 8))
+
+        self.status_badge = tk.Label(
+            status_row,
+            text="영점 미설정",
+            bg="#475569",
+            fg="#ffffff",
+            font=("Malgun Gothic", 10, "bold"),
+            padx=10,
+            pady=3,
+        )
+        self.status_badge.pack(side="left")
+
+        self.metric_label = tk.Label(
+            status_row,
+            text="거북목: --.-%   |   허리굽힘: --.-%",
+            bg=card,
+            fg="#e2e8f0",
+            font=("Malgun Gothic", 10),
+        )
+        self.metric_label.pack(side="right")
+
+        # Main action buttons
+        btn_row = tk.Frame(outer, bg=bg)
+        btn_row.pack(fill="x", pady=(0, 8))
+
+        self.btn_calib = tk.Button(
+            btn_row,
+            text="영점 설정 (3초)",
+            bg="#7c3aed",
+            fg="#ffffff",
+            activebackground="#6d28d9",
+            activeforeground="#ffffff",
+            relief="flat",
+            font=("Malgun Gothic", 10, "bold"),
+            padx=14,
+            pady=6,
+            cursor="hand2",
+            command=lambda: self.cmd_queue.put(("calibrate", None)),
+        )
+        self.btn_calib.pack(side="left", padx=(0, 6))
+
+        self.btn_pause = tk.Button(
+            btn_row,
+            text="일시정지",
+            bg="#1e2430",
+            fg="#e2e8f0",
+            activebackground="#2d3546",
+            activeforeground="#ffffff",
+            relief="flat",
+            font=("Malgun Gothic", 10),
+            padx=12,
+            pady=6,
+            cursor="hand2",
+            command=lambda: self.cmd_queue.put(("toggle_pause", None)),
+        )
+        self.btn_pause.pack(side="left", padx=(0, 6))
+
+        btn_hide = tk.Button(
+            btn_row,
+            text="트레이로 숨기기",
+            bg="#1e2430",
+            fg="#cbd5e1",
+            activebackground="#2d3546",
+            activeforeground="#ffffff",
+            relief="flat",
+            font=("Malgun Gothic", 10),
+            padx=12,
+            pady=6,
+            cursor="hand2",
+            command=self.hide_to_tray,
+        )
+        btn_hide.pack(side="left")
+
+        self.var_landmarks = tk.BooleanVar(value=self.show_landmarks)
+        chk_lm = tk.Checkbutton(
+            btn_row,
+            text="랜드마크",
+            variable=self.var_landmarks,
+            bg=bg,
+            fg="#cbd5e1",
+            selectcolor=card,
+            activebackground=bg,
+            activeforeground="#ffffff",
+            font=("Malgun Gothic", 9),
+            command=self._on_toggle_landmarks,
+        )
+        chk_lm.pack(side="right", padx=(6, 0))
+
+        self.var_sound = tk.BooleanVar(value=self.sound_enabled)
+        chk_snd = tk.Checkbutton(
+            btn_row,
+            text="알림음",
+            variable=self.var_sound,
+            bg=bg,
+            fg="#cbd5e1",
+            selectcolor=card,
+            activebackground=bg,
+            activeforeground="#ffffff",
+            font=("Malgun Gothic", 9),
+            command=self._on_toggle_sound,
+        )
+        chk_snd.pack(side="right")
+
+        # Settings strip: sensitivity, buffer, camera selector
+        cfg_row = tk.Frame(outer, bg=card, highlightbackground=border, highlightthickness=1, padx=10, pady=7)
+        cfg_row.pack(fill="x")
+
+        tk.Label(cfg_row, text="민감도", bg=card, fg="#94a3b8", font=("Malgun Gothic", 9)).pack(side="left", padx=(0, 4))
+        self.sens_buttons = {}
+        for key, label in (("high", "높음"), ("medium", "보통"), ("low", "낮음")):
+            b = tk.Button(
+                cfg_row,
+                text=label,
+                relief="flat",
+                font=("Malgun Gothic", 9),
+                padx=8,
+                pady=2,
+                cursor="hand2",
+                command=lambda k=key: self.cmd_queue.put(("sensitivity", k)),
+            )
+            b.pack(side="left", padx=2)
+            self.sens_buttons[key] = b
+
+        tk.Label(cfg_row, text="  지연", bg=card, fg="#94a3b8", font=("Malgun Gothic", 9)).pack(side="left", padx=(8, 4))
+        self.buf_buttons = {}
+        for sec in (2.0, 3.0, 5.0):
+            b = tk.Button(
+                cfg_row,
+                text=f"{int(sec)}초",
+                relief="flat",
+                font=("Malgun Gothic", 9),
+                padx=7,
+                pady=2,
+                cursor="hand2",
+                command=lambda s=sec: self.cmd_queue.put(("buffer", s)),
+            )
+            b.pack(side="left", padx=2)
+            self.buf_buttons[sec] = b
+
+        style = ttk.Style()
+        try:
+            style.theme_use("clam")
+            style.configure(
+                "Dark.TCombobox",
+                fieldbackground="#0f1117",
+                background="#1e2430",
+                foreground="#e2e8f0",
+                bordercolor=border,
+                arrowcolor="#cbd5e1",
+            )
+        except Exception:
+            pass
+
+        cam_labels = [f"{c['index']}: {c['name']}" for c in self.cameras]
+        self.var_cam = tk.StringVar(value=cam_labels[0])
+        self.cam_combo = ttk.Combobox(
+            cfg_row,
+            textvariable=self.var_cam,
+            values=cam_labels,
+            state="readonly",
+            width=22,
+            style="Dark.TCombobox",
+        )
+        self.cam_combo.pack(side="right")
+        self.cam_combo.bind("<<ComboboxSelected>>", self._on_camera_selected)
+
+        self._refresh_option_styles()
+
+    def _refresh_option_styles(self):
+        for k, b in self.sens_buttons.items():
+            active = (k == self.sensitivity)
+            b.configure(
+                bg="#7c3aed" if active else "#1e2430",
+                fg="#ffffff" if active else "#94a3b8",
+            )
+        for s, b in self.buf_buttons.items():
+            active = (abs(s - self.buffer_sec) < 0.1)
+            b.configure(
+                bg="#7c3aed" if active else "#1e2430",
+                fg="#ffffff" if active else "#94a3b8",
+            )
+        self.btn_pause.configure(
+            text="모니터링 재개" if self.paused else "일시정지",
+            bg="#0284c7" if self.paused else "#1e2430",
+            fg="#ffffff" if self.paused else "#e2e8f0",
+        )
+        self.var_sound.set(self.sound_enabled)
+
+    def _on_toggle_landmarks(self):
+        with self.state_lock:
+            self.show_landmarks = bool(self.var_landmarks.get())
+
+    def _on_toggle_sound(self):
+        with self.state_lock:
+            self.sound_enabled = bool(self.var_sound.get())
+
+    def _on_camera_selected(self, _evt=None):
+        sel = self.var_cam.get()
+        try:
+            idx = int(sel.split(":", 1)[0].strip())
+        except Exception:
+            return
+        self.cmd_queue.put(("switch_camera", idx))
+
+    def show_window(self):
+        with self.state_lock:
+            self.window_visible = True
+        self.root.deiconify()
+        self.root.lift()
+        try:
+            self.root.focus_force()
+        except Exception:
+            pass
+
+    def hide_to_tray(self):
+        with self.state_lock:
+            self.window_visible = False
+        self.root.withdraw()
+        if not self._first_hide_notified:
+            self._first_hide_notified = True
+            self.toast_mgr.show(
+                "백그라운드 실행 중",
+                "우측 하단 트레이 아이콘에서 창을 다시 열거나 종료할 수 있습니다.",
+                is_warning=False,
+                duration_ms=3200,
+                play_sound=False,
+            )
+
+    @staticmethod
+    def _draw_preview_overlay(frame, ld, snap, show_landmarks: bool):
+        out = frame.copy()
+        h, w = out.shape[:2]
+        if show_landmarks and ld and ld.get("is_tracking_ok") and "points" in ld:
+            pts = ld["points"]
+            p_nose = (int(round(pts["nose"][0])), int(round(pts["nose"][1])))
+            p_le = (int(round(pts["left_ear"][0])), int(round(pts["left_ear"][1])))
+            p_re = (int(round(pts["right_ear"][0])), int(round(pts["right_ear"][1])))
+            p_fh = (int(round(pts["forehead"][0])), int(round(pts["forehead"][1])))
+            p_ch = (int(round(pts["chin"][0])), int(round(pts["chin"][1])))
+
+            cv2.line(out, p_le, p_re, (0, 230, 255), 2)
+            cv2.line(out, p_fh, p_ch, (0, 230, 255), 2)
+            for p in (p_le, p_re, p_fh, p_ch):
+                cv2.circle(out, p, 3, (255, 255, 255), -1)
+            cv2.circle(out, p_nose, 4, (60, 60, 245), -1)
+
+        border_bgr = snap.get("border_bgr", (180, 180, 180))
+        if border_bgr != (180, 180, 180):
+            cv2.rectangle(out, (0, 0), (w - 1, h - 1), border_bgr, 6)
+
+        st = snap.get("overall_state")
+        if st in ("READY", "CALIBRATING"):
+            rem = snap.get("calib_remaining", 0.0)
+            txt = f"READY {rem:.1f}s" if st == "READY" else f"CALIBRATING {rem:.1f}s"
+            cv2.putText(out, txt, (18, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (0, 240, 255), 2, cv2.LINE_AA)
+        return out
+
+    def _handle_alert_logic(self, snap, now: float):
+        confirmed = snap.get("confirmed_issues") or []
+        if confirmed:
+            self._normal_since = None
+            should_alert = (self._last_alert_time <= 0.0) or ((now - self._last_alert_time) >= self.ALERT_COOLDOWN_SEC)
+            if should_alert:
+                self._last_alert_time = now
+                names = []
+                if "TURTLE_NECK" in confirmed:
+                    names.append("거북목")
+                if "TRUNK_FLEXION" in confirmed:
+                    names.append("허리 굽힘")
+                joined = " · ".join(names)
+                neck_v = snap.get("neck_diff")
+                trunk_v = snap.get("trunk_diff")
+                detail = []
+                if "TURTLE_NECK" in confirmed and neck_v is not None:
+                    detail.append(f"거북목 {neck_v:+.1f}%")
+                if "TRUNK_FLEXION" in confirmed and trunk_v is not None:
+                    detail.append(f"허리굽힘 {trunk_v:+.1f}%")
+                msg = f"{joined} 자세가 감지되었습니다. ({', '.join(detail)})" if detail else f"{joined} 자세를 바로잡아 주세요."
+                self.cmd_queue.put(("toast", ("자세 교정 알림", msg, True)))
+        else:
+            if self._normal_since is None:
+                self._normal_since = now
+            elif (now - self._normal_since) >= self.ALERT_RECOVERY_SEC:
+                self._last_alert_time = 0.0
+
+    def _vision_loop(self):
+        cap = None
+        opened_cam_idx = None
+        last_infer = 0.0
+        fail_count = 0
+
+        try:
+            while not self._stop_event.is_set():
+                with self.state_lock:
+                    paused = self.paused
+                    win_vis = self.window_visible
+                    target_cam = self.camera_index
+                    show_lm = self.show_landmarks
+
+                if paused:
+                    if cap is not None:
+                        cap.release()
+                        cap = None
+                        opened_cam_idx = None
+                        self.tracker.reset_filter()
+                    with self.state_lock:
+                        self._latest_rgb = None
+                        self._latest_snapshot = {
+                            "overall_state": "PAUSED",
+                            "confirmed_issues": [],
+                            "warning_issues": [],
+                            "neck_diff": None,
+                            "trunk_diff": None,
+                            "calib_remaining": 0.0,
+                            "calib_motion_std": 0.0,
+                            "calib_fail_reason": None,
+                        }
+                    time.sleep(0.15)
+                    continue
+
+                if cap is None or opened_cam_idx != target_cam:
+                    if cap is not None:
+                        cap.release()
+                        cap = None
+                    cap = open_personal_camera(target_cam, self.CAM_W, self.CAM_H, 15)
+                    opened_cam_idx = target_cam
+                    self.tracker.reset_filter()
+                    last_infer = 0.0
+                    fail_count = 0
+                    if cap is None:
+                        time.sleep(0.8)
+                        continue
+
+                # Grab frame without heavy MJPG decode when idling between background intervals
+                ok_grab = cap.grab()
+                now = time.perf_counter()
+                target_interval = 1.0 / (self.PREVIEW_FPS if win_vis else self.BG_FPS)
+                if (now - last_infer) < target_interval:
+                    time.sleep(0.015 if win_vis else 0.03)
+                    continue
+
+                if not ok_grab:
+                    fail_count += 1
+                    if fail_count >= 30:
+                        cap.release()
+                        cap = None
+                        fail_count = 0
+                    time.sleep(0.03)
+                    continue
+
+                ok_ret, raw_frame = cap.retrieve()
+                if not ok_ret or raw_frame is None:
+                    fail_count += 1
+                    time.sleep(0.02)
+                    continue
+
+                fail_count = 0
+                last_infer = now
+                frame = cv2.flip(raw_frame, 1)
+                ld = self.tracker.process(frame)
+                snap = self.analyzer.evaluate(ld, curr_time=time.time())
+                self._handle_alert_logic(snap, now)
+
+                rgb_img = None
+                if win_vis:
+                    vis_bgr = self._draw_preview_overlay(frame, ld, snap, show_lm)
+                    rgb_img = cv2.cvtColor(vis_bgr, cv2.COLOR_BGR2RGB)
+
+                with self.state_lock:
+                    self._latest_snapshot = snap
+                    self._latest_rgb = rgb_img
+        finally:
+            if cap is not None:
+                cap.release()
+            self.tracker.close()
+
+    def _process_commands(self):
+        while True:
+            try:
+                cmd, payload = self.cmd_queue.get_nowait()
+            except queue.Empty:
+                break
+
+            if cmd == "toggle_window":
+                with self.state_lock:
+                    currently_vis = self.window_visible
+                if currently_vis:
+                    self.hide_to_tray()
+                else:
+                    self.show_window()
+            elif cmd == "calibrate":
+                with self.state_lock:
+                    if self.paused:
+                        self.paused = False
+                self._refresh_option_styles()
+                self._last_calib_fail_shown = None
+                self.analyzer.request_calibration()
+            elif cmd == "toggle_pause":
+                with self.state_lock:
+                    self.paused = not self.paused
+                    is_p = self.paused
+                self._refresh_option_styles()
+                if is_p:
+                    self._last_alert_time = 0.0
+                    self.tray.update_tooltip("AlignCare Personal - 일시정지")
+                else:
+                    self.tray.update_tooltip("AlignCare Personal - 자세 알림 실행 중")
+            elif cmd == "sensitivity":
+                with self.state_lock:
+                    self.sensitivity = str(payload)
+                self.analyzer.set_sensitivity(self.sensitivity)
+                self._refresh_option_styles()
+            elif cmd == "buffer":
+                with self.state_lock:
+                    self.buffer_sec = float(payload)
+                self.analyzer.set_buffer_duration(self.buffer_sec)
+                self._refresh_option_styles()
+            elif cmd == "toggle_sound":
+                with self.state_lock:
+                    self.sound_enabled = not self.sound_enabled
+                self._refresh_option_styles()
+            elif cmd == "switch_camera":
+                with self.state_lock:
+                    self.camera_index = int(payload)
+                self.analyzer.reset_calibration()
+            elif cmd == "toast":
+                title, msg, is_warn = payload
+                with self.state_lock:
+                    snd = self.sound_enabled
+                self.toast_mgr.show(title, msg, is_warning=is_warn, duration_ms=4500, play_sound=bool(is_warn and snd))
+            elif cmd == "exit":
+                self._shutdown()
+                return
+
+    def _poll_loop(self):
+        self._process_commands()
+        if self._stop_event.is_set():
+            return
+
+        with self.state_lock:
+            win_vis = self.window_visible
+            paused = self.paused
+            snap = dict(self._latest_snapshot)
+            rgb = self._latest_rgb
+            self._latest_rgb = None
+
+        fail_reason = snap.get("calib_fail_reason")
+        if fail_reason and fail_reason != self._last_calib_fail_shown:
+            self._last_calib_fail_shown = fail_reason
+            self.toast_mgr.show("영점 설정 실패", fail_reason, is_warning=True, duration_ms=4000, play_sound=False)
+
+        if win_vis:
+            st = snap.get("overall_state", "IDLE")
+            label_txt, badge_bg = self.STATE_LABELS.get(st, ("대기", "#475569"))
+            if st == "READY":
+                label_txt = f"준비 중 ({snap.get('calib_remaining', 0.0):.1f}s)"
+            elif st == "CALIBRATING":
+                label_txt = f"영점 측정 ({snap.get('calib_remaining', 0.0):.1f}s)"
+            self.status_badge.configure(text=label_txt, bg=badge_bg)
+
+            nd = snap.get("neck_diff")
+            td = snap.get("trunk_diff")
+            nd_s = f"{nd:+.1f}%" if nd is not None else "--.-%"
+            td_s = f"{td:+.1f}%" if td is not None else "--.-%"
+            self.metric_label.configure(text=f"거북목: {nd_s}   |   허리굽힘: {td_s}")
+
+            if paused:
+                self._photo_ref = None
+                self.preview_label.configure(image="", text="모니터링 일시정지됨 (카메라 OFF)")
+            elif rgb is not None:
+                img = Image.fromarray(rgb)
+                self._photo_ref = ImageTk.PhotoImage(image=img)
+                self.preview_label.configure(image=self._photo_ref, text="")
+
+        delay_ms = 80 if win_vis else 250
+        self.root.after(delay_ms, self._poll_loop)
+
+    def _shutdown(self):
+        self._stop_event.set()
+        try:
+            self.toast_mgr.dismiss()
+        except Exception:
+            pass
+        try:
+            self.tray.stop()
+        except Exception:
+            pass
+        try:
+            self.root.quit()
+            self.root.destroy()
+        except Exception:
+            pass
+
+    def run(self):
+        self.root.mainloop()
+
+
+def acquire_single_instance_mutex():
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        handle = k32.CreateMutexW(None, False, "Local\\AlignCarePersonalAppMutex")
+        if k32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            return None
+        return handle
+    except Exception:
+        return True
+
+
+def main():
+    mutex = acquire_single_instance_mutex()
+    if mutex is None:
+        sys.exit(0)
+    app = PersonalPostureApp()
+    app.run()
+
+
+if __name__ == "__main__":
+    main()
