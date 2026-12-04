@@ -437,6 +437,7 @@ class PersonalPostureApp:
         self._last_calib_fail_shown = None
         self._prev_overall_state = "IDLE"
         self._photo_ref = None
+        self._close_dialog = None
 
         self.tracker = FacePostureTracker()
         self.analyzer = PersonalPostureAnalyzer(sensitivity=self.sensitivity, buffer_duration=self.buffer_sec)
@@ -444,7 +445,7 @@ class PersonalPostureApp:
         self.tray = Win32SystemTray(self.cmd_queue, self._get_tray_state)
 
         self._build_ui()
-        self.root.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close_requested)
 
         self._worker = threading.Thread(target=self._vision_loop, name="aligncare-vision", daemon=True)
         self._worker.start()
@@ -1031,8 +1032,147 @@ class PersonalPostureApp:
         delay_ms = 80 if win_vis else 250
         self.root.after(delay_ms, self._poll_loop)
 
+    def _dismiss_close_dialog(self):
+        dlg = self._close_dialog
+        self._close_dialog = None
+        if dlg is not None:
+            try:
+                dlg.grab_release()
+            except Exception:
+                pass
+            try:
+                dlg.destroy()
+            except Exception:
+                pass
+
+    def _on_close_requested(self):
+        if self._close_dialog is not None:
+            try:
+                if self._close_dialog.winfo_exists():
+                    self._close_dialog.lift()
+                    self._close_dialog.focus_force()
+                    return
+            except Exception:
+                self._close_dialog = None
+
+        bg = "#0f1117"
+        card = "#161a23"
+        border = "#272d3b"
+
+        dlg = tk.Toplevel(self.root)
+        self._close_dialog = dlg
+        dlg.title("AlignCare Personal")
+        dlg.configure(bg=border)
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+
+        ico = resolve_icon_path()
+        if ico:
+            try:
+                dlg.iconbitmap(ico)
+            except Exception:
+                pass
+
+        inner = tk.Frame(dlg, bg=bg, padx=18, pady=14)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+
+        tk.Label(
+            inner,
+            text="창을 닫으면 어떻게 할까요?",
+            bg=bg,
+            fg="#f8fafc",
+            font=("Malgun Gothic", 11, "bold"),
+            anchor="w",
+        ).pack(fill="x")
+
+        tk.Label(
+            inner,
+            text="트레이로 숨기면 백그라운드에서 자세 알림을 계속 받습니다.",
+            bg=bg,
+            fg="#94a3b8",
+            font=("Malgun Gothic", 9),
+            anchor="w",
+        ).pack(fill="x", pady=(4, 14))
+
+        btn_row = tk.Frame(inner, bg=bg)
+        btn_row.pack(fill="x")
+
+        def _choose_hide():
+            self._dismiss_close_dialog()
+            self.hide_to_tray()
+
+        def _choose_exit():
+            self._dismiss_close_dialog()
+            self._shutdown()
+
+        def _choose_cancel(_evt=None):
+            self._dismiss_close_dialog()
+
+        tk.Button(
+            btn_row,
+            text="트레이로 숨기기",
+            bg="#7c3aed",
+            fg="#ffffff",
+            activebackground="#6d28d9",
+            activeforeground="#ffffff",
+            relief="flat",
+            font=("Malgun Gothic", 9, "bold"),
+            padx=12,
+            pady=6,
+            cursor="hand2",
+            command=_choose_hide,
+        ).pack(side="left", padx=(0, 6))
+
+        tk.Button(
+            btn_row,
+            text="완전 종료",
+            bg="#e11d48",
+            fg="#ffffff",
+            activebackground="#be123c",
+            activeforeground="#ffffff",
+            relief="flat",
+            font=("Malgun Gothic", 9, "bold"),
+            padx=12,
+            pady=6,
+            cursor="hand2",
+            command=_choose_exit,
+        ).pack(side="left", padx=(0, 6))
+
+        tk.Button(
+            btn_row,
+            text="취소",
+            bg=card,
+            fg="#cbd5e1",
+            activebackground="#272d3b",
+            activeforeground="#ffffff",
+            relief="flat",
+            font=("Malgun Gothic", 9),
+            padx=12,
+            pady=6,
+            cursor="hand2",
+            command=_choose_cancel,
+        ).pack(side="right")
+
+        dlg.protocol("WM_DELETE_WINDOW", _choose_cancel)
+        dlg.bind("<Escape>", _choose_cancel)
+
+        dlg.update_idletasks()
+        self.root.update_idletasks()
+        dw = dlg.winfo_reqwidth()
+        dh = dlg.winfo_reqheight()
+        rx = self.root.winfo_rootx()
+        ry = self.root.winfo_rooty()
+        rw = self.root.winfo_width()
+        rh = self.root.winfo_height()
+        x = rx + max(0, (rw - dw) // 2)
+        y = ry + max(0, (rh - dh) // 2)
+        dlg.geometry(f"+{x}+{y}")
+        dlg.grab_set()
+        dlg.focus_force()
+
     def _shutdown(self):
         self._stop_event.set()
+        self._dismiss_close_dialog()
         try:
             self.toast_mgr.dismiss()
         except Exception:
