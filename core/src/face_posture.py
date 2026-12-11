@@ -67,17 +67,17 @@ class FacePostureTracker:
     - ONNXRuntime/PoseLandmarker 없이 최소 CPU·RAM 점유율 유지.
     """
 
-    FLIP_MISS_DELAY_SEC = 1.0
-    FLIP_PROBE_INTERVAL_SEC = 0.6
-    FLIP_CONFIRM_HITS = 2
+    FLIP_MISS_DELAY_SEC = 0.8
+    FLIP_PROBE_INTERVAL_SEC = 0.8
+    ORIENTATION_COOLDOWN_SEC = 4.0
 
     def __init__(self):
         self._lock = threading.RLock()
         self.face_mesh = mp.solutions.face_mesh.FaceMesh(
             max_num_faces=1,
             refine_landmarks=False,
-            min_detection_confidence=0.5,
-            min_tracking_confidence=0.5,
+            min_detection_confidence=0.45,
+            min_tracking_confidence=0.45,
         )
         self.landmark_filter = LandmarkFilter(
             method="ONE_EURO",
@@ -86,21 +86,40 @@ class FacePostureTracker:
             d_cutoff=1.0,
         )
         self.is_upside_down = False
+        self.manual_flip_locked = False
         self._miss_since = None
         self._last_probe_time = 0.0
-        self._probe_hits = 0
+        self._last_flip_time = -999.0
 
     def reset_filter(self):
         with self._lock:
             self.landmark_filter.reset()
 
+    def set_upside_down(self, enabled: bool, lock: bool = True):
+        with self._lock:
+            self.is_upside_down = bool(enabled)
+            self.manual_flip_locked = bool(lock)
+            self._miss_since = None
+            self._last_probe_time = 0.0
+            self.landmark_filter.reset()
+
     def reset_orientation(self):
         with self._lock:
             self.is_upside_down = False
+            self.manual_flip_locked = False
             self._miss_since = None
             self._last_probe_time = 0.0
-            self._probe_hits = 0
+            self._last_flip_time = -999.0
             self.landmark_filter.reset()
+
+    @staticmethod
+    def _is_valid_upright_face(fl) -> bool:
+        return (
+            fl is not None
+            and fl[10].y < fl[1].y < fl[152].y
+            and (fl[152].y - fl[10].y) >= 0.10
+            and abs(fl[454].x - fl[234].x) >= 0.06
+        )
 
     def _build_tracking_output(self, fl, w: int, h: int, ts: float, orientation_changed: bool = False):
         raw_pts = {
@@ -185,9 +204,8 @@ class FacePostureTracker:
             results = self.face_mesh.process(rgb)
 
             fl = results.multi_face_landmarks[0].landmark if (results and results.multi_face_landmarks) else None
-            if fl is not None and fl[10].y < fl[152].y:
+            if self._is_valid_upright_face(fl):
                 self._miss_since = None
-                self._probe_hits = 0
                 return self._build_tracking_output(fl, w, h, curr_t, orientation_changed=False)
 
             self.landmark_filter.reset()
@@ -195,8 +213,10 @@ class FacePostureTracker:
                 self._miss_since = curr_t
 
             if (
-                (curr_t - self._miss_since) >= self.FLIP_MISS_DELAY_SEC
+                not self.manual_flip_locked
+                and (curr_t - self._miss_since) >= self.FLIP_MISS_DELAY_SEC
                 and (curr_t - self._last_probe_time) >= self.FLIP_PROBE_INTERVAL_SEC
+                and (curr_t - self._last_flip_time) >= self.ORIENTATION_COOLDOWN_SEC
             ):
                 self._last_probe_time = curr_t
                 alt_rgb = cv2.rotate(rgb, cv2.ROTATE_180)
@@ -206,18 +226,14 @@ class FacePostureTracker:
                     if (alt_res and alt_res.multi_face_landmarks)
                     else None
                 )
-                if alt_fl is not None and alt_fl[10].y < alt_fl[152].y:
-                    self._probe_hits += 1
-                    if self._probe_hits >= self.FLIP_CONFIRM_HITS:
-                        self.is_upside_down = not self.is_upside_down
-                        self._miss_since = None
-                        self._probe_hits = 0
-                        self.landmark_filter.reset()
-                        return self._build_tracking_output(
-                            alt_fl, w, h, curr_t, orientation_changed=True
-                        )
-                else:
-                    self._probe_hits = 0
+                if self._is_valid_upright_face(alt_fl):
+                    self.is_upside_down = not self.is_upside_down
+                    self._last_flip_time = curr_t
+                    self._miss_since = None
+                    self.landmark_filter.reset()
+                    return self._build_tracking_output(
+                        alt_fl, w, h, curr_t, orientation_changed=True
+                    )
 
             return {
                 "is_tracking_ok": False,

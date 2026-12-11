@@ -442,6 +442,7 @@ class PersonalPostureApp:
             "calib_motion_std": 0.0,
             "calib_fail_reason": None,
             "low_angle_factor": 0.0,
+            "is_upside_down": False,
         }
         self._last_alert_time = 0.0
         self._normal_since = None
@@ -534,13 +535,29 @@ class PersonalPostureApp:
             activebackground="#6d28d9",
             activeforeground="#ffffff",
             relief="flat",
-            font=("Malgun Gothic", 10, "bold"),
-            padx=14,
+            font=("Malgun Gothic", 9, "bold"),
+            padx=11,
             pady=6,
             cursor="hand2",
             command=lambda: self.cmd_queue.put(("calibrate", None)),
         )
-        self.btn_calib.pack(side="left", padx=(0, 6))
+        self.btn_calib.pack(side="left", padx=(0, 5))
+
+        self.btn_reset_calib = tk.Button(
+            btn_row,
+            text="영점 초기화",
+            bg="#1e2430",
+            fg="#e2e8f0",
+            activebackground="#2d3546",
+            activeforeground="#ffffff",
+            relief="flat",
+            font=("Malgun Gothic", 9),
+            padx=9,
+            pady=6,
+            cursor="hand2",
+            command=lambda: self.cmd_queue.put(("reset_calibration", None)),
+        )
+        self.btn_reset_calib.pack(side="left", padx=(0, 5))
 
         self.btn_pause = tk.Button(
             btn_row,
@@ -550,24 +567,24 @@ class PersonalPostureApp:
             activebackground="#2d3546",
             activeforeground="#ffffff",
             relief="flat",
-            font=("Malgun Gothic", 10),
-            padx=12,
+            font=("Malgun Gothic", 9),
+            padx=9,
             pady=6,
             cursor="hand2",
             command=lambda: self.cmd_queue.put(("toggle_pause", None)),
         )
-        self.btn_pause.pack(side="left", padx=(0, 6))
+        self.btn_pause.pack(side="left", padx=(0, 5))
 
         btn_hide = tk.Button(
             btn_row,
-            text="트레이로 숨기기",
+            text="트레이 숨김",
             bg="#1e2430",
             fg="#cbd5e1",
             activebackground="#2d3546",
             activeforeground="#ffffff",
             relief="flat",
-            font=("Malgun Gothic", 10),
-            padx=12,
+            font=("Malgun Gothic", 9),
+            padx=9,
             pady=6,
             cursor="hand2",
             command=self.hide_to_tray,
@@ -587,7 +604,7 @@ class PersonalPostureApp:
             font=("Malgun Gothic", 9),
             command=self._on_toggle_landmarks,
         )
-        chk_lm.pack(side="right", padx=(6, 0))
+        chk_lm.pack(side="right", padx=(4, 0))
 
         self.var_sound = tk.BooleanVar(value=self.sound_enabled)
         chk_snd = tk.Checkbutton(
@@ -602,7 +619,22 @@ class PersonalPostureApp:
             font=("Malgun Gothic", 9),
             command=self._on_toggle_sound,
         )
-        chk_snd.pack(side="right")
+        chk_snd.pack(side="right", padx=(4, 0))
+
+        self.var_upside_down = tk.BooleanVar(value=False)
+        chk_flip = tk.Checkbutton(
+            btn_row,
+            text="상하 반전",
+            variable=self.var_upside_down,
+            bg=bg,
+            fg="#cbd5e1",
+            selectcolor=card,
+            activebackground=bg,
+            activeforeground="#ffffff",
+            font=("Malgun Gothic", 9),
+            command=self._on_toggle_upside_down,
+        )
+        chk_flip.pack(side="right")
 
         # Settings strip: sensitivity, buffer, camera selector
         cfg_row = tk.Frame(outer, bg=card, highlightbackground=border, highlightthickness=1, padx=10, pady=7)
@@ -710,6 +742,9 @@ class PersonalPostureApp:
     def _on_toggle_sound(self):
         with self.state_lock:
             self.sound_enabled = bool(self.var_sound.get())
+
+    def _on_toggle_upside_down(self):
+        self.cmd_queue.put(("set_upside_down", bool(self.var_upside_down.get())))
 
     def _on_camera_selected(self, _evt=None):
         sel = self.var_cam.get()
@@ -850,6 +885,7 @@ class PersonalPostureApp:
                             "calib_motion_std": 0.0,
                             "calib_fail_reason": None,
                             "low_angle_factor": 0.0,
+                            "is_upside_down": self.tracker.is_upside_down,
                         }
                     time.sleep(0.15)
                     continue
@@ -918,6 +954,7 @@ class PersonalPostureApp:
                     else:
                         self.cmd_queue.put(("toast", ("카메라 방향 복귀", "정상 방향 카메라를 감지해 화면 회전을 해제했습니다.", False)))
                 snap = self.analyzer.evaluate(ld, curr_time=time.time())
+                snap["is_upside_down"] = bool(ld.get("is_upside_down", False))
                 self._handle_alert_logic(snap, now)
 
                 ppm_bytes = None
@@ -960,6 +997,27 @@ class PersonalPostureApp:
                 self._refresh_option_styles()
                 self._last_calib_fail_shown = None
                 self.analyzer.request_calibration()
+            elif cmd == "reset_calibration":
+                self.analyzer.reset_calibration()
+                self._last_alert_time = 0.0
+                self._normal_since = None
+                self._last_calib_fail_shown = None
+                self.toast_mgr.show(
+                    "영점 초기화",
+                    "자세 기준값이 초기화되었습니다.",
+                    is_warning=False,
+                    duration_ms=2600,
+                    play_sound=False,
+                )
+            elif cmd == "set_upside_down":
+                enabled = bool(payload)
+                self.tracker.set_upside_down(enabled, lock=True)
+                with self.analyzer._lock:
+                    had_calib = self.analyzer.calib_state == "DONE"
+                if had_calib:
+                    self.analyzer.reset_calibration()
+                self._last_alert_time = 0.0
+                self._normal_since = None
             elif cmd == "toggle_pause":
                 with self.state_lock:
                     self.paused = not self.paused
@@ -1035,6 +1093,10 @@ class PersonalPostureApp:
         self._prev_overall_state = st
 
         if win_vis:
+            is_flipped = bool(snap.get("is_upside_down", False))
+            if bool(self.var_upside_down.get()) != is_flipped:
+                self.var_upside_down.set(is_flipped)
+
             label_txt, badge_bg = self.STATE_LABELS.get(st, ("대기", "#475569"))
             if st == "READY":
                 label_txt = f"준비 중 ({snap.get('calib_remaining', 0.0):.1f}s)"

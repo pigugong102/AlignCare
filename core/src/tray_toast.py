@@ -318,6 +318,7 @@ class Win32SystemTray:
     ID_TOGGLE_WIN = 1001
     ID_CALIBRATE = 1002
     ID_TOGGLE_PAUSE = 1003
+    ID_RESET_CALIB = 1004
     ID_SENS_HIGH = 1011
     ID_SENS_MED = 1012
     ID_SENS_LOW = 1013
@@ -411,6 +412,7 @@ class Win32SystemTray:
         try:
             u32.AppendMenuW(hmenu, self.MF_STRING, self.ID_TOGGLE_WIN, "창 숨기기" if win_vis else "창 열기")
             u32.AppendMenuW(hmenu, self.MF_STRING, self.ID_CALIBRATE, "영점 설정 (3초)")
+            u32.AppendMenuW(hmenu, self.MF_STRING, self.ID_RESET_CALIB, "영점 초기화")
             u32.AppendMenuW(hmenu, self.MF_STRING, self.ID_TOGGLE_PAUSE, "모니터링 재개" if paused else "모니터링 일시정지")
             u32.AppendMenuW(hmenu, self.MF_SEPARATOR, 0, None)
             u32.AppendMenuW(hmenu, self.MF_STRING | (self.MF_CHECKED if sens == "high" else 0), self.ID_SENS_HIGH, "민감도: 높음")
@@ -437,6 +439,8 @@ class Win32SystemTray:
                 self.command_queue.put(("toggle_window", None))
             elif cmd == self.ID_CALIBRATE:
                 self.command_queue.put(("calibrate", None))
+            elif cmd == self.ID_RESET_CALIB:
+                self.command_queue.put(("reset_calibration", None))
             elif cmd == self.ID_TOGGLE_PAUSE:
                 self.command_queue.put(("toggle_pause", None))
             elif cmd == self.ID_SENS_HIGH:
