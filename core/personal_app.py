@@ -847,7 +847,7 @@ class PersonalPostureApp:
                         cap = None
                     cap = open_personal_camera(target_cam, self.CAM_W, self.CAM_H, 15)
                     opened_cam_idx = target_cam
-                    self.tracker.reset_filter()
+                    self.tracker.reset_orientation()
                     last_infer = 0.0
                     fail_count = 0
                     if cap is None:
@@ -895,12 +895,22 @@ class PersonalPostureApp:
                 fail_count = 0
                 last_infer = now
                 ld = self.tracker.process(raw_frame)
+                if ld.get("orientation_changed"):
+                    with self.analyzer._lock:
+                        had_calib = self.analyzer.calib_state == "DONE"
+                    if had_calib:
+                        self.analyzer.reset_calibration()
+                    if ld.get("is_upside_down"):
+                        self.cmd_queue.put(("toast", ("카메라 자동 회전", "뒤집힌 카메라를 감지해 화면을 180° 자동 보정했습니다.", False)))
+                    else:
+                        self.cmd_queue.put(("toast", ("카메라 방향 복귀", "정상 방향 카메라를 감지해 화면 회전을 해제했습니다.", False)))
                 snap = self.analyzer.evaluate(ld, curr_time=time.time())
                 self._handle_alert_logic(snap, now)
 
                 ppm_bytes = None
                 if win_vis:
-                    flipped = cv2.flip(raw_frame, 1)
+                    flip_code = 0 if ld.get("is_upside_down") else 1
+                    flipped = cv2.flip(raw_frame, flip_code)
                     vis_bgr = self._draw_preview_overlay(flipped, ld, snap, show_lm, mirror_x=True)
                     vis_rgb = cv2.cvtColor(vis_bgr, cv2.COLOR_BGR2RGB)
                     vh, vw = vis_rgb.shape[:2]
@@ -962,6 +972,7 @@ class PersonalPostureApp:
             elif cmd == "switch_camera":
                 with self.state_lock:
                     self.camera_index = int(payload)
+                self.tracker.reset_orientation()
                 self.analyzer.reset_calibration()
             elif cmd == "toast":
                 title, msg, is_warn = payload

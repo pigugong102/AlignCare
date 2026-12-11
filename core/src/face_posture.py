@@ -67,6 +67,10 @@ class FacePostureTracker:
     - ONNXRuntime/PoseLandmarker 없이 최소 CPU·RAM 점유율 유지.
     """
 
+    FLIP_MISS_DELAY_SEC = 1.0
+    FLIP_PROBE_INTERVAL_SEC = 0.6
+    FLIP_CONFIRM_HITS = 2
+
     def __init__(self):
         self._lock = threading.RLock()
         self.face_mesh = mp.solutions.face_mesh.FaceMesh(
@@ -81,44 +85,35 @@ class FacePostureTracker:
             beta=0.05,
             d_cutoff=1.0,
         )
+        self.is_upside_down = False
+        self._miss_since = None
+        self._last_probe_time = 0.0
+        self._probe_hits = 0
 
     def reset_filter(self):
         with self._lock:
             self.landmark_filter.reset()
 
-    def process(self, bgr_frame):
-        if bgr_frame is None:
-            return {"is_tracking_ok": False}
-
-        h, w = bgr_frame.shape[:2]
-        if w <= 0 or h <= 0:
-            return {"is_tracking_ok": False}
-
-        if w > 320:
-            infer_h = max(180, int(round(h * 320.0 / w)))
-            infer_bgr = cv2.resize(bgr_frame, (320, infer_h), interpolation=cv2.INTER_NEAREST)
-        else:
-            infer_bgr = bgr_frame
-        rgb = cv2.cvtColor(infer_bgr, cv2.COLOR_BGR2RGB)
+    def reset_orientation(self):
         with self._lock:
-            results = self.face_mesh.process(rgb)
-            if not results or not results.multi_face_landmarks:
-                self.landmark_filter.reset()
-                return {"is_tracking_ok": False}
+            self.is_upside_down = False
+            self._miss_since = None
+            self._last_probe_time = 0.0
+            self._probe_hits = 0
+            self.landmark_filter.reset()
 
-            fl = results.multi_face_landmarks[0].landmark
-            ts = time.monotonic()
-            raw_pts = {
-                "nose": (fl[1].x * w, fl[1].y * h),
-                "left_ear": (fl[234].x * w, fl[234].y * h),
-                "right_ear": (fl[454].x * w, fl[454].y * h),
-                "forehead": (fl[10].x * w, fl[10].y * h),
-                "chin": (fl[152].x * w, fl[152].y * h),
-            }
-            pts = self.landmark_filter.filter_dict(raw_pts, timestamp=ts)
-            forehead_z = fl[10].z * w
-            chin_z = fl[152].z * w
-            dz_fc_smooth = self.landmark_filter.filter_point("dz_fc", forehead_z - chin_z, timestamp=ts)
+    def _build_tracking_output(self, fl, w: int, h: int, ts: float, orientation_changed: bool = False):
+        raw_pts = {
+            "nose": (fl[1].x * w, fl[1].y * h),
+            "left_ear": (fl[234].x * w, fl[234].y * h),
+            "right_ear": (fl[454].x * w, fl[454].y * h),
+            "forehead": (fl[10].x * w, fl[10].y * h),
+            "chin": (fl[152].x * w, fl[152].y * h),
+        }
+        pts = self.landmark_filter.filter_dict(raw_pts, timestamp=ts)
+        forehead_z = fl[10].z * w
+        chin_z = fl[152].z * w
+        dz_fc_smooth = self.landmark_filter.filter_point("dz_fc", forehead_z - chin_z, timestamp=ts)
 
         nose = pts["nose"]
         left_ear = pts["left_ear"]
@@ -146,6 +141,8 @@ class FacePostureTracker:
         return {
             "is_tracking_ok": True,
             "is_out_of_bounds": is_out_of_bounds,
+            "is_upside_down": self.is_upside_down,
+            "orientation_changed": bool(orientation_changed),
             "points": {
                 "nose": nose,
                 "left_ear": left_ear,
@@ -165,6 +162,68 @@ class FacePostureTracker:
                 "face_pitch_deg": float(face_pitch_deg),
             },
         }
+
+    def process(self, bgr_frame, now=None):
+        if bgr_frame is None:
+            return {"is_tracking_ok": False, "is_upside_down": self.is_upside_down, "orientation_changed": False}
+
+        h, w = bgr_frame.shape[:2]
+        if w <= 0 or h <= 0:
+            return {"is_tracking_ok": False, "is_upside_down": self.is_upside_down, "orientation_changed": False}
+
+        if w > 320:
+            infer_h = max(180, int(round(h * 320.0 / w)))
+            infer_bgr = cv2.resize(bgr_frame, (320, infer_h), interpolation=cv2.INTER_NEAREST)
+        else:
+            infer_bgr = bgr_frame
+
+        curr_t = time.monotonic() if now is None else float(now)
+        with self._lock:
+            if self.is_upside_down:
+                infer_bgr = cv2.rotate(infer_bgr, cv2.ROTATE_180)
+            rgb = cv2.cvtColor(infer_bgr, cv2.COLOR_BGR2RGB)
+            results = self.face_mesh.process(rgb)
+
+            fl = results.multi_face_landmarks[0].landmark if (results and results.multi_face_landmarks) else None
+            if fl is not None and fl[10].y < fl[152].y:
+                self._miss_since = None
+                self._probe_hits = 0
+                return self._build_tracking_output(fl, w, h, curr_t, orientation_changed=False)
+
+            self.landmark_filter.reset()
+            if self._miss_since is None:
+                self._miss_since = curr_t
+
+            if (
+                (curr_t - self._miss_since) >= self.FLIP_MISS_DELAY_SEC
+                and (curr_t - self._last_probe_time) >= self.FLIP_PROBE_INTERVAL_SEC
+            ):
+                self._last_probe_time = curr_t
+                alt_rgb = cv2.rotate(rgb, cv2.ROTATE_180)
+                alt_res = self.face_mesh.process(alt_rgb)
+                alt_fl = (
+                    alt_res.multi_face_landmarks[0].landmark
+                    if (alt_res and alt_res.multi_face_landmarks)
+                    else None
+                )
+                if alt_fl is not None and alt_fl[10].y < alt_fl[152].y:
+                    self._probe_hits += 1
+                    if self._probe_hits >= self.FLIP_CONFIRM_HITS:
+                        self.is_upside_down = not self.is_upside_down
+                        self._miss_since = None
+                        self._probe_hits = 0
+                        self.landmark_filter.reset()
+                        return self._build_tracking_output(
+                            alt_fl, w, h, curr_t, orientation_changed=True
+                        )
+                else:
+                    self._probe_hits = 0
+
+            return {
+                "is_tracking_ok": False,
+                "is_upside_down": self.is_upside_down,
+                "orientation_changed": False,
+            }
 
     def close(self):
         with self._lock:
