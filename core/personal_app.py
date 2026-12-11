@@ -206,6 +206,19 @@ from src.tray_toast import (
 )
 
 
+def _set_below_normal_priority():
+    try:
+        if sys.platform.startswith("win"):
+            from ctypes import wintypes
+            k32 = ctypes.windll.kernel32
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            k32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            k32.SetPriorityClass.restype = wintypes.BOOL
+            k32.SetPriorityClass(k32.GetCurrentProcess(), 0x00004000)  # BELOW_NORMAL_PRIORITY_CLASS
+    except Exception:
+        pass
+
+
 def _trim_working_set():
     try:
         gc.collect()
@@ -388,7 +401,8 @@ def open_personal_camera(cam_index: int, width: int = 640, height: int = 360, fp
 class PersonalPostureApp:
     CAM_W = 640
     CAM_H = 360
-    PREVIEW_FPS = 12.0
+    PREVIEW_FPS = 10.0
+    UNFOCUSED_PREVIEW_FPS = 3.0
     BG_FPS = 6.0
     ALERT_COOLDOWN_SEC = 20.0
     ALERT_RECOVERY_SEC = 1.5
@@ -422,6 +436,8 @@ class PersonalPostureApp:
         self.camera_index = self.cameras[0]["index"]
         self.paused = False
         self.window_visible = True
+        self.window_focused = True
+        self.window_minimized = False
         self.show_landmarks = True
         self.sound_enabled = False
         self.sensitivity = "medium"
@@ -432,6 +448,8 @@ class PersonalPostureApp:
         self.cmd_queue = queue.Queue()
         self.state_lock = threading.Lock()
         self._latest_ppm = None
+        self._pending_flip = None
+        self._pending_reset_orientation = False
         self._latest_snapshot = {
             "overall_state": "IDLE",
             "confirmed_issues": [],
@@ -449,6 +467,10 @@ class PersonalPostureApp:
         self._last_calib_fail_shown = None
         self._prev_overall_state = "IDLE"
         self._photo_ref = None
+        self._photo_attached = False
+        self._last_badge_key = None
+        self._last_metric_txt = None
+        self._last_preview_paused = None
         self._close_dialog = None
 
         self.tracker = FacePostureTracker()
@@ -458,11 +480,15 @@ class PersonalPostureApp:
 
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close_requested)
+        self.root.bind("<FocusIn>", self._on_root_focus_in)
+        self.root.bind("<FocusOut>", self._on_root_focus_out)
+        self.root.bind("<Map>", self._on_root_map_unmap)
+        self.root.bind("<Unmap>", self._on_root_map_unmap)
 
         self._worker = threading.Thread(target=self._vision_loop, name="aligncare-vision", daemon=True)
         self._worker.start()
 
-        self.root.after(80, self._poll_loop)
+        self.root.after(100, self._poll_loop)
 
     def _get_tray_state(self):
         with self.state_lock:
@@ -498,6 +524,7 @@ class PersonalPostureApp:
         cam_frame.pack_propagate(False)
         cam_frame.configure(width=self.CAM_W + 2, height=self.CAM_H + 2)
         self.preview_label.pack(fill="both", expand=True)
+        self._photo_ref = tk.PhotoImage(width=self.CAM_W, height=self.CAM_H)
 
         # Status strip
         status_row = tk.Frame(outer, bg=card, highlightbackground=border, highlightthickness=1, padx=12, pady=8)
@@ -759,9 +786,36 @@ class PersonalPostureApp:
             return
         self.cmd_queue.put(("switch_camera", idx))
 
+    def _on_root_focus_in(self, evt=None):
+        if evt is not None and evt.widget is not self.root:
+            return
+        with self.state_lock:
+            self.window_focused = True
+            self.window_minimized = False
+
+    def _on_root_focus_out(self, evt=None):
+        if evt is not None and evt.widget is not self.root:
+            return
+        with self.state_lock:
+            self.window_focused = False
+
+    def _on_root_map_unmap(self, evt=None):
+        if evt is not None and evt.widget is not self.root:
+            return
+        try:
+            is_min = self.root.state() != "normal"
+        except Exception:
+            is_min = False
+        with self.state_lock:
+            self.window_minimized = is_min
+            if is_min:
+                self._latest_ppm = None
+
     def show_window(self):
         with self.state_lock:
             self.window_visible = True
+            self.window_minimized = False
+            self.window_focused = True
         self.root.deiconify()
         self.root.lift()
         try:
@@ -774,8 +828,15 @@ class PersonalPostureApp:
     def hide_to_tray(self):
         with self.state_lock:
             self.window_visible = False
+            self.window_focused = False
             self._latest_ppm = None
-        self._photo_ref = None
+        self._photo_attached = False
+        self._last_preview_paused = None
+        if self._photo_ref is not None:
+            try:
+                self._photo_ref.blank()
+            except Exception:
+                pass
         try:
             self.preview_label.configure(image="", text="")
         except Exception:
@@ -794,7 +855,7 @@ class PersonalPostureApp:
 
     @staticmethod
     def _draw_preview_overlay(frame, ld, snap, show_landmarks: bool, mirror_x: bool = True):
-        out = frame.copy()
+        out = frame
         h, w = out.shape[:2]
         if show_landmarks and ld and ld.get("is_tracking_ok") and "points" in ld:
             pts = ld["points"]
@@ -857,6 +918,7 @@ class PersonalPostureApp:
         cap = None
         opened_cam_idx = None
         last_infer = 0.0
+        last_preview_emit = 0.0
         fail_count = 0
 
         try:
@@ -864,8 +926,19 @@ class PersonalPostureApp:
                 with self.state_lock:
                     paused = self.paused
                     win_vis = self.window_visible
+                    win_foc = self.window_focused
+                    win_min = self.window_minimized
                     target_cam = self.camera_index
                     show_lm = self.show_landmarks
+                    pending_flip = self._pending_flip
+                    self._pending_flip = None
+                    pending_reset_orient = self._pending_reset_orientation
+                    self._pending_reset_orientation = False
+
+                if pending_reset_orient:
+                    self.tracker.reset_orientation()
+                if pending_flip is not None:
+                    self.tracker.set_upside_down(pending_flip[0], lock=pending_flip[1])
 
                 if paused:
                     if cap is not None:
@@ -898,13 +971,15 @@ class PersonalPostureApp:
                     opened_cam_idx = target_cam
                     self.tracker.reset_orientation()
                     last_infer = 0.0
+                    last_preview_emit = 0.0
                     fail_count = 0
                     if cap is None:
                         time.sleep(0.8)
                         continue
 
+                should_render = win_vis and (not win_min)
                 with self.analyzer._lock:
-                    is_idle_bg = (not win_vis) and (self.analyzer.calib_state == "IDLE")
+                    is_idle_bg = (not should_render) and (self.analyzer.calib_state == "IDLE")
 
                 # Grab frame without heavy MJPG decode when idling between background intervals
                 ok_grab = cap.grab()
@@ -921,9 +996,10 @@ class PersonalPostureApp:
                     continue
 
                 now = time.perf_counter()
-                target_interval = 1.0 / (self.PREVIEW_FPS if win_vis else self.BG_FPS)
+                ai_fps = self.PREVIEW_FPS if (should_render and win_foc) else self.BG_FPS
+                target_interval = 1.0 / ai_fps
                 if (now - last_infer) < target_interval:
-                    time.sleep(0.015 if win_vis else 0.045)
+                    time.sleep(0.018 if (should_render and win_foc) else 0.045)
                     continue
 
                 if not ok_grab:
@@ -958,17 +1034,23 @@ class PersonalPostureApp:
                 self._handle_alert_logic(snap, now)
 
                 ppm_bytes = None
-                if win_vis:
-                    flip_code = 0 if ld.get("is_upside_down") else 1
-                    flipped = cv2.flip(raw_frame, flip_code)
-                    vis_bgr = self._draw_preview_overlay(flipped, ld, snap, show_lm, mirror_x=True)
-                    vis_rgb = cv2.cvtColor(vis_bgr, cv2.COLOR_BGR2RGB)
-                    vh, vw = vis_rgb.shape[:2]
-                    ppm_bytes = f"P6\n{vw} {vh}\n255\n".encode("ascii") + vis_rgb.tobytes()
+                if should_render:
+                    emit_due = win_foc or ((now - last_preview_emit) >= (1.0 / self.UNFOCUSED_PREVIEW_FPS))
+                    if emit_due:
+                        last_preview_emit = now
+                        flip_code = 0 if ld.get("is_upside_down") else 1
+                        flipped = cv2.flip(raw_frame, flip_code)
+                        vis_bgr = self._draw_preview_overlay(flipped, ld, snap, show_lm, mirror_x=True)
+                        vis_rgb = cv2.cvtColor(vis_bgr, cv2.COLOR_BGR2RGB)
+                        vh, vw = vis_rgb.shape[:2]
+                        ppm_bytes = f"P6\n{vw} {vh}\n255\n".encode("ascii") + vis_rgb.tobytes()
 
                 with self.state_lock:
                     self._latest_snapshot = snap
-                    self._latest_ppm = ppm_bytes
+                    if ppm_bytes is not None:
+                        self._latest_ppm = ppm_bytes
+                    elif not should_render:
+                        self._latest_ppm = None
         finally:
             if cap is not None:
                 cap.release()
@@ -1011,7 +1093,8 @@ class PersonalPostureApp:
                 )
             elif cmd == "set_upside_down":
                 enabled = bool(payload)
-                self.tracker.set_upside_down(enabled, lock=True)
+                with self.state_lock:
+                    self._pending_flip = (enabled, True)
                 with self.analyzer._lock:
                     had_calib = self.analyzer.calib_state == "DONE"
                 if had_calib:
@@ -1045,7 +1128,7 @@ class PersonalPostureApp:
             elif cmd == "switch_camera":
                 with self.state_lock:
                     self.camera_index = int(payload)
-                self.tracker.reset_orientation()
+                    self._pending_reset_orientation = True
                 self.analyzer.reset_calibration()
             elif cmd == "toast":
                 title, msg, is_warn = payload
@@ -1057,68 +1140,94 @@ class PersonalPostureApp:
                 return
 
     def _poll_loop(self):
-        self._process_commands()
-        if self._stop_event.is_set():
-            return
+        delay_ms = 120
+        try:
+            self._process_commands()
+            if self._stop_event.is_set():
+                return
 
-        with self.state_lock:
-            win_vis = self.window_visible
-            paused = self.paused
-            snap = dict(self._latest_snapshot)
-            ppm_bytes = self._latest_ppm
-            self._latest_ppm = None
+            with self.state_lock:
+                win_vis = self.window_visible
+                win_foc = self.window_focused
+                win_min = self.window_minimized
+                paused = self.paused
+                snap = dict(self._latest_snapshot)
+                ppm_bytes = self._latest_ppm
+                self._latest_ppm = None
 
-        st = snap.get("overall_state", "IDLE")
-        fail_reason = snap.get("calib_fail_reason")
-        if fail_reason and fail_reason != self._last_calib_fail_shown:
-            self._last_calib_fail_shown = fail_reason
-            self.toast_mgr.show("영점 설정 실패", fail_reason, is_warning=True, duration_ms=4000, play_sound=False)
-        elif self._prev_overall_state == "CALIBRATING" and st in ("DONE", "NORMAL") and not fail_reason:
-            if float(snap.get("low_angle_factor", 0.0) or 0.0) >= 0.35:
-                self.toast_mgr.show(
-                    "영점 설정 완료",
-                    "하단(로우앵글) 카메라 각도를 감지해 자동 보정을 적용했습니다.",
-                    is_warning=False,
-                    duration_ms=3500,
-                    play_sound=False,
-                )
+            ui_active = win_vis and (not win_min)
+            if ui_active:
+                delay_ms = 100 if win_foc else 180
             else:
-                self.toast_mgr.show(
-                    "영점 설정 완료",
-                    "바른 자세 기준이 저장되었습니다.",
-                    is_warning=False,
-                    duration_ms=2800,
-                    play_sound=False,
-                )
-        self._prev_overall_state = st
+                delay_ms = 250
 
-        if win_vis:
-            is_flipped = bool(snap.get("is_upside_down", False))
-            if bool(self.var_upside_down.get()) != is_flipped:
-                self.var_upside_down.set(is_flipped)
+            st = snap.get("overall_state", "IDLE")
+            fail_reason = snap.get("calib_fail_reason")
+            if fail_reason and fail_reason != self._last_calib_fail_shown:
+                self._last_calib_fail_shown = fail_reason
+                self.toast_mgr.show("영점 설정 실패", fail_reason, is_warning=True, duration_ms=4000, play_sound=False)
+            elif self._prev_overall_state == "CALIBRATING" and st in ("DONE", "NORMAL") and not fail_reason:
+                if float(snap.get("low_angle_factor", 0.0) or 0.0) >= 0.35:
+                    self.toast_mgr.show(
+                        "영점 설정 완료",
+                        "하단(로우앵글) 카메라 각도를 감지해 자동 보정을 적용했습니다.",
+                        is_warning=False,
+                        duration_ms=3500,
+                        play_sound=False,
+                    )
+                else:
+                    self.toast_mgr.show(
+                        "영점 설정 완료",
+                        "바른 자세 기준이 저장되었습니다.",
+                        is_warning=False,
+                        duration_ms=2800,
+                        play_sound=False,
+                    )
+            self._prev_overall_state = st
 
-            label_txt, badge_bg = self.STATE_LABELS.get(st, ("대기", "#475569"))
-            if st == "READY":
-                label_txt = f"준비 중 ({snap.get('calib_remaining', 0.0):.1f}s)"
-            elif st == "CALIBRATING":
-                label_txt = f"영점 측정 ({snap.get('calib_remaining', 0.0):.1f}s)"
-            self.status_badge.configure(text=label_txt, bg=badge_bg)
+            if ui_active:
+                is_flipped = bool(snap.get("is_upside_down", False))
+                if bool(self.var_upside_down.get()) != is_flipped:
+                    self.var_upside_down.set(is_flipped)
 
-            nd = snap.get("neck_diff")
-            td = snap.get("trunk_diff")
-            nd_s = f"{nd:+.1f}%" if nd is not None else "--.-%"
-            td_s = f"{td:+.1f}%" if td is not None else "--.-%"
-            self.metric_label.configure(text=f"거북목: {nd_s}   |   허리굽힘: {td_s}")
+                label_txt, badge_bg = self.STATE_LABELS.get(st, ("대기", "#475569"))
+                if st == "READY":
+                    label_txt = f"준비 중 ({snap.get('calib_remaining', 0.0):.1f}s)"
+                elif st == "CALIBRATING":
+                    label_txt = f"영점 측정 ({snap.get('calib_remaining', 0.0):.1f}s)"
+                badge_key = (label_txt, badge_bg)
+                if badge_key != self._last_badge_key:
+                    self._last_badge_key = badge_key
+                    self.status_badge.configure(text=label_txt, bg=badge_bg)
 
-            if paused:
-                self._photo_ref = None
-                self.preview_label.configure(image="", text="모니터링 일시정지됨 (카메라 OFF)")
-            elif ppm_bytes is not None:
-                self._photo_ref = tk.PhotoImage(data=ppm_bytes)
-                self.preview_label.configure(image=self._photo_ref, text="")
+                nd = snap.get("neck_diff")
+                td = snap.get("trunk_diff")
+                nd_s = f"{nd:+.1f}%" if nd is not None else "--.-%"
+                td_s = f"{td:+.1f}%" if td is not None else "--.-%"
+                metric_txt = f"거북목: {nd_s}   |   허리굽힘: {td_s}"
+                if metric_txt != self._last_metric_txt:
+                    self._last_metric_txt = metric_txt
+                    self.metric_label.configure(text=metric_txt)
 
-        delay_ms = 80 if win_vis else 250
-        self.root.after(delay_ms, self._poll_loop)
+                if paused:
+                    if self._last_preview_paused is not True:
+                        self._last_preview_paused = True
+                        self._photo_attached = False
+                        self.preview_label.configure(image="", text="모니터링 일시정지됨 (카메라 OFF)")
+                elif ppm_bytes is not None and self._photo_ref is not None:
+                    self._last_preview_paused = False
+                    self._photo_ref.configure(data=ppm_bytes)
+                    if not self._photo_attached:
+                        self.preview_label.configure(image=self._photo_ref, text="")
+                        self._photo_attached = True
+        except Exception:
+            pass
+        finally:
+            if not self._stop_event.is_set():
+                try:
+                    self.root.after(delay_ms, self._poll_loop)
+                except Exception:
+                    pass
 
     def _dismiss_close_dialog(self):
         dlg = self._close_dialog
@@ -1311,6 +1420,7 @@ def main():
     mutex = acquire_single_instance_mutex()
     if mutex is None:
         sys.exit(0)
+    _set_below_normal_priority()
     app = PersonalPostureApp()
     try:
         app.run()
