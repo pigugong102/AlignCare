@@ -402,8 +402,7 @@ class PersonalPostureApp:
     CAM_W = 640
     CAM_H = 360
     PREVIEW_FPS = 10.0
-    UNFOCUSED_PREVIEW_FPS = 3.0
-    BG_FPS = 6.0
+    BG_FPS = 3.0
     ALERT_COOLDOWN_SEC = 20.0
     ALERT_RECOVERY_SEC = 1.5
 
@@ -918,7 +917,6 @@ class PersonalPostureApp:
         cap = None
         opened_cam_idx = None
         last_infer = 0.0
-        last_preview_emit = 0.0
         fail_count = 0
 
         try:
@@ -971,13 +969,12 @@ class PersonalPostureApp:
                     opened_cam_idx = target_cam
                     self.tracker.reset_orientation()
                     last_infer = 0.0
-                    last_preview_emit = 0.0
                     fail_count = 0
                     if cap is None:
                         time.sleep(0.8)
                         continue
 
-                should_render = win_vis and (not win_min)
+                should_render = win_vis and (not win_min) and win_foc
                 with self.analyzer._lock:
                     is_idle_bg = (not should_render) and (self.analyzer.calib_state == "IDLE")
 
@@ -996,10 +993,10 @@ class PersonalPostureApp:
                     continue
 
                 now = time.perf_counter()
-                ai_fps = self.PREVIEW_FPS if (should_render and win_foc) else self.BG_FPS
+                ai_fps = self.PREVIEW_FPS if should_render else self.BG_FPS
                 target_interval = 1.0 / ai_fps
                 if (now - last_infer) < target_interval:
-                    time.sleep(0.018 if (should_render and win_foc) else 0.045)
+                    time.sleep(0.018 if should_render else 0.055)
                     continue
 
                 if not ok_grab:
@@ -1035,15 +1032,12 @@ class PersonalPostureApp:
 
                 ppm_bytes = None
                 if should_render:
-                    emit_due = win_foc or ((now - last_preview_emit) >= (1.0 / self.UNFOCUSED_PREVIEW_FPS))
-                    if emit_due:
-                        last_preview_emit = now
-                        flip_code = 0 if ld.get("is_upside_down") else 1
-                        flipped = cv2.flip(raw_frame, flip_code)
-                        vis_bgr = self._draw_preview_overlay(flipped, ld, snap, show_lm, mirror_x=True)
-                        vis_rgb = cv2.cvtColor(vis_bgr, cv2.COLOR_BGR2RGB)
-                        vh, vw = vis_rgb.shape[:2]
-                        ppm_bytes = f"P6\n{vw} {vh}\n255\n".encode("ascii") + vis_rgb.tobytes()
+                    flip_code = 0 if ld.get("is_upside_down") else 1
+                    flipped = cv2.flip(raw_frame, flip_code)
+                    vis_bgr = self._draw_preview_overlay(flipped, ld, snap, show_lm, mirror_x=True)
+                    vis_rgb = cv2.cvtColor(vis_bgr, cv2.COLOR_BGR2RGB)
+                    vh, vw = vis_rgb.shape[:2]
+                    ppm_bytes = f"P6\n{vw} {vh}\n255\n".encode("ascii") + vis_rgb.tobytes()
 
                 with self.state_lock:
                     self._latest_snapshot = snap
@@ -1156,10 +1150,7 @@ class PersonalPostureApp:
                 self._latest_ppm = None
 
             ui_active = win_vis and (not win_min)
-            if ui_active:
-                delay_ms = 100 if win_foc else 180
-            else:
-                delay_ms = 250
+            delay_ms = 100 if (ui_active and win_foc) else 250
 
             st = snap.get("overall_state", "IDLE")
             fail_reason = snap.get("calib_fail_reason")
@@ -1214,7 +1205,7 @@ class PersonalPostureApp:
                         self._last_preview_paused = True
                         self._photo_attached = False
                         self.preview_label.configure(image="", text="모니터링 일시정지됨 (카메라 OFF)")
-                elif ppm_bytes is not None and self._photo_ref is not None:
+                elif win_foc and ppm_bytes is not None and self._photo_ref is not None:
                     self._last_preview_paused = False
                     self._photo_ref.configure(data=ppm_bytes)
                     if not self._photo_attached:
