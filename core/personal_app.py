@@ -173,6 +173,12 @@ if "--list-cameras" in sys.argv or "--list-cameras-out" in sys.argv:
     sys.exit(0)
 
 
+if "--self-test" not in sys.argv:
+    from src.tray_toast import activate_existing_instance
+    if activate_existing_instance():
+        sys.exit(0)
+
+
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 os.environ["GLOG_minloglevel"] = "3"
 os.environ["ABSL_LOG_LEVEL"] = "error"
@@ -192,7 +198,12 @@ import tkinter as tk
 from tkinter import ttk
 
 from src.face_posture import FacePostureTracker, PersonalPostureAnalyzer
-from src.tray_toast import DesktopToastManager, Win32SystemTray, resolve_icon_path
+from src.tray_toast import (
+    DesktopToastManager,
+    Win32SystemTray,
+    activate_existing_instance,
+    resolve_icon_path,
+)
 
 
 def _trim_working_set():
@@ -719,6 +730,8 @@ class PersonalPostureApp:
         self.root.deiconify()
         self.root.lift()
         try:
+            self.root.attributes("-topmost", True)
+            self.root.attributes("-topmost", False)
             self.root.focus_force()
         except Exception:
             pass
@@ -931,7 +944,9 @@ class PersonalPostureApp:
             except queue.Empty:
                 break
 
-            if cmd == "toggle_window":
+            if cmd == "show_window":
+                self.show_window()
+            elif cmd == "toggle_window":
                 with self.state_lock:
                     currently_vis = self.window_visible
                 if currently_vis:
@@ -1183,6 +1198,11 @@ class PersonalPostureApp:
 
     def _shutdown(self):
         self._stop_event.set()
+        if getattr(self, "_worker", None) is not None and self._worker.is_alive():
+            try:
+                self._worker.join(timeout=1.5)
+            except Exception:
+                pass
         self._dismiss_close_dialog()
         try:
             self.toast_mgr.dismiss()
@@ -1205,13 +1225,22 @@ class PersonalPostureApp:
 def acquire_single_instance_mutex():
     if not sys.platform.startswith("win"):
         return None
+    if activate_existing_instance():
+        return None
     try:
-        import ctypes
+        from ctypes import wintypes
         k32 = ctypes.windll.kernel32
-        handle = k32.CreateMutexW(None, False, "Local\\AlignCarePersonalAppMutex")
+        k32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+        k32.CreateMutexW.restype = wintypes.HANDLE
+        handle = k32.CreateMutexW(None, False, "Local\\AlignCarePersonalAppMutexV2")
         if k32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-            return None
-        return handle
+            if handle:
+                k32.CloseHandle(wintypes.HANDLE(handle))
+            time.sleep(0.15)
+            if activate_existing_instance():
+                return None
+            return True
+        return handle or True
     except Exception:
         return True
 
@@ -1221,7 +1250,18 @@ def main():
     if mutex is None:
         sys.exit(0)
     app = PersonalPostureApp()
-    app.run()
+    try:
+        app.run()
+    finally:
+        if sys.platform.startswith("win") and isinstance(mutex, int) and not isinstance(mutex, bool) and mutex > 0:
+            try:
+                from ctypes import wintypes
+                k32 = ctypes.windll.kernel32
+                k32.CloseHandle.argtypes = [wintypes.HANDLE]
+                k32.CloseHandle(wintypes.HANDLE(mutex))
+            except Exception:
+                pass
+        os._exit(0)
 
 
 if __name__ == "__main__":

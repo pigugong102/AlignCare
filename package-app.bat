@@ -31,6 +31,9 @@ if exist "release\AlignCare" (
     ping 127.0.0.1 -n 2 > nul
 )
 if not exist "release\AlignCare" mkdir "release\AlignCare"
+if exist "release\AlignCare\AlignCare.exe" (
+    move /y "release\AlignCare\AlignCare.exe" "%TEMP%\AlignCare_old_%RANDOM%.exe" > nul 2>&1
+)
 copy /y "core\dist\AlignCare.exe" "release\AlignCare\AlignCare.exe" > nul
 if errorlevel 1 (
     echo [ERROR] Failed to copy AlignCare.exe to release\AlignCare.

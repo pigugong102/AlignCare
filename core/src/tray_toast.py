@@ -292,6 +292,8 @@ class Win32SystemTray:
     WM_LBUTTONDBLCLK = 0x0203
     WM_RBUTTONUP = 0x0205
     WM_USER_TRAY = 0x0400 + 20
+    WM_USER_SHOW_WINDOW = 0x0400 + 21
+    TRAY_WINDOW_CLASS = "AlignCarePersonalTrayWindow"
 
     NIM_ADD = 0x00000000
     NIM_MODIFY = 0x00000001
@@ -457,7 +459,7 @@ class Win32SystemTray:
         s32 = ctypes.windll.shell32
 
         hinst = k32.GetModuleHandleW(None)
-        class_name = f"AlignCarePersonalTray_{os.getpid()}"
+        class_name = self.TRAY_WINDOW_CLASS
 
         def _wnd_proc(hwnd, msg, wparam, lparam):
             if msg == self.WM_USER_TRAY:
@@ -468,6 +470,9 @@ class Win32SystemTray:
                 if ev == self.WM_RBUTTONUP:
                     self._show_menu()
                     return 0
+            elif msg == self.WM_USER_SHOW_WINDOW:
+                self.command_queue.put(("show_window", None))
+                return 0
             elif msg == self.WM_CLOSE:
                 u32.DestroyWindow(hwnd)
                 return 0
@@ -528,3 +533,25 @@ class Win32SystemTray:
                 pass
         if self._thread.is_alive():
             self._thread.join(timeout=1.5)
+
+
+def activate_existing_instance() -> bool:
+    """이미 실행 중인 AlignCare Personal의 트레이 윈도우가 있으면 창 복원을 요청하고 True를 반환합니다."""
+    if not sys.platform.startswith("win"):
+        return False
+    try:
+        u32 = ctypes.windll.user32
+        u32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        u32.FindWindowW.restype = wintypes.HWND
+        u32.IsWindow.argtypes = [wintypes.HWND]
+        u32.IsWindow.restype = wintypes.BOOL
+        u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        u32.PostMessageW.restype = wintypes.BOOL
+
+        hwnd = u32.FindWindowW(Win32SystemTray.TRAY_WINDOW_CLASS, None)
+        if hwnd and u32.IsWindow(hwnd):
+            u32.PostMessageW(hwnd, Win32SystemTray.WM_USER_SHOW_WINDOW, 0, 0)
+            return True
+    except Exception:
+        pass
+    return False
