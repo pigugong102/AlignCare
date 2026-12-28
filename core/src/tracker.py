@@ -99,6 +99,12 @@ class HybridTracker:
     _POSE_LEFT_SHOULDER = 11
     _POSE_RIGHT_SHOULDER = 12
 
+    FLIP_MISS_DELAY_SEC = 0.8
+    FLIP_PROBE_INTERVAL_SEC = 0.8
+    FLIP_INVERTED_BODY_DELAY_SEC = 0.6
+    INVERTED_NECK_DROP_THRESHOLD = -15.0
+    ORIENTATION_COOLDOWN_SEC = 4.0
+
     def __init__(self, filter_method=FILTER_METHOD, alpha=SMOOTHING_ALPHA):
         self._lock = threading.RLock()
         self.mp_pose = mp.solutions.pose
@@ -200,8 +206,8 @@ class HybridTracker:
         self.face_mesh = self.mp_face_mesh.FaceMesh(
             max_num_faces=3,
             refine_landmarks=False,
-            min_detection_confidence=0.5,
-            min_tracking_confidence=0.5,
+            min_detection_confidence=0.45,
+            min_tracking_confidence=0.45,
         )
 
         # 랜드마크 노이즈 및 Jitter 방지용 스무딩 필터 (30Hz 동기화 기반 미세 떨림만 제거)
@@ -237,6 +243,14 @@ class HybridTracker:
         self.last_valid_output = None
         self.last_valid_time = 0.0
         self.intruder_reject_count = 0
+
+        # 180도 뒤집힌 카메라 자동 감지 및 수동 잠금 상태
+        self.is_upside_down = False
+        self.manual_flip_locked = False
+        self._flip_miss_since = None
+        self._inverted_body_since = None
+        self._last_flip_probe_time = 0.0
+        self._last_flip_time = -999.0
 
     def _get_masked_pose_landmarker(self):
         """밀착 타인 마스킹 재추론 시에만 지연 생성되는 IMAGE 모드 PoseLandmarker(num_poses=1)"""
@@ -289,6 +303,80 @@ class HybridTracker:
             self.last_valid_time = 0.0
             self.intruder_reject_count = 0
 
+    def set_upside_down(self, enabled: bool, lock: bool = True):
+        """카메라 상하(180도) 반전 상태 수동 설정"""
+        with self._lock:
+            self.is_upside_down = bool(enabled)
+            self.manual_flip_locked = bool(lock)
+            self._flip_miss_since = None
+            self._inverted_body_since = None
+            self._last_flip_probe_time = 0.0
+            self.reset_person_lock()
+
+    def reset_orientation(self):
+        """카메라 전환 시 방향 자동 감지 상태 초기화"""
+        with self._lock:
+            self.is_upside_down = False
+            self.manual_flip_locked = False
+            self._flip_miss_since = None
+            self._inverted_body_since = None
+            self._last_flip_probe_time = 0.0
+            self._last_flip_time = -999.0
+            self.reset_person_lock()
+
+    def _trigger_orientation_flip(self, curr_time: float, reason: str):
+        self.is_upside_down = not self.is_upside_down
+        self._last_flip_time = curr_time
+        self._flip_miss_since = None
+        self._inverted_body_since = None
+        self.reset_person_lock()
+        if hasattr(self.face_mesh, "reset"):
+            self.face_mesh.reset()
+        if self.is_upside_down:
+            print(f"[SCV-CORE] 카메라 방향 자동 전환 ({reason}): 180도 뒤집힘 감지 -> 상하 반전 보정 적용")
+        else:
+            print(f"[SCV-CORE] 카메라 방향 자동 전환 ({reason}): 정상 방향 복귀")
+
+    @staticmethod
+    def _has_valid_upright_face(results_face) -> bool:
+        """이마(#10) < 코(#1) < 턱(#152) 수직 순서 및 최소 크기로 정상 방향 얼굴 여부 판정"""
+        if not results_face or not results_face.multi_face_landmarks:
+            return False
+        for face_obj in results_face.multi_face_landmarks:
+            fl = face_obj.landmark
+            if (
+                fl is not None
+                and fl[10].y < fl[1].y < fl[152].y
+                and (fl[152].y - fl[10].y) >= 0.045
+                and abs(fl[454].x - fl[234].x) >= 0.03
+            ):
+                return True
+        return False
+
+    def _maybe_probe_upside_down(self, frame_rgb, curr_time: float) -> bool:
+        """일정 시간 미감지 시 180도 회전 프레임으로 FaceMesh를 1회 탐색해 즉시 방향 전환"""
+        if self._flip_miss_since is None:
+            self._flip_miss_since = curr_time
+            return False
+
+        if (
+            not self.manual_flip_locked
+            and (curr_time - self._flip_miss_since) >= self.FLIP_MISS_DELAY_SEC
+            and (curr_time - self._last_flip_probe_time) >= self.FLIP_PROBE_INTERVAL_SEC
+            and (curr_time - self._last_flip_time) >= self.ORIENTATION_COOLDOWN_SEC
+        ):
+            self._last_flip_probe_time = curr_time
+            alt_rgb = np.ascontiguousarray(cv2.rotate(frame_rgb, cv2.ROTATE_180))
+            if hasattr(self.face_mesh, "reset"):
+                self.face_mesh.reset()
+            alt_res = self.face_mesh.process(alt_rgb)
+            if self._has_valid_upright_face(alt_res):
+                self._trigger_orientation_flip(curr_time, "얼굴 180도 탐색")
+                return True
+            if hasattr(self.face_mesh, "reset"):
+                self.face_mesh.reset()
+        return False
+
     def lock_calibrated_user(self, neck_anchor, sh_dist):
         """영점 캘리브레이션 완료 시 주 사용자의 기준 위치 및 어깨 스케일 고정"""
         with self._lock:
@@ -327,6 +415,8 @@ class HybridTracker:
             return faces
         for candidate_face in results_face.multi_face_landmarks:
             lms = candidate_face.landmark
+            if lms[10].y >= lms[152].y:
+                continue
             f_lm1 = lms[1]
             f_lm234 = lms[234]
             f_lm454 = lms[454]
@@ -1034,6 +1124,68 @@ class HybridTracker:
         frame_rgb = np.ascontiguousarray(cv2.cvtColor(infer_bgr, cv2.COLOR_BGR2RGB))
 
         results_face = self.face_mesh.process(frame_rgb)
+        result = self._process_locked_body(infer_bgr, frame_rgb, results_face, orig_w, orig_h, w, h, curr_time)
+
+        # Tier 1: 상체 기하 역전 판정 (코 y > 어깨 중점 y -> 물리적 180도 뒤집힘 100% 확정)
+        # 단, 타인 진입 보류(is_intruder_rejected=True) 프레임은 이전 정상 좌표의 캐시이므로 제외
+        if (
+            isinstance(result, dict)
+            and result.get('is_tracking_ok', False)
+            and not result.get('is_intruder_rejected', False)
+            and 'metrics_raw' in result
+        ):
+            neck_drop = float(result['metrics_raw'].get('curr_neck_drop', 0.0))
+            if neck_drop < self.INVERTED_NECK_DROP_THRESHOLD:
+                if self._inverted_body_since is None:
+                    self._inverted_body_since = curr_time
+                if self._flip_miss_since is None:
+                    self._flip_miss_since = curr_time
+                if (
+                    not self.manual_flip_locked
+                    and (curr_time - self._inverted_body_since) >= self.FLIP_INVERTED_BODY_DELAY_SEC
+                    and (curr_time - self._last_flip_time) >= self.ORIENTATION_COOLDOWN_SEC
+                ):
+                    self._trigger_orientation_flip(curr_time, "상체 역전 감지")
+                    return {
+                        'is_tracking_ok': False,
+                        'is_upside_down': self.is_upside_down,
+                        'orientation_changed': True,
+                    }
+                return {
+                    'is_tracking_ok': False,
+                    'is_upside_down': self.is_upside_down,
+                    'orientation_changed': False,
+                }
+            else:
+                self._inverted_body_since = None
+                self._flip_miss_since = None
+                result['is_upside_down'] = self.is_upside_down
+                result.setdefault('orientation_changed', False)
+                return result
+
+        # 경계 이탈 또는 단순 고개 숙임 상태에서는 방향 오탐 방지를 위해 역전 타이머 초기화
+        if isinstance(result, dict) and (result.get('is_out_of_bounds', False) or result.get('is_head_bowed_down', False)):
+            self._inverted_body_since = None
+            self._flip_miss_since = None
+            result['is_upside_down'] = self.is_upside_down
+            result.setdefault('orientation_changed', False)
+            return result
+
+        # Tier 2: 상체 미감지 시 (FaceMesh가 뒤집힌 얼굴을 오탐해도 차단되지 않도록) 180도 회전 탐색 폴백
+        # 상호 타이머 리셋(livelock) 방지를 위해 _inverted_body_since는 유지
+        if self._maybe_probe_upside_down(frame_rgb, curr_time):
+            return {
+                'is_tracking_ok': False,
+                'is_upside_down': self.is_upside_down,
+                'orientation_changed': True,
+            }
+
+        if isinstance(result, dict):
+            result['is_upside_down'] = self.is_upside_down
+            result.setdefault('orientation_changed', False)
+        return result
+
+    def _process_locked_body(self, infer_bgr, frame_rgb, results_face, orig_w, orig_h, w, h, curr_time):
         faces = self._extract_faces(results_face, w, h)
         primary_face, intruder_faces = self._split_primary_and_intruder_faces(faces, w, h)
         primary_ref_x, ref_sh = self._get_primary_reference(primary_face)

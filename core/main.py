@@ -356,6 +356,7 @@ def main():
         "camera_fps": float(args.fps),
         "camera_backend": "NONE",
         "camera_fourcc": CAM_FOURCC or "MJPG",
+        "is_upside_down": False,
     }
     
     # 1. Spring Boot 백엔드(/api/posture/log) 1초 주기 로그 전송 워커
@@ -372,9 +373,11 @@ def main():
             cam_fps = state["camera_fps"]
             cam_backend = state["camera_backend"]
             cam_fourcc = state["camera_fourcc"]
+            is_upside_down = bool(state.get("is_upside_down", False))
         with analyzer._lock:
             return {
                 "showLandmarks": show_lm,
+                "isUpsideDown": is_upside_down,
                 "cameraIndex": cam_idx,
                 "cameraWidth": cam_w,
                 "cameraHeight": cam_h,
@@ -423,6 +426,18 @@ def main():
         elif action == "reset_calibration":
             tracker.reset_person_lock()
             analyzer.reset_calibration()
+        elif action in ("set_upside_down", "toggle_upside_down"):
+            if action == "toggle_upside_down":
+                target_flip = not tracker.is_upside_down
+            else:
+                target_flip = bool(data.get("upsideDown", data.get("enabled", False)))
+            lock_manual = bool(data.get("lock", True))
+            tracker.set_upside_down(target_flip, lock=lock_manual)
+            with cam_switch_lock:
+                state["is_upside_down"] = bool(tracker.is_upside_down)
+            if analyzer.calib_state in ("READY", "CALIBRATING"):
+                analyzer.reset_calibration()
+            print(f"[SCV-CORE] 카메라 상하 반전 설정: {'ON' if tracker.is_upside_down else 'OFF'} (manual_lock={lock_manual})")
         elif action == "toggle_landmarks":
             with cam_switch_lock:
                 if "showLandmarks" in data and data["showLandmarks"] is not None:
@@ -622,7 +637,9 @@ def main():
                 cap = new_cap
                 grabber.replace_cap(cap)
                 last_seq = 0
-                tracker.reset_person_lock()
+                tracker.reset_orientation()
+                with cam_switch_lock:
+                    state["is_upside_down"] = False
                 analyzer.reset_calibration()
                 prev_calib_state = analyzer.calib_state
                 consecutive_failures = 0
@@ -674,10 +691,15 @@ def main():
                 fps_win_frames = 0
 
             try:
-                frame = cv2.flip(raw_frame, 1)
+                frame = cv2.flip(raw_frame, 0) if tracker.is_upside_down else cv2.flip(raw_frame, 1)
 
                 # 프레임 동기 AI 추론 -> 평가 -> 렌더링 (관절점 지연 제로화)
                 landmarks_data = tracker.process(frame)
+                with cam_switch_lock:
+                    state["is_upside_down"] = bool(tracker.is_upside_down)
+                if isinstance(landmarks_data, dict) and landmarks_data.get("orientation_changed"):
+                    if analyzer.calib_state in ("READY", "CALIBRATING"):
+                        analyzer.reset_calibration()
                 issues, metrics, is_facing_side, status_texts, status_color = analyzer.evaluate(landmarks_data)
 
                 with analyzer._lock:
