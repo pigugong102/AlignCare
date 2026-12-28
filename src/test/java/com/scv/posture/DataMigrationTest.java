@@ -13,8 +13,8 @@ public class DataMigrationTest {
     @Test
     void migrateMariaDbToH2() throws Exception {
         String mariaUrl = "jdbc:mariadb://localhost:3306/scvposture?serverTimezone=Asia/Seoul&characterEncoding=UTF-8";
-        String mariaUser = "root";
-        String mariaPw = "1234";
+        String mariaUser = System.getenv().getOrDefault("MARIADB_USERNAME", "root");
+        String mariaPw = System.getenv().getOrDefault("MARIADB_PASSWORD", "1234");
 
         String[] h2Paths = {
                 "./data/posture",

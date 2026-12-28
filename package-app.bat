@@ -103,23 +103,62 @@ if not exist "core\dist\scv-core\scv-core.exe" (
     if errorlevel 1 set "NEED_CORE_BUILD=1"
 )
 
+set "CORE_PY="
+if exist "%CD%\.venv\Scripts\python.exe" (
+    set "CORE_PY=%CD%\.venv\Scripts\python.exe"
+) else if exist "%CD%\core\.venv\Scripts\python.exe" (
+    set "CORE_PY=%CD%\core\.venv\Scripts\python.exe"
+) else if exist "C:\Users\%USERNAME%\anaconda3\envs\py311\python.exe" (
+    set "CORE_PY=C:\Users\%USERNAME%\anaconda3\envs\py311\python.exe"
+)
+
 if "%NEED_CORE_BUILD%"=="1" (
-    echo [AlignCare] Building standalone scv-core.exe for portable multi-PC deployment...
-    pushd core
-    if exist "..\.venv\Scripts\python.exe" (
-        "..\.venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --disable-windowed-traceback --log-level ERROR --name "scv-core" --paths "." --add-data "models;models" --hidden-import src.config --hidden-import src.tracker --hidden-import src.analyzer --hidden-import src.renderer --hidden-import src.sender --hidden-import src.streamer --hidden-import src.buffer --hidden-import src.scorer --hidden-import src.filter --hidden-import src.posture_cross_verifier --hidden-import src.sensor_interface --hidden-import requests --hidden-import onnxruntime --exclude-module matplotlib --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask --collect-all onnxruntime main.py
+    if not defined CORE_PY (
+        echo [AlignCare] No Python venv found. Creating .venv and installing dependencies...
+        py -3.11 -m venv .venv > nul 2>&1
+        if errorlevel 1 python -m venv .venv
+        if not exist "%CD%\.venv\Scripts\python.exe" (
+            echo [ERROR] Failed to create .venv. Please install Python 3.11 and retry.
+            if not "%1"=="--no-pause" pause
+            exit /b 1
+        )
+        set "CORE_PY=%CD%\.venv\Scripts\python.exe"
+        "%CD%\.venv\Scripts\python.exe" -m pip install -r core\requirements.txt pyinstaller
         if errorlevel 1 (
-            echo [ERROR] PyInstaller build for scv-core.exe failed.
-            popd
+            echo [ERROR] Failed to install Python dependencies from core\requirements.txt.
             if not "%1"=="--no-pause" pause
             exit /b 1
         )
     )
+    "%CORE_PY%" -c "import PyInstaller" > nul 2>&1
+    if errorlevel 1 (
+        echo [AlignCare] Installing PyInstaller in %CORE_PY%...
+        "%CORE_PY%" -m pip install -q pyinstaller
+        if errorlevel 1 (
+            echo [ERROR] Failed to install PyInstaller.
+            if not "%1"=="--no-pause" pause
+            exit /b 1
+        )
+    )
+    echo [AlignCare] Building standalone scv-core.exe for portable multi-PC deployment...
+    pushd core
+    "%CORE_PY%" -m PyInstaller --noconfirm --clean --onedir --windowed --disable-windowed-traceback --log-level ERROR --name "scv-core" --paths "." --add-data "models;models" --hidden-import src.config --hidden-import src.tracker --hidden-import src.analyzer --hidden-import src.renderer --hidden-import src.sender --hidden-import src.streamer --hidden-import src.buffer --hidden-import src.scorer --hidden-import src.filter --hidden-import src.posture_cross_verifier --hidden-import src.sensor_interface --hidden-import requests --hidden-import onnxruntime --exclude-module matplotlib --exclude-module jax --exclude-module jaxlib --exclude-module scipy --exclude-module sounddevice --exclude-module tkinter --exclude-module tcl --exclude-module tk --exclude-module IPython --exclude-module pytest --exclude-module torch --exclude-module tensorflow --exclude-module pandas --exclude-module sympy --collect-all mediapipe --collect-all cv2 --collect-all flask --collect-all onnxruntime main.py
+    if errorlevel 1 (
+        echo [ERROR] PyInstaller build for scv-core.exe failed.
+        popd
+        if not "%1"=="--no-pause" pause
+        exit /b 1
+    )
     popd
+    if not exist "core\dist\scv-core\scv-core.exe" (
+        echo [ERROR] scv-core.exe was not generated after PyInstaller build.
+        if not "%1"=="--no-pause" pause
+        exit /b 1
+    )
 )
 
-if exist ".venv\Scripts\python.exe" if exist "core\dist\scv-core\_internal" (
-    ".venv\Scripts\python.exe" -c "import sys, shutil, os, glob; lib_bin = os.path.join(sys.base_prefix, 'Library', 'bin'); dlls_dir = os.path.join(sys.base_prefix, 'DLLs'); internal = 'core/dist/scv-core/_internal'; root = 'core/dist/scv-core'; [shutil.copy2(f, target) for src_d in (lib_bin, dlls_dir) if os.path.isdir(src_d) for f in glob.glob(os.path.join(src_d, '*.dll')) for target in (internal, root) if os.path.isdir(target)]; [shutil.copy2(f, root) for f in glob.glob(os.path.join(internal, '*.dll')) if os.path.isdir(internal)]; ffi_src = next((os.path.join(internal, n) for n in ('ffi-8.dll', 'libffi-8.dll', 'ffi.dll', 'ffi-7.dll', 'libffi-7.dll') if os.path.isfile(os.path.join(internal, n))), None); [shutil.copy2(ffi_src, os.path.join(d, name)) for d in (internal, root) if ffi_src and os.path.isdir(d) for name in ('ffi.dll', 'ffi-8.dll', 'ffi-7.dll', 'libffi-8.dll', 'libffi-7.dll') if os.path.abspath(ffi_src) != os.path.abspath(os.path.join(d, name))]"
+if defined CORE_PY if exist "core\dist\scv-core\_internal" (
+    "%CORE_PY%" -c "import sys, shutil, os, glob; lib_bin = os.path.join(sys.base_prefix, 'Library', 'bin'); dlls_dir = os.path.join(sys.base_prefix, 'DLLs'); internal = 'core/dist/scv-core/_internal'; root = 'core/dist/scv-core'; [shutil.copy2(f, target) for src_d in (lib_bin, dlls_dir) if os.path.isdir(src_d) for f in glob.glob(os.path.join(src_d, '*.dll')) for target in (internal, root) if os.path.isdir(target)]; [shutil.copy2(f, root) for f in glob.glob(os.path.join(internal, '*.dll')) if os.path.isdir(internal)]; ffi_src = next((os.path.join(internal, n) for n in ('ffi-8.dll', 'libffi-8.dll', 'ffi.dll', 'ffi-7.dll', 'libffi-7.dll') if os.path.isfile(os.path.join(internal, n))), None); [shutil.copy2(ffi_src, os.path.join(d, name)) for d in (internal, root) if ffi_src and os.path.isdir(d) for name in ('ffi.dll', 'ffi-8.dll', 'ffi-7.dll', 'libffi-8.dll', 'libffi-7.dll') if os.path.abspath(ffi_src) != os.path.abspath(os.path.join(d, name))]"
 )
 
 if exist "core\dist\scv-core\scv-core.exe" (

@@ -63,3 +63,10 @@ venv/
 .venv/
 env/
 *.spec
+
+# Firebase Admin Service Account Keys (never commit)
+scv-aligncare-firebase.json
+firebase-service-account.json
+serviceAccountKey.json
+src/main/resources/scv-aligncare-firebase.json
+src/main/resources/firebase-service-account.json
