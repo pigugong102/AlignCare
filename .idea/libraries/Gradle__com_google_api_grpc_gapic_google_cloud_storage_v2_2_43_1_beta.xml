@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.api.grpc:gapic-google-cloud-storage-v2:2.43.1-beta" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.api.grpc" artifactId="gapic-google-cloud-storage-v2" version="2.43.1-beta" baseVersion="2.43.1-beta" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api.grpc/gapic-google-cloud-storage-v2/2.43.1-beta/ad015155ce9c9d3c34fbdf8b202f5b994770057d/gapic-google-cloud-storage-v2-2.43.1-beta.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api.grpc/gapic-google-cloud-storage-v2/2.43.1-beta/22ee26bb0f9b1a1f28539a331af4e683027c712f/gapic-google-cloud-storage-v2-2.43.1-beta-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

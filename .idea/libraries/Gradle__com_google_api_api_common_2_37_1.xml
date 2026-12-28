@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.api:api-common:2.37.1" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.api" artifactId="api-common" version="2.37.1" baseVersion="2.37.1" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api/api-common/2.37.1/acec45abb74844f4fc06f9e53668e565235773de/api-common-2.37.1.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api/api-common/2.37.1/2a378e00dd180a327803a357d4763467145645ad/api-common-2.37.1-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

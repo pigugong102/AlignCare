@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.cloud:google-cloud-core:2.44.1" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.cloud" artifactId="google-cloud-core" version="2.44.1" baseVersion="2.44.1" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.cloud/google-cloud-core/2.44.1/81541f67f74e30625b944ce58398af06a5e99b33/google-cloud-core-2.44.1.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.cloud/google-cloud-core/2.44.1/30172f6401bf3c5bfd088670f990d2ae9712f987/google-cloud-core-2.44.1-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

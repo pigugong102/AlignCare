@@ -1,16 +1,72 @@
-# 가상환경
-.venv/
-venv/
-ENV/
+.gradle
+build/
+!gradle/wrapper/gradle-wrapper.jar
+!**/src/main/**/build/
+!**/src/test/**/build/
 
-# 파이썬 캐시
-__pycache__/
-*.py[cod]
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+bin/
 
-# IDE 설정 (PyCharm / IntelliJ)
-.idea/
+### IntelliJ IDEA ###
+.idea/**/workspace.xml
+.idea/**/tasks.xml
+.idea/**/usage.statistics.xml
+.idea/**/dictionaries
+.idea/**/shelf
+
+# Generated files
+*.iws
+*.iml
+*.ipr
+out/
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbproject/SpringBeans.properties
+/nbproject/private/
+/build/
+
+### VS Code ###
 .vscode/
 
-# 운영체제 임시 파일
+### OS ###
 .DS_Store
 Thumbs.db
+
+# Local App DB & Packaging
+data/
+release/
+
+# Python / Core AI
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+core/build/
+core/dist/
+core/.idea/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+venv/
+.venv/
+env/
+*.spec
+
+# Firebase Admin Service Account Keys (never commit)
+scv-aligncare-firebase.json
+firebase-service-account.json
+serviceAccountKey.json
+src/main/resources/scv-aligncare-firebase.json
+src/main/resources/firebase-service-account.json

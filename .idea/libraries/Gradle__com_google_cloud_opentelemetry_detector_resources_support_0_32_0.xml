@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.cloud.opentelemetry:detector-resources-support:0.32.0" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.cloud.opentelemetry" artifactId="detector-resources-support" version="0.32.0" baseVersion="0.32.0" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.cloud.opentelemetry/detector-resources-support/0.32.0/5b3340c991cf7793ee42d5a2e46192a466e94c3f/detector-resources-support-0.32.0.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.cloud.opentelemetry/detector-resources-support/0.32.0/c1110e38bb379f81f6ec84d32e6398622460ee19/detector-resources-support-0.32.0-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

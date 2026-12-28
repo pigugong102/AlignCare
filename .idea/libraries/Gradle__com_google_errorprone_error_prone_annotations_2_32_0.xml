@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.errorprone:error_prone_annotations:2.32.0" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.errorprone" artifactId="error_prone_annotations" version="2.32.0" baseVersion="2.32.0" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.errorprone/error_prone_annotations/2.32.0/e5b2f8b1dede30f5f5bb0baf44f466397ce6b4f7/error_prone_annotations-2.32.0.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.errorprone/error_prone_annotations/2.32.0/c4b431280f332be6ab009bb0c6e52aef8c51a2cd/error_prone_annotations-2.32.0-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

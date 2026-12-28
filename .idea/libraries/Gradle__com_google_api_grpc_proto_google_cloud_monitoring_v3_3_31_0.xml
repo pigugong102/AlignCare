@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.api.grpc:proto-google-cloud-monitoring-v3:3.31.0" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.api.grpc" artifactId="proto-google-cloud-monitoring-v3" version="3.31.0" baseVersion="3.31.0" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api.grpc/proto-google-cloud-monitoring-v3/3.31.0/72b9d341ab5bc691f90ca146efe24317ffade4fd/proto-google-cloud-monitoring-v3-3.31.0.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api.grpc/proto-google-cloud-monitoring-v3/3.31.0/beb9c0fafab8ae99d56218a6a6ec150c22c116cf/proto-google-cloud-monitoring-v3-3.31.0-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

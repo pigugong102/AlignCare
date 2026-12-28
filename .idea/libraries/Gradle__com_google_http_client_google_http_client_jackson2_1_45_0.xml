@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.http-client:google-http-client-jackson2:1.45.0" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.http-client" artifactId="google-http-client-jackson2" version="1.45.0" baseVersion="1.45.0" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.http-client/google-http-client-jackson2/1.45.0/f587b761a26b1e0901c3e252dafa8048bd5c9c17/google-http-client-jackson2-1.45.0.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.http-client/google-http-client-jackson2/1.45.0/b6f9f4fd3b73d48d35dc848a0117b0883c7550d6/google-http-client-jackson2-1.45.0-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

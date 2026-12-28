@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.cloud.opentelemetry:exporter-metrics:0.31.0" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.cloud.opentelemetry" artifactId="exporter-metrics" version="0.31.0" baseVersion="0.31.0" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.cloud.opentelemetry/exporter-metrics/0.31.0/8dca0caa514737b28724ef1688c8341425476d94/exporter-metrics-0.31.0.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.cloud.opentelemetry/exporter-metrics/0.31.0/c161b2ca4441857db602c8141bed137b7e8dd130/exporter-metrics-0.31.0-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

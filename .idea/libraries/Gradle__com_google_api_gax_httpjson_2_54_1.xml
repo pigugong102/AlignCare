@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.api:gax-httpjson:2.54.1" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.api" artifactId="gax-httpjson" version="2.54.1" baseVersion="2.54.1" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api/gax-httpjson/2.54.1/5025d643f6c3bb1e5f8c53116ae00f10bda5f664/gax-httpjson-2.54.1.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api/gax-httpjson/2.54.1/69a2f11b807aa066309c10c43840bd3b39cdfb2d/gax-httpjson-2.54.1-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

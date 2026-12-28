@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: io.grpc:grpc-auth:1.68.0" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="io.grpc" artifactId="grpc-auth" version="1.68.0" baseVersion="1.68.0" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/io.grpc/grpc-auth/1.68.0/8072f0190d766f6615fb2fd893f3f96d14f4571e/grpc-auth-1.68.0.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/io.grpc/grpc-auth/1.68.0/1bf34e61e8cf8b188cb21f0aed533a8c3b2c0be0/grpc-auth-1.68.0-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

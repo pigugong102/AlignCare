@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.api:gax:2.54.1" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.api" artifactId="gax" version="2.54.1" baseVersion="2.54.1" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api/gax/2.54.1/73abd57477a037fc9790b4a4aecd95a6a566bf7/gax-2.54.1.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.api/gax/2.54.1/acf62b4eecba2161c8c58d33227c23974ec8bb74/gax-2.54.1-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>

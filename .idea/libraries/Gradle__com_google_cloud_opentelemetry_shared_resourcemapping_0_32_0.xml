@@ -1,0 +1,12 @@
+<component name="libraryTable">
+  <library name="Gradle: com.google.cloud.opentelemetry:shared-resourcemapping:0.32.0" type="java-imported" external-system-id="GRADLE">
+    <properties groupId="com.google.cloud.opentelemetry" artifactId="shared-resourcemapping" version="0.32.0" baseVersion="0.32.0" />
+    <CLASSES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.cloud.opentelemetry/shared-resourcemapping/0.32.0/6c03ac9ddcc9566a9a5713f3e6234b4643f970b4/shared-resourcemapping-0.32.0.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES>
+      <root url="jar://$USER_HOME$/.gradle/caches/modules-2/files-2.1/com.google.cloud.opentelemetry/shared-resourcemapping/0.32.0/e0687ec598e4f6523756c69c0d1ad3ba9f2ed650/shared-resourcemapping-0.32.0-sources.jar!/" />
+    </SOURCES>
+  </library>
+</component>
