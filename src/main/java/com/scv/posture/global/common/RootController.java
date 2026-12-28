@@ -336,16 +336,24 @@ public class RootController {
         return ResponseEntity.ok(empty);
     }
 
+    private static final java.util.regex.Pattern SAFE_SOUND_DIR_PATTERN =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9_-]{1,32}$");
+    private static final java.util.regex.Pattern SAFE_SOUND_FILE_PATTERN =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9._-]{1,64}\\.(mp3|m4a|wav|ogg)$", java.util.regex.Pattern.CASE_INSENSITIVE);
+
     // # 음성 알림 오디오 스트리밍 제공 API (단일 파일 및 서브 디렉토리 파일 지원)
     @org.springframework.web.bind.annotation.GetMapping(value = {"/api/sounds/file/{filename:.+}", "/api/sounds/file/{dir}/{filename:.+}"})
     @ResponseBody
     public ResponseEntity<org.springframework.core.io.Resource> serveSoundFile(
             @org.springframework.web.bind.annotation.PathVariable(value = "dir", required = false) String dir,
             @org.springframework.web.bind.annotation.PathVariable("filename") String filename) {
-        String relativePath = (dir != null && !dir.isBlank()) ? (dir + "/" + filename) : filename;
-        if (relativePath.contains("..") || relativePath.contains("\\")) {
+        if (filename == null || filename.contains("..") || !SAFE_SOUND_FILE_PATTERN.matcher(filename).matches()) {
             return ResponseEntity.badRequest().build();
         }
+        if (dir != null && !dir.isBlank() && !SAFE_SOUND_DIR_PATTERN.matcher(dir).matches()) {
+            return ResponseEntity.badRequest().build();
+        }
+        String relativePath = (dir != null && !dir.isBlank()) ? (dir + "/" + filename) : filename;
         org.springframework.core.io.Resource resource = findSoundResource(relativePath);
         if (resource == null || !resource.exists()) {
             return ResponseEntity.notFound().build();
@@ -377,6 +385,11 @@ public class RootController {
             };
             for (java.io.File dir : externalDirs) {
                 java.io.File f = new java.io.File(dir, filename);
+                String canonicalDir = dir.getCanonicalPath();
+                String canonicalFile = f.getCanonicalPath();
+                if (!canonicalFile.startsWith(canonicalDir + java.io.File.separator)) {
+                    continue;
+                }
                 if (f.exists() && f.isFile() && f.length() > 0) {
                     return new org.springframework.core.io.FileSystemResource(f);
                 }

@@ -89,9 +89,6 @@ from src.filter import LandmarkFilter
 from src.config import (
     FILTER_METHOD,
     SMOOTHING_ALPHA,
-    ONE_EURO_MIN_CUTOFF,
-    ONE_EURO_BETA,
-    ONE_EURO_D_CUTOFF,
     TRACKER_INFER_MAX_WIDTH,
 )
 

@@ -71,6 +71,13 @@ public class VisionController {
             }
         }
 
+        if (resolvedCamIdx != null && (resolvedCamIdx < 0 || resolvedCamIdx > 15)) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", "유효하지 않은 카메라 인덱스입니다."
+            ));
+        }
+
         log.info("[VisionController] Received request to START camera/vision engine (cameraIndex={}).", resolvedCamIdx);
         boolean started = visionProcessManager.startVisionProcess(resolvedCamIdx);
         return ResponseEntity.ok(Map.of(

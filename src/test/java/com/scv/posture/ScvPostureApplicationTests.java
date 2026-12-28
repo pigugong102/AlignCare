@@ -20,11 +20,15 @@ import com.scv.posture.domain.user.entity.User;
 import com.scv.posture.domain.user.repository.UserConfigRepository;
 import com.scv.posture.domain.user.repository.UserRepository;
 import com.scv.posture.domain.user.service.UserConfigService;
+import com.scv.posture.global.common.RootController;
 import com.scv.posture.global.exception.CustomException;
+import com.scv.posture.global.exception.ErrorCode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.time.LocalDate;
@@ -52,6 +56,9 @@ class ScvPostureApplicationTests {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private RootController rootController;
 
     @Test
     @DisplayName("스프링 부트 컨텍스트 및 기본 서비스 빈 로딩 검증")
@@ -274,5 +281,44 @@ class ScvPostureApplicationTests {
         assertThrows(CustomException.class, () -> {
             authService.register(regKorean);
         }, "아이디에 한글이 포함된 경우 회원가입이 거절되어야 합니다.");
+    }
+
+    @Test
+    @DisplayName("로컬 계정 회원탈퇴 시 비밀번호 누락/공백 우회 차단 검증")
+    void testDeleteAccountRequiresPasswordForLocalUser() {
+        String uid = "del_sec_" + System.currentTimeMillis();
+        RegisterRequestDto reg = RegisterRequestDto.builder()
+                .name("탈퇴보안테스트")
+                .email(uid)
+                .password("pass1234")
+                .build();
+        authService.register(reg);
+
+        CustomException exNull = assertThrows(CustomException.class, () -> authService.deleteAccount(uid, null));
+        assertEquals(ErrorCode.INVALID_PASSWORD, exNull.getErrorCode());
+
+        CustomException exBlank = assertThrows(CustomException.class, () -> authService.deleteAccount(uid, ""));
+        assertEquals(ErrorCode.INVALID_PASSWORD, exBlank.getErrorCode());
+
+        assertTrue(userRepository.findByUserId(uid).isPresent(), "비밀번호 미입력 시 계정이 삭제되면 안 됩니다.");
+
+        authService.deleteAccount(uid, "pass1234");
+        assertTrue(userRepository.findByUserId(uid).isEmpty(), "올바른 비밀번호 입력 시 계정이 삭제되어야 합니다.");
+    }
+
+    @Test
+    @DisplayName("음성 파일 API 경로 탐색 및 비오디오 확장자 차단 검증")
+    void testSoundFileServingBlocksTraversalAndNonAudio() {
+        ResponseEntity<?> traversal = rootController.serveSoundFile(null, "../application.properties");
+        assertEquals(HttpStatus.BAD_REQUEST, traversal.getStatusCode());
+
+        ResponseEntity<?> badDir = rootController.serveSoundFile("..", "README.txt");
+        assertEquals(HttpStatus.BAD_REQUEST, badDir.getStatusCode());
+
+        ResponseEntity<?> nonAudio = rootController.serveSoundFile(null, "README.txt");
+        assertEquals(HttpStatus.BAD_REQUEST, nonAudio.getStatusCode());
+
+        ResponseEntity<?> validAudio = rootController.serveSoundFile("ai_female", "alert.mp3");
+        assertEquals(HttpStatus.OK, validAudio.getStatusCode());
     }
 }

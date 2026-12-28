@@ -29,8 +29,6 @@ Z_FORWARD_OFFSET = -0.05  # 거북목 깊이 판정: 3D Z축 돌출 허용 오�
 DEFAULT_SENSITIVITY = 'medium'  # 'high', 'medium', 'low'
 DEFAULT_BUFFER_DURATION = 3.0   # 불량 자세 지속 시 경고 확정 시간 (초)
 
-from src.buffer import PostureConfig, PostureStateBuffer
-
 # 영점 캘리브레이션 시퀀스 및 안정성 검증 설정
 READY_DURATION = 1.5   # 준비 카운트다운 (1.5초)
 CALIB_DURATION = 5.0   # 영점 수집 지속 시간 (5.0초)

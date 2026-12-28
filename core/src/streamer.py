@@ -1,8 +1,11 @@
+import re
 import threading
 import cv2
 import logging
 from flask import Flask, Response, request, jsonify
 from src.config import STREAM_JPEG_QUALITY
+
+_LOCAL_ORIGIN_RE = re.compile(r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$")
 
 class VideoStreamServer:
     """
@@ -10,7 +13,7 @@ class VideoStreamServer:
     실시간 MJPEG 스트리밍(포트 28080)해주고 웹 UI 제어 명령을 수신하는 초경량 Flask 서버
     """
     _JPEG_PARAMS = [int(cv2.IMWRITE_JPEG_QUALITY), STREAM_JPEG_QUALITY]
-    def __init__(self, host='0.0.0.0', port=28080, control_handler=None, state_provider=None, cameras_provider=None):
+    def __init__(self, host='127.0.0.1', port=28080, control_handler=None, state_provider=None, cameras_provider=None):
         self.host = host
         self.port = port
         self.control_handler = control_handler
@@ -31,9 +34,12 @@ class VideoStreamServer:
 
         @self.app.after_request
         def add_cors_headers(response):
-            response.headers['Access-Control-Allow-Origin'] = '*'
-            response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
-            response.headers['Access-Control-Allow-Headers'] = 'Content-Type'
+            origin = request.headers.get('Origin', '')
+            if origin and _LOCAL_ORIGIN_RE.match(origin):
+                response.headers['Access-Control-Allow-Origin'] = origin
+                response.headers['Vary'] = 'Origin'
+                response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
+                response.headers['Access-Control-Allow-Headers'] = 'Content-Type'
             return response
 
         @self.app.route('/video_feed')
@@ -72,6 +78,10 @@ class VideoStreamServer:
         def control():
             if request.method == 'OPTIONS':
                 return jsonify({"success": True})
+
+            origin = request.headers.get('Origin', '')
+            if origin and not _LOCAL_ORIGIN_RE.match(origin):
+                return jsonify({"success": False, "error": "forbidden origin"}), 403
 
             raw_data = request.get_json(force=True, silent=True)
             data = raw_data if isinstance(raw_data, dict) else {}
@@ -154,7 +164,7 @@ class VideoStreamServer:
             daemon=True
         )
         self.server_thread.start()
-        print(f"[SCV-CORE] MJPEG 비디오 스트리밍 서버 가동 완료 (http://localhost:{self.port}/video_feed)")
+        print(f"[SCV-CORE] MJPEG 비디오 스트리밍 서버 가동 완료 (http://127.0.0.1:{self.port}/video_feed)")
 
     def stop(self):
         self.running = False
