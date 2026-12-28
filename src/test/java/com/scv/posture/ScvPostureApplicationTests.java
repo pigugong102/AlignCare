@@ -321,4 +321,28 @@ class ScvPostureApplicationTests {
         ResponseEntity<?> validAudio = rootController.serveSoundFile("ai_female", "alert.mp3");
         assertEquals(HttpStatus.OK, validAudio.getStatusCode());
     }
+
+    @Test
+    @DisplayName("인증 토큰 난수화 및 예측 불가능성 검증")
+    void testAuthTokenIsRandomAndNonPredictable() {
+        String uid = "tok_sec_" + System.currentTimeMillis();
+        RegisterRequestDto reg = RegisterRequestDto.builder()
+                .name("토큰보안테스트")
+                .email(uid)
+                .password("pass1234")
+                .build();
+        authService.register(reg);
+
+        AuthResponseDto login1 = authService.login(LoginRequestDto.builder().email(uid).password("pass1234").build());
+        AuthResponseDto login2 = authService.login(LoginRequestDto.builder().email(uid).password("pass1234").build());
+
+        assertNotNull(login1.getToken());
+        assertNotNull(login2.getToken());
+        assertTrue(login1.getToken().startsWith("ACTK_"));
+        assertTrue(login1.getToken().length() >= 36);
+        assertFalse(login1.getToken().contains(uid), "토큰에 사용자 ID가 평문 포함되면 안 됩니다.");
+        assertNotEquals(login1.getToken(), login2.getToken(), "연속 로그인 토큰은 매번 달라야 합니다.");
+
+        authService.deleteAccount(uid, "pass1234");
+    }
 }

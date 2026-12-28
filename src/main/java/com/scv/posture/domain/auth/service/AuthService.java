@@ -30,13 +30,16 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Map;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
 @Service
 public class AuthService {
+
+    private static final SecureRandom TOKEN_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
     private final UserConfigRepository userConfigRepository;
@@ -584,6 +587,8 @@ public class AuthService {
     }
 
     private String generateSimpleToken(User user) {
-        return "ACTK_" + user.getUserId() + "_" + System.currentTimeMillis();
+        byte[] bytes = new byte[24];
+        TOKEN_RANDOM.nextBytes(bytes);
+        return "ACTK_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 }

@@ -456,11 +456,16 @@ def main():
                 analyzer.update_external_sensor(None, data["pitchThreshold"])
             if "bufferDuration" in data and data["bufferDuration"] is not None:
                 try:
-                    analyzer.set_buffer_duration(float(data["bufferDuration"]))
+                    bd = max(0.5, min(30.0, float(data["bufferDuration"])))
+                    analyzer.set_buffer_duration(bd)
                 except (ValueError, TypeError):
                     pass
             if "vibrationLevel" in data and data["vibrationLevel"] is not None and sender is not None:
-                sender.set_vibration_level(data["vibrationLevel"])
+                try:
+                    vl = max(1, min(5, int(data["vibrationLevel"])))
+                    sender.set_vibration_level(vl)
+                except (ValueError, TypeError):
+                    pass
             if "userId" in data and data["userId"] and sender is not None:
                 sender.set_user_id(str(data["userId"]))
         elif action == "sensor_update":
@@ -477,7 +482,9 @@ def main():
             analyzer.clear_external_sensor()
         elif action in ("switch_camera", "select_camera"):
             try:
-                target_cam = max(0, int(data.get("cameraIndex", 0)))
+                target_cam = int(data.get("cameraIndex", 0))
+                if target_cam < 0 or target_cam > 15:
+                    return get_engine_state()
                 with cam_switch_lock:
                     if target_cam != state["camera_index"]:
                         state["pending_camera_index"] = target_cam

@@ -285,12 +285,6 @@ class HybridTracker:
         self._bg_disturb_until_left = 0.0
         self._bg_disturb_until_right = 0.0
 
-    def reset_filter(self):
-        """필터 버퍼 초기화"""
-        with self._lock:
-            self.landmark_filter.reset()
-            self.pose_landmark_filter.reset()
-
     def reset_person_lock(self):
         """주 사용자 공간 락온 및 필터 전체 초기화 (영점 초기화 또는 카메라 변경 시 호출)"""
         with self._lock:

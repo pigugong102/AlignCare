@@ -1,7 +1,6 @@
 package com.scv.posture;
 
 import com.scv.posture.global.config.AppSplashWindow;
-import com.scv.posture.global.config.AppWindowLauncher;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;

@@ -159,13 +159,6 @@ class LandmarkFilter:
             f.reset()
         self.filters.clear()
 
-    def set_alpha(self, alpha):
-        """런타임 중 평활화 계수(alpha) 실시간 튜닝 지원"""
-        self.alpha = float(alpha)
-        for f in self.filters.values():
-            if isinstance(f, EMAFilter):
-                f.alpha = self.alpha
-
     def filter_point(self, name, point, timestamp=None):
         """
         단일 랜드마크(name)의 2D/3D 좌표 (x, y) 또는 (x, y, z)를 입력받아 스무딩된 좌표 반환
@@ -184,12 +177,3 @@ class LandmarkFilter:
             return self.filters[name].filter(point, timestamp)
         else:
             return self.filters[name].filter(point)
-
-    def filter_dict(self, points_dict, timestamp=None):
-        """
-        딕셔너리 형태의 여러 랜드마크 {name: (x, y, ...)}를 일괄 스무딩
-        """
-        return {
-            name: self.filter_point(name, pt, timestamp)
-            for name, pt in points_dict.items()
-        }

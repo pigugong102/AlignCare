@@ -20,6 +20,7 @@ class VideoStreamServer:
         self.state_provider = state_provider
         self.cameras_provider = cameras_provider
         self.app = Flask("SCV-CORE-Streamer")
+        self.app.config['MAX_CONTENT_LENGTH'] = 64 * 1024
         self.latest_frame_bytes = None
         self.frame_id = 0
         self.active_clients = 0
@@ -34,6 +35,7 @@ class VideoStreamServer:
 
         @self.app.after_request
         def add_cors_headers(response):
+            response.headers['X-Content-Type-Options'] = 'nosniff'
             origin = request.headers.get('Origin', '')
             if origin and _LOCAL_ORIGIN_RE.match(origin):
                 response.headers['Access-Control-Allow-Origin'] = origin

@@ -26,9 +26,6 @@ class PostureLogSender:
         self.worker_thread.start()
         print(f"[SCV-CORE] PostureLogSender 초기화 완료 (엔드포인트: {self.endpoint}, 전송 주기: {self.interval}초, 사용자: {self.user_id or '활성 세션 자동'})")
 
-    def update_base_url(self, base_url):
-        self.endpoint = f"{base_url.rstrip('/')}/api/posture/log"
-
     def set_user_id(self, user_id):
         self.user_id = user_id
 
