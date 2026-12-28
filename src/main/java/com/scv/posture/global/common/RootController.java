@@ -16,6 +16,7 @@ public class RootController {
     // # 루트 접속 시 대시보드 UI 포워딩
     @GetMapping("/")
     public String index() {
+        lastClientActivityMs = System.currentTimeMillis();
         return "forward:/index.html";
     }
 
@@ -61,6 +62,7 @@ public class RootController {
     }
 
     private static volatile long lastPingTime = System.currentTimeMillis();
+    private static volatile long lastClientActivityMs = 0L;
     private static volatile boolean monitorStarted = false;
     private static final java.util.List<org.springframework.web.servlet.mvc.method.annotation.SseEmitter> sseEmitters = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static volatile boolean closeRequestedFlag = false;
@@ -100,6 +102,7 @@ public class RootController {
     // # SSE 실시간 앱 제어 이벤트 스트림
     @org.springframework.web.bind.annotation.GetMapping("/api/app/events")
     public org.springframework.web.servlet.mvc.method.annotation.SseEmitter subscribeAppEvents() {
+        lastClientActivityMs = System.currentTimeMillis();
         org.springframework.web.servlet.mvc.method.annotation.SseEmitter emitter = new org.springframework.web.servlet.mvc.method.annotation.SseEmitter(0L);
         sseEmitters.add(emitter);
         emitter.onCompletion(() -> sseEmitters.remove(emitter));
@@ -119,7 +122,9 @@ public class RootController {
     @org.springframework.web.bind.annotation.PostMapping("/api/app/ping")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> pingApp() {
-        lastPingTime = System.currentTimeMillis();
+        long now = System.currentTimeMillis();
+        lastPingTime = now;
+        lastClientActivityMs = now;
         if (isProdWindow && !monitorStarted) {
             startInactivityMonitor();
         }
@@ -148,6 +153,10 @@ public class RootController {
 
     public static boolean isMinimizedToTray() {
         return isMinimizedToTray;
+    }
+
+    public static boolean hasClientActivitySince(long sinceMs) {
+        return lastClientActivityMs >= sinceMs || !sseEmitters.isEmpty();
     }
 
     // # 프론트엔드 창 가시성/포커스 상태 실시간 동기화 (최소화·가려짐 감지 보조)

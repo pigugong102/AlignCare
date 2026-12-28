@@ -55,7 +55,7 @@ public class AppWindowLauncher {
             log.info("[AppWindowLauncher] Standalone app window launch is disabled (dev/web mode).");
             AppSplashWindow.close();
             if (openBrowserEnabled) {
-                openStandardBrowser("http://localhost:" + serverPort);
+                openStandardBrowser("http://127.0.0.1:" + serverPort);
             }
             return;
         }
@@ -63,7 +63,8 @@ public class AppWindowLauncher {
         new Thread(() -> {
             try {
                 AppSystemTray.init();
-                launchStandaloneWindow("http://localhost:" + serverPort);
+                waitForServerReady(serverPort, 3000);
+                launchStandaloneWindow("http://127.0.0.1:" + serverPort);
                 AppWindowCloseInterceptor.start();
             } catch (Exception e) {
                 log.warn("[AppWindowLauncher] Failed to launch standalone window automatically: {}", e.getMessage());
@@ -75,6 +76,43 @@ public class AppWindowLauncher {
                 AppSplashWindow.close();
             }
         }, "app-window-launcher-thread").start();
+    }
+
+    private static void waitForServerReady(int port, long maxWaitMs) {
+        long deadline = System.currentTimeMillis() + maxWaitMs;
+        while (System.currentTimeMillis() < deadline) {
+            try (java.net.Socket s = new java.net.Socket()) {
+                s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 150);
+                return;
+            } catch (Exception ignored) {
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
+    private static boolean isDedicatedBrowserAlive(long launcherPid, long launchedAtMs) {
+        try {
+            if (com.scv.posture.global.common.RootController.isMinimizedToTray()
+                    || com.scv.posture.global.common.RootController.hasClientActivitySince(launchedAtMs)
+                    || AppSystemTray.findAppWindowHwnd() != null) {
+                return true;
+            }
+            return ProcessHandle.allProcesses().anyMatch(ph -> {
+                if (ph.pid() == launcherPid || !ph.isAlive()) {
+                    return false;
+                }
+                return ph.info().commandLine()
+                        .map(cmd -> cmd.toLowerCase().contains("aligncare-app-profile"))
+                        .orElse(false);
+            });
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     public static void openStandardBrowser(String targetUrl) {
@@ -140,20 +178,38 @@ public class AppWindowLauncher {
                     appProcess = process;
                     AppSystemTray.setCachedAppHwnd(null);
 
-                    // 창 프로세스 종료 시 백엔드 즉시 종료 (단, 기존 Edge 프로필 창으로 핸드오프되어 2.5초 내 code=0 종료된 경우는 제외)
+                    // 창 프로세스 종료 시 백엔드 종료 (단, 콜드 프로필 부트스트랩/기존 창 핸드오프로 런처가 먼저 종료된 경우는 유지)
+                    final long launcherPid = process.pid();
                     process.onExit().thenAccept(p -> {
                         long aliveMs = System.currentTimeMillis() - launchedAt;
                         int exitCode = -1;
                         try {
                             exitCode = p.exitValue();
                         } catch (Exception ignored) {}
-                        if (aliveMs < 2500L && exitCode == 0 && AppSystemTray.findAppWindowHwnd() != null) {
-                            log.info("[AppWindowLauncher] Browser launcher (PID: {}) handed off to existing window in {}ms; keeping backend alive.",
-                                    p.pid(), aliveMs);
+
+                        if (exitCode == 0 && aliveMs < 8000L) {
+                            long waitDeadline = System.currentTimeMillis() + 6000L;
+                            while (System.currentTimeMillis() < waitDeadline) {
+                                if (isDedicatedBrowserAlive(launcherPid, launchedAt)) {
+                                    log.info("[AppWindowLauncher] Browser launcher (PID: {}) handed off to dedicated app window in {}ms; keeping backend alive.",
+                                            launcherPid, aliveMs);
+                                    return;
+                                }
+                                try {
+                                    Thread.sleep(250);
+                                } catch (InterruptedException ie) {
+                                    Thread.currentThread().interrupt();
+                                    break;
+                                }
+                            }
+                        } else if (isDedicatedBrowserAlive(launcherPid, launchedAt)) {
+                            log.info("[AppWindowLauncher] Browser launcher (PID: {}) exited (aliveMs={}, code={}), but dedicated app window or tray is still active; keeping backend alive.",
+                                    launcherPid, aliveMs, exitCode);
                             return;
                         }
-                        log.info("[AppWindowLauncher] Standalone app window terminated (PID: {}, aliveMs={}). Exiting immediately.",
-                                p.pid(), aliveMs);
+
+                        log.info("[AppWindowLauncher] Standalone app window terminated (PID: {}, aliveMs={}, code={}). Exiting immediately.",
+                                launcherPid, aliveMs, exitCode);
                         try {
                             AppSystemTray.saveCurrentWindowState(AppSystemTray.getCachedAppHwnd());
                             AppSystemTray.runShutdownSyncOnce();

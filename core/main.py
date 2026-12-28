@@ -255,10 +255,11 @@ def open_camera_device(cam_index: int, width: int = CAM_WIDTH, height: int = CAM
     fourcc_code = cv2.VideoWriter_fourcc(*(CAM_FOURCC or "MJPG"))
 
     if sys.platform.startswith('win'):
-        # USB 3.0 고해상도(FHD/QHD)에서 CAP_MSMF + MJPG 조합이 30fps 유지 및 빠른 초기화에 유리
+        # Windows에서는 DirectShow(CAP_DSHOW)가 enumerate_cameras() 인덱스와 100% 일치하고
+        # Logitech Brio 100 등 UVC 웹캠에서 MSMF 30초 지연/블랙스크린 없이 즉시 열림
         candidates = [
-            ("MSMF", cv2.CAP_MSMF, False),
             ("DSHOW", cv2.CAP_DSHOW, True),
+            ("MSMF", cv2.CAP_MSMF, False),
             ("AUTO", cv2.CAP_ANY, False),
         ]
     else:
@@ -500,7 +501,7 @@ def main():
     print(" [SCV-CORE] 실시간 자세 교정 모니터링 엔진 시작")
     print(f" - 선택 카메라  : #{state['camera_index']} ({cam_meta['width']}x{cam_meta['height']}@{cam_meta['fps']:.0f}fps, {cam_meta['backend']}/{cam_meta['fourcc']})")
     print(f" - 데이터 백엔드: http://127.0.0.1:{args.port}/api/posture/log")
-    print(f" - 웹캠 스트리밍: http://localhost:{args.stream_port}/video_feed")
+    print(f" - 웹캠 스트리밍: http://127.0.0.1:{args.stream_port}/video_feed")
     print("=" * 68)
     
     consecutive_failures = 0
