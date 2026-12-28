@@ -30,6 +30,13 @@ dependencies {
     implementation 'net.java.dev.jna:jna-platform:5.13.0'
     implementation('com.google.firebase:firebase-admin:9.4.1') {
         exclude group: 'io.grpc', module: 'grpc-xds'
+        exclude group: 'com.google.cloud', module: 'google-cloud-storage'
+        exclude group: 'com.google.cloud', module: 'google-cloud-monitoring'
+        exclude group: 'com.google.api.grpc', module: 'proto-google-cloud-monitoring-v3'
+        exclude group: 'com.google.api.grpc', module: 'proto-google-cloud-storage-v2'
+        exclude group: 'com.google.api.grpc', module: 'grpc-google-cloud-storage-v2'
+        exclude group: 'com.google.api.grpc', module: 'gapic-google-cloud-storage-v2'
+        exclude group: 'com.google.apis', module: 'google-api-services-storage'
     }
     runtimeOnly 'org.mariadb.jdbc:mariadb-java-client'
     compileOnly 'org.projectlombok:lombok'
@@ -44,6 +51,10 @@ dependencies {
 
 bootJar {
     archiveFileName = 'scvposture.jar'
+}
+
+tasks.named('processResources') {
+    exclude 'scv-aligncare-firebase.json', 'firebase-service-account.json', 'serviceAccountKey.json'
 }
 
 tasks.withType(JavaCompile).configureEach {

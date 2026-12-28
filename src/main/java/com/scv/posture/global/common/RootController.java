@@ -16,6 +16,7 @@ public class RootController {
     // # 루트 접속 시 대시보드 UI 포워딩
     @GetMapping("/")
     public String index() {
+        lastClientActivityMs = System.currentTimeMillis();
         return "forward:/index.html";
     }
 
@@ -61,6 +62,7 @@ public class RootController {
     }
 
     private static volatile long lastPingTime = System.currentTimeMillis();
+    private static volatile long lastClientActivityMs = 0L;
     private static volatile boolean monitorStarted = false;
     private static final java.util.List<org.springframework.web.servlet.mvc.method.annotation.SseEmitter> sseEmitters = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static volatile boolean closeRequestedFlag = false;
@@ -100,6 +102,7 @@ public class RootController {
     // # SSE 실시간 앱 제어 이벤트 스트림
     @org.springframework.web.bind.annotation.GetMapping("/api/app/events")
     public org.springframework.web.servlet.mvc.method.annotation.SseEmitter subscribeAppEvents() {
+        lastClientActivityMs = System.currentTimeMillis();
         org.springframework.web.servlet.mvc.method.annotation.SseEmitter emitter = new org.springframework.web.servlet.mvc.method.annotation.SseEmitter(0L);
         sseEmitters.add(emitter);
         emitter.onCompletion(() -> sseEmitters.remove(emitter));
@@ -119,7 +122,9 @@ public class RootController {
     @org.springframework.web.bind.annotation.PostMapping("/api/app/ping")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> pingApp() {
-        lastPingTime = System.currentTimeMillis();
+        long now = System.currentTimeMillis();
+        lastPingTime = now;
+        lastClientActivityMs = now;
         if (isProdWindow && !monitorStarted) {
             startInactivityMonitor();
         }
@@ -148,6 +153,10 @@ public class RootController {
 
     public static boolean isMinimizedToTray() {
         return isMinimizedToTray;
+    }
+
+    public static boolean hasClientActivitySince(long sinceMs) {
+        return lastClientActivityMs >= sinceMs || !sseEmitters.isEmpty();
     }
 
     // # 프론트엔드 창 가시성/포커스 상태 실시간 동기화 (최소화·가려짐 감지 보조)
@@ -336,16 +345,24 @@ public class RootController {
         return ResponseEntity.ok(empty);
     }
 
+    private static final java.util.regex.Pattern SAFE_SOUND_DIR_PATTERN =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9_-]{1,32}$");
+    private static final java.util.regex.Pattern SAFE_SOUND_FILE_PATTERN =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9._-]{1,64}\\.(mp3|m4a|wav|ogg)$", java.util.regex.Pattern.CASE_INSENSITIVE);
+
     // # 음성 알림 오디오 스트리밍 제공 API (단일 파일 및 서브 디렉토리 파일 지원)
     @org.springframework.web.bind.annotation.GetMapping(value = {"/api/sounds/file/{filename:.+}", "/api/sounds/file/{dir}/{filename:.+}"})
     @ResponseBody
     public ResponseEntity<org.springframework.core.io.Resource> serveSoundFile(
             @org.springframework.web.bind.annotation.PathVariable(value = "dir", required = false) String dir,
             @org.springframework.web.bind.annotation.PathVariable("filename") String filename) {
-        String relativePath = (dir != null && !dir.isBlank()) ? (dir + "/" + filename) : filename;
-        if (relativePath.contains("..") || relativePath.contains("\\")) {
+        if (filename == null || filename.contains("..") || !SAFE_SOUND_FILE_PATTERN.matcher(filename).matches()) {
             return ResponseEntity.badRequest().build();
         }
+        if (dir != null && !dir.isBlank() && !SAFE_SOUND_DIR_PATTERN.matcher(dir).matches()) {
+            return ResponseEntity.badRequest().build();
+        }
+        String relativePath = (dir != null && !dir.isBlank()) ? (dir + "/" + filename) : filename;
         org.springframework.core.io.Resource resource = findSoundResource(relativePath);
         if (resource == null || !resource.exists()) {
             return ResponseEntity.notFound().build();
@@ -377,6 +394,11 @@ public class RootController {
             };
             for (java.io.File dir : externalDirs) {
                 java.io.File f = new java.io.File(dir, filename);
+                String canonicalDir = dir.getCanonicalPath();
+                String canonicalFile = f.getCanonicalPath();
+                if (!canonicalFile.startsWith(canonicalDir + java.io.File.separator)) {
+                    continue;
+                }
                 if (f.exists() && f.isFile() && f.length() > 0) {
                     return new org.springframework.core.io.FileSystemResource(f);
                 }

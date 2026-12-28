@@ -101,6 +101,6 @@ public class GlobalExceptionHandler {
         log.error("Unhandled Exception: ", ex);
         return ResponseEntity
             .internalServerError()
-            .body(ApiResponse.error("서버 내부 오류가 발생했습니다: " + ex.getMessage()));
+            .body(ApiResponse.error("서버 내부 오류가 발생했습니다."));
     }
 }

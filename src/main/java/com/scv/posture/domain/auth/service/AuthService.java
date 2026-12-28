@@ -30,13 +30,16 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Map;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
 @Service
 public class AuthService {
+
+    private static final SecureRandom TOKEN_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
     private final UserConfigRepository userConfigRepository;
@@ -180,7 +183,7 @@ public class AuthService {
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "등록되지 않은 아이디 또는 이메일입니다."));
 
         String inputHashed = hashPassword(dto.getPassword());
-        if (user.getPassword() == null || user.getPassword().isBlank() || !user.getPassword().equals(inputHashed)) {
+        if (user.getPassword() == null || user.getPassword().isBlank() || !matchesPasswordHash(user.getPassword(), inputHashed)) {
             throw new CustomException(ErrorCode.INVALID_PASSWORD, "비밀번호가 올바르지 않습니다.");
         }
 
@@ -481,7 +484,7 @@ public class AuthService {
 
         String currentHashed = hashPassword(dto.getCurrentPassword());
         if (user.getPassword() != null && !user.getPassword().isBlank()) {
-            if (!user.getPassword().equals(currentHashed)) {
+            if (!matchesPasswordHash(user.getPassword(), currentHashed)) {
                 throw new CustomException(ErrorCode.INVALID_PASSWORD, "현재 비밀번호가 일치하지 않습니다.");
             }
         } else if (!"FIREBASE".equalsIgnoreCase(user.getAuthProvider())) {
@@ -502,9 +505,12 @@ public class AuthService {
         User user = userRepository.findByUserId(uid)
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND, "사용자를 찾을 수 없습니다: " + uid));
 
-        if (password != null && !password.isBlank() && user.getPassword() != null && !user.getPassword().isBlank()) {
+        if (user.getPassword() != null && !user.getPassword().isBlank()) {
+            if (password == null || password.isBlank()) {
+                throw new CustomException(ErrorCode.INVALID_PASSWORD, "비밀번호를 입력해야 회원탈퇴를 진행할 수 있습니다.");
+            }
             String inputHashed = hashPassword(password);
-            if (!user.getPassword().equals(inputHashed)) {
+            if (!matchesPasswordHash(user.getPassword(), inputHashed)) {
                 throw new CustomException(ErrorCode.INVALID_PASSWORD, "비밀번호가 일치하지 않아 회원탈퇴를 진행할 수 없습니다.");
             }
         }
@@ -553,6 +559,15 @@ public class AuthService {
         return s.isBlank() ? null : s;
     }
 
+    // # 헬퍼: 상수 시간 해시 비교 (타이밍 공격 방지)
+    private boolean matchesPasswordHash(String storedHash, String candidateHash) {
+        if (storedHash == null || candidateHash == null) return false;
+        return MessageDigest.isEqual(
+                storedHash.getBytes(StandardCharsets.UTF_8),
+                candidateHash.getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
     // # 헬퍼: SHA-256 비밀번호 해싱
     private String hashPassword(String raw) {
         if (raw == null) return null;
@@ -572,6 +587,8 @@ public class AuthService {
     }
 
     private String generateSimpleToken(User user) {
-        return "ACTK_" + user.getUserId() + "_" + System.currentTimeMillis();
+        byte[] bytes = new byte[24];
+        TOKEN_RANDOM.nextBytes(bytes);
+        return "ACTK_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 }

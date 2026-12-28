@@ -84,6 +84,7 @@ public class FirebaseConfig {
         String[] candidatePaths = {
                 configPath,
                 "scv-aligncare-firebase.json",
+                "src/main/resources/scv-aligncare-firebase.json",
                 "firebase-service-account.json",
                 "serviceAccountKey.json"
         };

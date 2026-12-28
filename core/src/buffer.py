@@ -320,26 +320,14 @@ class PostureStateBuffer:
         """버퍼 시간을 초과하여 'BAD'로 확정된 불량 자세 지표 표시명 목록 반환"""
         return [self.DISPLAY_NAMES[m] for m in self.METRICS if self.states[m] == 'BAD']
 
-    def get_confirmed_bad_codes(self) -> List[str]:
-        """버퍼 시간을 초과하여 'BAD'로 확정된 불량 자세 지표 코드(예: TRUNK_FLEXION) 목록 반환"""
-        return [self.CODE_NAMES[m] for m in self.METRICS if self.states[m] == 'BAD']
-
     def get_warning_issues(self) -> List[str]:
         """버퍼 시간 동안 지속 중인 'WARNING' 상태의 지표 표시명 목록 반환"""
         return [self.DISPLAY_NAMES[m] for m in self.METRICS if self.states[m] == 'WARNING']
-
-    def get_warning_codes(self) -> List[str]:
-        """버퍼 시간 동안 지속 중인 'WARNING' 상태의 지표 코드 목록 반환"""
-        return [self.CODE_NAMES[m] for m in self.METRICS if self.states[m] == 'WARNING']
 
     def get_metric_state(self, metric: str) -> Tuple[str, float]:
         """특정 지표의 현재 (상태, 누적시간) 반환"""
         norm_key = PostureConfig.normalize_metric_name(metric)
         return self.states.get(norm_key, 'NORMAL'), self.elapsed.get(norm_key, 0.0)
-
-    def is_any_bad(self) -> bool:
-        """하나라도 'BAD' 확정 상태가 있는지 여부"""
-        return any(s == 'BAD' for s in self.states.values())
 
 
 # =====================================================================
